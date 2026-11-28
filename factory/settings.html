@@ -360,7 +360,10 @@ function render() {
 
   const dark = el("section", "box"); dark.id = "dark"; form.append(dark); anchor("dark", "Dark-Modus");
   if (scope === "global" && window.sfTheme) { form.append(looks()); anchor("look", "Darstellung"); }
-  if (scope !== "global") { const pr = project(P[scope]); pr.id = "s-project"; form.append(pr); anchor(pr.id, "Projekt"); }
+  if (scope !== "global") {
+    const pr = project(P[scope]); pr.id = "s-project"; form.append(pr); anchor(pr.id, "Projekt");
+    const rn = runnersBox(scope); rn.id = "s-runners"; form.append(rn); anchor(rn.id, "Runner");
+  }
   sections().forEach((s, i) => {
     const box = el("section", "box"); box.id = s.id || "s-" + i; box.append(el("h2", null, s.title)); if (s.help) box.append(el("p", null, s.help));
     if (s.fields) box.append(grid(s.fields));
@@ -393,6 +396,59 @@ function project(p) {
     const how = el("div", "muted"); how.append("Zugänge trägst du selbst ein, die Seite zeigt nur, ob sie da sind: ", el("code", null, `gh secret set NAME --repo ${p.repo}`));
     box.append(how);
   }
+  return box;
+}
+
+// How many runners the project has on this machine. GitHub gives each runner one job, so this is how many
+// tickets run at once; the board adds copies of a runner that is here or removes idle ones (factory/runners.py).
+function runnersBox(repo) {
+  const box = el("section", "box"); box.append(el("h2", null, "Runner auf diesem Rechner"));
+  box.append(el("p", null, "Jeder Runner arbeitet an einem Ticket zur Zeit; weitere Tickets warten, bis einer frei wird. "
+    + "Mehr Runner teilen sich Kerne, Arbeitsspeicher und Platte dieses Rechners (Seite Rechner). Weggenommen werden nur Runner ohne laufenden Job."));
+  const body = el("div", "muted", "lädt …"); box.append(body);
+  let timer = 0;
+  const show = r => {
+    body.replaceChildren(); body.className = "";
+    if (r.error && !r.runners) { body.append(el("div", "bad", r.error)); return; }
+    const list = el("ul", "plain");
+    for (const x of r.runners) {
+      const li = el("li"); const on = x.status === "online";
+      li.append(el("span", on ? "ok" : "bad", on ? "● online" : "○ " + x.status), " ", el("code", null, x.name), x.busy ? " · arbeitet an einem Job" : " · frei");
+      list.append(li);
+    }
+    for (const x of r.elsewhere || []) list.append(el("li", "muted", "auf einem anderen Rechner: " + x.name + " (" + x.status + ")"));
+    if (!r.runners.length) list.append(el("li", "muted", "Keiner. Den ersten Runner eines Projekts richtest du von Hand ein (README); danach geht es hier."));
+    body.append(list);
+    if (r.error) body.append(el("div", "bad", "GitHub: " + r.error));
+    const row = el("div", "row"), input = el("input"); input.type = "number"; input.min = 0; input.max = r.max; input.value = r.count;
+    input.setAttribute("aria-label", "Anzahl Runner"); input.style.flex = "0 0 90px";
+    const go = el("button", "act primary", "Übernehmen"); go.type = "button";
+    const busy = r.status && r.status.running;
+    go.disabled = busy || !r.runners.length; input.disabled = busy;
+    go.onclick = async () => {
+      const n = Number(input.value);
+      if (!Number.isInteger(n) || n < 0 || n > r.max) return say(`Zwischen 0 und ${r.max} Runner.`, "bad");
+      if (n === r.count) return;
+      if (n < r.count && !confirm(`${r.count - n} Runner von ${repo} entfernen? Ihre Ordner auf diesem Rechner werden gelöscht.`)) return;
+      try {
+        const res = await api("/api/runners", { repo, count: n });
+        if (res.error) return say(res.error, "bad");
+        say(""); load();
+      } catch (e) { say("Fehlgeschlagen: " + e.message, "bad"); }
+    };
+    row.append(input, go);
+    if (busy) row.append(el("span", "muted", r.status.step || "arbeitet …"));
+    body.append(row);
+    if (r.status && !r.status.running && r.status.message) body.append(el("div", "ok", r.status.message));
+    if (r.status && !r.status.running && r.status.error) body.append(el("div", "bad", r.status.error));
+    if (busy) { clearTimeout(timer); timer = setTimeout(load, 3000); }
+  };
+  const load = async () => {
+    if (!box.isConnected && timer) return;   // the page moved on to another project
+    try { show(await api("/api/runners?repo=" + encodeURIComponent(repo))); }
+    catch (e) { body.replaceChildren(el("div", "bad", "Konnte die Runner nicht lesen: " + e.message)); }
+  };
+  load();
   return box;
 }
 

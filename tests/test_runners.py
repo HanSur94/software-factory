@@ -1,0 +1,133 @@
+"""Setting how many runners a project has on this machine (factory/runners.py), without GitHub or launchd."""
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from factory import runners
+
+REPO = "owner/netloom"
+
+
+def make_runner(home: Path, folder: str, name: str, repo: str = REPO) -> Path:
+    d = home / folder
+    (d / "bin").mkdir(parents=True)
+    (d / "bin" / "Runner.Listener").write_text("x")
+    (d / "_work").mkdir()
+    (d / "_work" / "big").write_text("checkout")
+    (d / ".credentials").write_text("secret")
+    (d / ".runner").write_text(json.dumps({"agentName": name, "gitHubUrl": f"https://github.com/{repo}"}), encoding="utf-8-sig")
+    return d
+
+
+class Fake:
+    """Stands in for gh, cp, config.sh and svc.sh; config.sh writes .runner as the real one does."""
+
+    def __init__(self, busy=()):
+        self.busy, self.calls, self.registered = set(busy), [], {}
+
+    def __call__(self, args, cwd=None, timeout=0):
+        self.calls.append((list(args), cwd))
+        ok = lambda out="": subprocess.CompletedProcess(args, 0, out, "")
+        if args[0] == "gh":
+            if "registration-token" in args[-1] or "remove-token" in args[-1]:
+                return ok(json.dumps({"token": "T"}))
+            repo = args[-1].split("/actions/")[0].removeprefix("repos/")
+            infos = [json.loads((p / ".runner").read_text(encoding="utf-8-sig")) for p in self.home.glob("actions-runner*")
+                     if (p / ".runner").exists()]
+            names = sorted(i["agentName"] for i in infos if i["gitHubUrl"].endswith("/" + repo))
+            return ok(json.dumps({"runners": [{"name": n, "status": "online", "busy": n in self.busy,
+                                                "labels": [{"name": "self-hosted", "type": "read-only"},
+                                                           {"name": "netloom", "type": "custom"}]} for n in names]}))
+        if args[0] == "cp":
+            src, dst = Path(args[2]), Path(args[3])
+            shutil.copytree(src, dst) if src.is_dir() else shutil.copy(src, dst)
+            return ok()
+        if args[0] == "./config.sh" and args[1] == "--unattended":
+            name = args[args.index("--name") + 1]
+            (Path(cwd) / ".runner").write_text(json.dumps({"agentName": name, "gitHubUrl": args[args.index("--url") + 1]}),
+                                               encoding="utf-8-sig")
+        return ok()
+
+
+@pytest.fixture
+def home(tmp_path):
+    make_runner(tmp_path, "actions-runner-netloom-1", "MacMini-netloom-1")
+    make_runner(tmp_path, "actions-runner-netloom-2", "MacMini-netloom-2")
+    make_runner(tmp_path, "actions-runner-factory-1", "MacMini-factory-1", repo="owner/ck3")
+    return tmp_path
+
+
+def fake_for(home, **kw):
+    f = Fake(**kw)
+    f.home = home
+    return f
+
+
+def test_only_the_projects_own_runners_are_counted(home):
+    assert [r["name"] for r in runners.local(REPO, home)] == ["MacMini-netloom-1", "MacMini-netloom-2"]
+    assert [r["name"] for r in runners.local("owner/ck3", home)] == ["MacMini-factory-1"]
+
+
+def test_adding_copies_program_files_registers_with_the_labels_and_starts_the_service(home):
+    fake = fake_for(home)
+    result = runners.scale(REPO, 4, home, fake)
+    assert result["added"] == ["MacMini-netloom-3", "MacMini-netloom-4"]
+    new = home / "actions-runner-netloom-4"
+    assert (new / "bin" / "Runner.Listener").exists()
+    assert not (new / ".credentials").exists() and not (new / "_work").exists()   # neither the registration nor the work
+    config = next(a for a, cwd in fake.calls if a[0] == "./config.sh" and cwd == new)
+    assert config[config.index("--labels") + 1] == "netloom"
+    assert [a for a, cwd in fake.calls if cwd == new and a[0] == "./svc.sh"] == [["./svc.sh", "install"], ["./svc.sh", "start"]]
+    assert "4 Runner" in result["message"]
+
+
+def test_removing_takes_idle_runners_from_the_top_and_leaves_busy_ones(home):
+    fake = fake_for(home, busy={"MacMini-netloom-2"})
+    result = runners.scale(REPO, 0, home, fake)
+    assert result["removed"] == ["MacMini-netloom-1"]
+    assert (home / "actions-runner-netloom-2").exists() and not (home / "actions-runner-netloom-1").exists()
+    assert "1 weitere laufen gerade" in result["message"]
+    assert (["./config.sh", "remove", "--token", "T"], home / "actions-runner-netloom-1") in fake.calls
+
+
+def test_without_a_runner_to_copy_from_nothing_is_set_up(tmp_path):
+    with pytest.raises(RuntimeError, match="von Hand"):
+        runners.add(REPO, tmp_path, fake_for(tmp_path))
+
+
+def test_a_failed_registration_leaves_no_half_folder(home):
+    fake = fake_for(home)
+    real = fake.__call__
+
+    def failing(args, cwd=None, timeout=0):
+        if args[0] == "./config.sh":
+            return subprocess.CompletedProcess(args, 1, "", "token expired")
+        return real(args, cwd, timeout)
+    with pytest.raises(RuntimeError, match="token expired"):
+        runners.add(REPO, home, failing)
+    assert not (home / "actions-runner-netloom-3").exists()
+
+
+def test_out_of_range_counts_are_refused(home):
+    with pytest.raises(ValueError):
+        runners.scale(REPO, runners.MAX_RUNNERS + 1, home, fake_for(home))
+    assert "error" in runners.Scaler(home, fake_for(home)).start(REPO, -1)
+
+
+def test_state_lists_runners_here_and_elsewhere(home):
+    fake = fake_for(home)
+    real = fake.__call__
+
+    def with_other(args, cwd=None, timeout=0):
+        out = real(args, cwd, timeout)
+        if args[0] == "gh" and "runners?" in args[-1]:
+            data = json.loads(out.stdout)
+            data["runners"].append({"name": "MacBookPro-netloom-1", "status": "offline", "busy": False, "labels": []})
+            out = subprocess.CompletedProcess(args, 0, json.dumps(data), "")
+        return out
+    s = runners.state(REPO, home, with_other)
+    assert s["count"] == 2 and [r["status"] for r in s["runners"]] == ["online", "online"]
+    assert s["elsewhere"] == [{"name": "MacBookPro-netloom-1", "status": "offline", "busy": False}]
