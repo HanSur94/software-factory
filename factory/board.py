@@ -783,6 +783,21 @@ def _show_cost() -> bool:
 TOKEN_FILE = Path.home() / ".cache" / "software-factory" / "board-token"
 
 
+def allowed_hosts(port: int, extra=None) -> set[str]:
+    """The Host headers the board answers: this machine, plus the names in board.hosts.
+
+    board.hosts is for a proxy the owner set up themselves, such as `tailscale serve` on their tailnet:
+    such a proxy passes the browser's Host on, so its name has to be listed here. A name is matched as the
+    browser sends it: with its port unless it is the default one (443 for https, 80 for http).
+    """
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    for name in extra or []:
+        name = str(name).strip().lower()
+        if name:
+            hosts.add(name)
+    return hosts
+
+
 def _page_token() -> str:
     """The page's write token, kept across restarts: a tab opened before a restart can still act.
 
@@ -1185,11 +1200,11 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
     # The settings page can change which commands run, so its requests must come from this page on this
     # machine: the token is only readable by a page served from here, and the Host check stops DNS rebinding.
     token = _page_token()
-    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    hosts = allowed_hosts(port, conf.get("hosts"))
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.headers.get("Host") not in hosts:
+            if (self.headers.get("Host") or "").lower() not in hosts:
                 return self.send_error(403)
             url = urlparse(self.path)
             if url.path == "/api/board":
@@ -1345,7 +1360,7 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
                 self.send_error(404)
 
         def do_POST(self):
-            if self.headers.get("Host") not in hosts or not secrets.compare_digest(
+            if (self.headers.get("Host") or "").lower() not in hosts or not secrets.compare_digest(
                     self.headers.get("X-Factory-Token") or "", token):
                 return self.send_error(403)
             length = int(self.headers.get("Content-Length") or 0)

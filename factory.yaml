@@ -260,6 +260,10 @@ board:
   keepalive_minutes: 40
   # Kosten in Dollar (Schätzung nach Listenpreis) statt Tokens zeigen. Mit einem Abo zählen die Tokens.
   show_cost: false
+  # Weitere Namen, unter denen das Board antwortet, wenn du selbst einen Proxy davorsetzt, etwa
+  # `tailscale serve` im eigenen Tailnet: mac-mini.tailnet.ts.net (mit :port, wenn nicht 443/80).
+  # Leer heißt: nur 127.0.0.1 und localhost. Gehört nach settings.local.yaml.
+  hosts: []
   repos: []                        # Produkt-Repos, deren Tickets das Board zeigt (owner/name)
   local: []                        # Ordner lokaler Läufe
 
