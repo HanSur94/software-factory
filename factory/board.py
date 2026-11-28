@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 import yaml
 
-from . import cleanup, config, connect, floormap, flowlog, keepalive, machine, overview, settings, usage, watch
+from . import cleanup, config, connect, floormap, flowlog, keepalive, machine, overview, runners, settings, usage, watch
 from . import judge as judging
 from .config import ROOT
 
@@ -1179,6 +1179,7 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
         return cfg_cache["cfg"]
     monitor = machine.Monitor(machine_cfg).start()
     cleaner = cleanup.Cleaner()
+    scaler = runners.Scaler()   # how many runners a project has on this machine (settings page)
 
     def runners_now() -> list[dict]:
         return (monitor.tick() or {}).get("runners") or []
@@ -1356,6 +1357,10 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
                 self._json(look)
             elif url.path == "/api/machine":
                 self._json(lambda: monitor.state((snap.value or {}).get("cards") or []))
+            elif url.path == "/api/runners":
+                repo = (parse_qs(url.query).get("repo") or [""])[0]
+                self._json(lambda: {**runners.state(repo), "status": scaler.status(repo)} if repo in repos
+                           else {"error": "Unbekanntes Projekt."})
             else:
                 self.send_error(404)
 
@@ -1458,6 +1463,17 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
                         return {"error": "Aufräumen gibt es nur für Projekte auf GitHub."}
                     return cleaner.start(repo, runners_now, str(body.get("runner") or "") or None)
                 self._json(clean)
+            elif url.path == "/api/runners":
+                def resize():
+                    repo = str(body.get("repo") or "")
+                    if repo not in repos:
+                        return {"error": "Unbekanntes Projekt."}
+                    try:
+                        count = int(body.get("count"))
+                    except (TypeError, ValueError):
+                        return {"error": "Die Zahl der Runner fehlt."}
+                    return scaler.start(repo, count)
+                self._json(resize)
             elif url.path == "/api/machine/kill":
                 self._json(lambda: monitor.kill(int(body.get("pid") or 0)))
             elif url.path == "/api/connect":
