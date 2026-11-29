@@ -18,6 +18,10 @@ def make_runner(home: Path, folder: str, name: str, repo: str = REPO) -> Path:
     (d / "_work").mkdir()
     (d / "_work" / "big").write_text("checkout")
     (d / ".credentials").write_text("secret")
+    for extra in (".runner_migrated", ".runner.old", ".credentials_migrated", ".credentials_rsaparams.old", ".service.old"):
+        (d / extra).write_text("registration")   # what newer runners and their self-updates leave next to .runner
+    (d / ".env").write_text("LANG=en_US.UTF-8\n")
+    (d / ".path").write_text("/usr/bin:/Users/me/.local/bin\n")
     (d / ".runner").write_text(json.dumps({"agentName": name, "gitHubUrl": f"https://github.com/{repo}"}), encoding="utf-8-sig")
     return d
 
@@ -46,6 +50,8 @@ class Fake:
             shutil.copytree(src, dst) if src.is_dir() else shutil.copy(src, dst)
             return ok()
         if args[0] == "./config.sh" and args[1] == "--unattended":
+            if any((Path(cwd) / f).exists() for f in (".runner", ".runner_migrated", ".credentials", ".credentials_migrated")):
+                return subprocess.CompletedProcess(args, 1, "Cannot configure the runner because it is already configured.", "")
             name = args[args.index("--name") + 1]
             (Path(cwd) / ".runner").write_text(json.dumps({"agentName": name, "gitHubUrl": args[args.index("--url") + 1]}),
                                                encoding="utf-8-sig")
@@ -78,6 +84,8 @@ def test_adding_copies_program_files_registers_with_the_labels_and_starts_the_se
     new = home / "actions-runner-netloom-4"
     assert (new / "bin" / "Runner.Listener").exists()
     assert not (new / ".credentials").exists() and not (new / "_work").exists()   # neither the registration nor the work
+    left = {p.name for p in new.iterdir() if p.name.startswith(".")} - {".runner"}   # .runner is the new registration
+    assert left == {".env", ".path"}   # config.sh refuses a folder with an old registration file; the PATH comes along
     config = next(a for a, cwd in fake.calls if a[0] == "./config.sh" and cwd == new)
     assert config[config.index("--labels") + 1] == "netloom"
     assert [a for a, cwd in fake.calls if cwd == new and a[0] == "./svc.sh"] == [["./svc.sh", "install"], ["./svc.sh", "start"]]

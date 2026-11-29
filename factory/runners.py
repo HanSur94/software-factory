@@ -24,7 +24,11 @@ import time
 from pathlib import Path
 
 MAX_RUNNERS = 12              # per project and machine; more is a typo rather than a plan
-SKIP = {".runner", ".credentials", ".credentials_rsaparams", ".service", "_work", "_diag"}   # the registration and the work
+SKIP = {"_work", "_diag"}                                    # the work and the logs
+# The registration: .runner, .credentials, .credentials_rsaparams and .service, plus what newer runners write next to
+# them (.runner_migrated, .credentials_migrated) and the .old copies a self-update leaves. config.sh refuses a folder
+# that still holds any of them ("already configured").
+REGISTRATION = re.compile(r"^\.(runner|credentials|service)([._].*)?$")
 NUMBERED = re.compile(r"^(.*?)-?(\d+)$")
 
 
@@ -100,7 +104,7 @@ def add(repo: str, home: Path | None = None, run=_run) -> str:
     folder.mkdir()
     try:
         for entry in here[-1]["folder"].iterdir():   # program files only; on APFS cp -c clones without extra space
-            if entry.name not in SKIP:
+            if entry.name not in SKIP and not REGISTRATION.match(entry.name):
                 proc = run(["cp", "-cR", str(entry), str(folder / entry.name)], timeout=600)
                 if proc.returncode:
                     proc = run(["cp", "-R", str(entry), str(folder / entry.name)], timeout=600)
