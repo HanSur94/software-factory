@@ -29,6 +29,7 @@ SKIP = {"_work", "_diag"}                                    # the work and the 
 # them (.runner_migrated, .credentials_migrated) and the .old copies a self-update leaves. config.sh refuses a folder
 # that still holds any of them ("already configured").
 REGISTRATION = re.compile(r"^\.(runner|credentials|service)([._].*)?$")
+RUNNER_ENV = (".path", ".env")                               # the PATH and variables the runner gives its jobs
 NUMBERED = re.compile(r"^(.*?)-?(\d+)$")
 
 
@@ -115,11 +116,18 @@ def add(repo: str, home: Path | None = None, run=_run) -> str:
                 "--work", "_work"]
         if labels:
             args += ["--labels", ",".join(labels)]
+        # config.sh writes .path and .env anew from the environment it runs in. Started from the board, that is the
+        # board service's bare PATH, and the new runner would not find claude, node or the factory's Python: the runner
+        # copied from knows the PATH its jobs need, so its files are put back before the service starts.
+        keep = {n: (here[-1]["folder"] / n).read_bytes() for n in RUNNER_ENV if (here[-1]["folder"] / n).is_file()}
         for step in (args, ["./svc.sh", "install"], ["./svc.sh", "start"]):
             proc = run(step, cwd=folder, timeout=300)
             if proc.returncode:
                 raise RuntimeError(f"{step[0]} {step[1] if step[0] == './svc.sh' else ''}".strip()
                                    + f" schlug fehl: {(proc.stderr or proc.stdout).strip()[-300:]}")
+            if step is args:
+                for n, data in keep.items():
+                    (folder / n).write_bytes(data)
     except BaseException:
         if not (folder / ".runner").exists():   # nothing registered yet: leave no half folder behind
             shutil.rmtree(folder, ignore_errors=True)
