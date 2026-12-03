@@ -55,6 +55,8 @@ class Fake:
             name = args[args.index("--name") + 1]
             (Path(cwd) / ".runner").write_text(json.dumps({"agentName": name, "gitHubUrl": args[args.index("--url") + 1]}),
                                                encoding="utf-8-sig")
+            (Path(cwd) / ".path").write_text("/opt/homebrew/bin:/usr/bin:/bin\n")   # the real one writes the PATH it runs in
+            (Path(cwd) / ".env").write_text("LANG=C\n")
         return ok()
 
 
@@ -90,6 +92,14 @@ def test_adding_copies_program_files_registers_with_the_labels_and_starts_the_se
     assert config[config.index("--labels") + 1] == "netloom"
     assert [a for a, cwd in fake.calls if cwd == new and a[0] == "./svc.sh"] == [["./svc.sh", "install"], ["./svc.sh", "start"]]
     assert "4 Runner" in result["message"]
+
+
+def test_a_new_runner_keeps_the_path_of_the_runner_it_was_copied_from(home):
+    """Runners added from the board could not find claude: config.sh had written the board service's bare PATH."""
+    runners.scale(REPO, 3, home, fake_for(home))
+    new = home / "actions-runner-netloom-3"
+    assert (new / ".path").read_text() == "/usr/bin:/Users/me/.local/bin\n"
+    assert (new / ".env").read_text() == "LANG=en_US.UTF-8\n"
 
 
 def test_removing_takes_idle_runners_from_the_top_and_leaves_busy_ones(home):
