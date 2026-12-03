@@ -68,3 +68,36 @@ def test_a_pull_request_with_a_merge_conflict_says_so_on_its_card():
     building = {"column": "build", "step": "Implementierer", "detail": ""}
     board.conflicted_pr(building, {"pr_state": "OPEN", "conflict": True, "base": "develop"})
     assert "conflict" not in building   # only a pull request waiting for its merge
+
+
+def test_a_ticket_whose_issue_is_closed_leaves_the_queue():
+    """Tickets closed by the owner's own pull requests stood in the queue, waiting for a slot that never came."""
+    queued = board.card("o/game", 95, {"status.json": '{"phase": "intake", "queued": "alle 3 Plätze sind belegt"}'},
+                        None, None)
+    assert queued["column"] == "queue"
+    board.closed_issue(queued, {"state": "OPEN", "stateReason": None})
+    assert queued["column"] == "queue"
+    board.closed_issue(queued, {"state": "CLOSED", "stateReason": "COMPLETED"})
+    assert queued["column"] == "done" and queued["step"] == "Issue geschlossen" and not queued["restartable"]
+
+
+def test_a_closed_ticket_no_longer_waits_for_a_runner():
+    running = board.card("o/game", 82, {"status.json": '{"phase": "implement", "current": "implementer"}'}, None, None)
+    assert running["running"]
+    board.closed_issue(running, {"state": "CLOSED", "stateReason": "NOT_PLANNED"})
+    assert not running["running"] and running["column"] == "done" and running["step"] == "verworfen"
+
+
+def test_a_closed_part_counts_as_done_for_its_parent():
+    parent = _split_card(10, [11, 12])
+    first = board.card("o/game", 11, {"status.json": '{"phase": "intake", "queued": "voll"}'}, None, None)
+    second = board.card("o/game", 12, {"status.json": '{"phase": "merged"}'}, None, None)
+    board.closed_issue(first, {"state": "CLOSED", "stateReason": "COMPLETED"})
+    board.follow_parts([parent, first, second])
+    assert parent["column"] == "done" and parent["step"] == "alle 2 Teile fertig"
+
+
+def test_a_finished_card_keeps_its_own_step_when_the_issue_is_closed():
+    merged = board.card("o/game", 5, {"status.json": '{"phase": "merged"}'}, None, None)
+    board.closed_issue(merged, {"state": "CLOSED", "stateReason": "COMPLETED"})
+    assert merged["step"] == "automatisch gemergt"

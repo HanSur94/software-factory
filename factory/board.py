@@ -52,7 +52,7 @@ query($owner: String!, $name: String!, $tree: String!, $sweeps: String!, $backlo
     }
     sweeps: object(expression: $sweeps) { ... on Tree { entries { name object { ... on Blob { text } } } } }
     backlog: object(expression: $backlog) { ... on Tree { entries { name } } }
-    issues(first: 50, states: OPEN, labels: ["factory:go", "factory:running", "factory:waiting", "factory:needs-human", "factory:review", "factory:queued", "factory:part", "factory:proposed"]) {
+    issues(first: 100, states: OPEN, labels: ["factory:go", "factory:running", "factory:waiting", "factory:needs-human", "factory:review", "factory:queued", "factory:part", "factory:proposed"]) {
       nodes { number title url labels(first: 10) { nodes { name } } }
     }
   }
@@ -691,13 +691,48 @@ def github_cards(repo: str, branch: str, extra: dict | None = None) -> list[dict
         ci = ci_of_pull_requests(repo, list(prs.values()))
     except Exception:   # the board still shows the tickets when the CI cannot be read
         ci = None
-    follow_parts(cards)
-    for c in cards:
+    for c in cards:   # a merged or closed pull request says more than a closed issue: it goes first
         c["ci"] = None if ci is None else ci.get(prs.get(c["number"]))
         closed_pr(c, c["ci"])
+    unknown = [c["number"] for c in cards if c["number"] not in issues and c["column"] != "done"]
+    try:
+        states = issue_states(repo, unknown)
+    except Exception:   # the board still shows the tickets when the issue states cannot be read
+        states = {}
+    for c in cards:
+        closed_issue(c, states.get(c["number"]))
+    follow_parts(cards)
+    for c in cards:
         conflicted_pr(c, c["ci"])
         c["workflow"]["stations"].append(ci_station(c, c["ci"]))
     return cards
+
+
+def issue_states(repo: str, numbers: list[int]) -> dict[int, dict]:
+    """State and close reason of the given issues, in one query: the board's list holds only open ones."""
+    if not numbers:
+        return {}
+    owner, name = repo.split("/", 1)
+    body = "\n".join(f"i{n}: issueOrPullRequest(number: {n}) {{ ... on Issue {{ state stateReason }} }}"
+                     for n in sorted(set(numbers)))
+    query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {body} }} }}'
+    proc = subprocess.run(["gh", "api", "graphql", "-f", f"query={query}"], text=True, capture_output=True, timeout=60)
+    if not proc.stdout:
+        raise RuntimeError(proc.stderr.strip()[-300:] or "gh api failed")
+    data = (json.loads(proc.stdout).get("data") or {}).get("repository") or {}
+    return {n: data[f"i{n}"] for n in set(numbers) if data.get(f"i{n}")}
+
+
+def closed_issue(card: dict, issue: dict | None) -> None:
+    """A ticket whose issue is closed is over, whatever its last recorded state says: GitHub knows best.
+
+    An issue closed outside the factory (by a pull request of the owner, by hand) left its ticket in the
+    queue or at work on the board, waiting for a slot or a runner that would never come."""
+    if card["column"] == "done" or not issue or issue.get("state") != "CLOSED":
+        return
+    card["column"], card["running"], card["restartable"] = "done", False, False
+    card["step"] = "verworfen" if issue.get("stateReason") == "NOT_PLANNED" else "Issue geschlossen"
+    card["detail"] = "Das Issue ist auf GitHub geschlossen."
 
 
 def closed_pr(card: dict, ci: dict | None) -> None:
