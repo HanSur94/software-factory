@@ -1,6 +1,7 @@
 """Big tickets become several small ones.
 
-A ticket the planner estimates above pipeline.split_above_lines changed lines is not built
+With pipeline.split_tickets on (the default), a ticket the planner estimates above
+pipeline.split_above_lines changed lines is not built
 as one pull request: every task of its plan becomes an issue of its own (a part), and the
 ticket itself waits until all parts are closed. One large ticket went out as one pull
 request of 11,235 lines: too big to review, held from auto-merge, and in conflict with every
@@ -26,8 +27,9 @@ def estimated_lines(plan: dict) -> int:
 
 def wanted(ctx, plan: dict, issue: dict) -> bool:
     """Split this ticket? Never a part (no splitting twice), never a single task, never with the setting off."""
-    limit = int(ctx.cfg["pipeline"].get("split_above_lines") or 0)
-    if not limit or len(plan["tasks"]) < 2 or ctx.label("part") in (issue.get("labels") or []):
+    pipe = ctx.cfg["pipeline"]
+    limit = int(pipe.get("split_above_lines") or 0)
+    if pipe.get("split_tickets") is False or not limit or len(plan["tasks"]) < 2 or ctx.label("part") in (issue.get("labels") or []):
         return False
     return estimated_lines(plan) > limit
 

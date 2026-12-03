@@ -178,6 +178,8 @@ function sections() {
     { path: ["pipeline", "modes", "review"], label: "Review", type: "select", options: MODE },
     { path: ["pipeline", "modes", "judge"], label: "Richter", type: "select", options: MODE },
     { path: ["pipeline", "parallel_tasks"], label: "Arbeiter gleichzeitig je Ticket", type: "number", min: 1, max: 8, step: 1, help: "Unabhängige Tasks laufen gleichzeitig, jeder in einem eigenen Ordner. 1: alle nacheinander." },
+    { path: ["pipeline", "split_tickets"], label: "Große Tickets in Teil-Tickets aufteilen", type: "select", options: ONOFF, help: "An: Schätzt der Planer mehr Zeilen als die Grenze darunter, wird jeder Task ein eigenes Ticket mit eigenem Pull Request; Teile mit Abhängigkeiten warten, bis ihre Vorgänger gemergt sind. Aus: Das Ticket wird als ein Pull Request gebaut, wie groß es auch ist." },
+    { path: ["pipeline", "split_above_lines"], label: "… ab geschätzt mehr als … geänderten Zeilen", type: "number", min: 1, step: 50 },
     { path: ["pipeline", "max_plan_rounds"], label: "Planungsrunden höchstens", type: "number", min: 1, step: 1 },
     { path: ["pipeline", "max_rework_rounds"], label: "Nacharbeitsrunden höchstens", type: "number", min: 0, step: 1 },
     { path: ["pipeline", "escalate_after"], label: "Stärkeres Modell ab Nacharbeitsrunde", type: "number", min: 0, step: 1, help: "Ab dann übernimmt das Modell der Rolle Eskalation." },
@@ -186,6 +188,11 @@ function sections() {
     { path: ["pipeline", "human_plan_approval_above", "tasks"], label: "Plan-Freigabe durch dich ab mehr als … Tasks", type: "number", min: 0, step: 1 },
     { path: ["pipeline", "promote_after", "agreement"], label: "Reif zum Blockieren ab Übereinstimmung", type: "number", min: 0, max: 1, step: 0.05, help: "Nur für den Bericht: Anteil, zu dem eine beratende Station recht behielt." },
     { path: ["pipeline", "promote_after", "tickets"], label: "… und nach so vielen Tickets", type: "number", min: 1, step: 1 },
+  ] });
+  out.push({ title: "Gleichzeitig und Budget", help: "Wie viele Tickets gleichzeitig laufen. Ein Ticket belegt seinen Platz von der Aufnahme bis zum Pull Request; wartet es auf dich oder auf deinen Merge, ist der Platz frei. Weitere Tickets warten im Eingang („wartet auf einen freien Platz“) und rücken der Reihe nach auf.", fields: [
+    { path: ["limits", "max_parallel_tickets"], label: "Tickets gleichzeitig höchstens", type: "number", min: 0, step: 1, help: "0: ohne Grenze. Ein Ticket kann mehrere Jobs zugleich laufen lassen (Arbeiter je Ticket), also nicht höher als die Runner des Projekts tragen." },
+    { path: ["limits", "daily_budget_usd"], label: "Tagesbudget aller Tickets ($)", type: "number", min: 0, step: 1, help: "Ist es aufgebraucht, startet bis zum nächsten Tag (UTC) kein neues Ticket. 0: ohne Grenze." },
+    { path: ["limits", "min_free_disk_gb"], label: "Freier Platz auf der Platte mindestens (GB)", type: "number", min: 0, step: 1, help: "Vor Umsetzung und Checks wartet ein Ticket, bis so viel frei ist. 0: keine Prüfung." },
   ] });
   out.push({ title: "Auslieferung", help: "Ob ein Ticket ohne dich gemergt wird, und unter welchen Regeln. Ist eine Regel nicht erfüllt, bleibt der Pull Request offen und wartet auf dich.", fields: [
     { path: ["delivery", "auto_merge"], label: "Automatisch mergen", type: "select", options: ONOFF },
