@@ -551,6 +551,11 @@
           "type": "boolean",
           "description": "Write a closing report on the issue once its pull request is merged (factory/summary.py)."
         },
+        "max_conflict_rounds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How often the factory resolves a merge conflict of its pull request with the base itself, one round per new base commit (deliver.base_conflict)."
+        },
         "review_on_pr": {
           "type": "boolean",
           "description": "Post the reviewer's findings as a review on the pull request, blocking ones on their lines (factory/prreview.py)."

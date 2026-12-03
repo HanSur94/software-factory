@@ -181,11 +181,26 @@ class GitHubHost:
         """The head commit of an open pull request and whether GitHub sees a merge conflict with its base, in one
         call. None when the pull request is no longer open."""
         number = url.rstrip("/").rsplit("/", 1)[-1]
-        pr = self._api("GET", f"pulls/{number}", check=False) or {}
-        if pr.get("state") != "open":
-            return None
-        # mergeable_state "dirty" is GitHub's word for a conflict; while it computes, mergeable is null.
-        return {"head": (pr.get("head") or {}).get("sha"), "conflict": pr.get("mergeable_state") == "dirty"}
+        for attempt in range(3):
+            pr = self._api("GET", f"pulls/{number}", check=False) or {}
+            if pr.get("state") != "open":
+                return None
+            if pr.get("mergeable") is not None or attempt == 2:
+                break
+            time.sleep(3)   # GitHub computes mergeability only when asked, and answers null until it has
+        # mergeable_state: clean, behind (the base moved on and the branch protection wants it current), dirty (a
+        # conflict), blocked (required checks or reviews missing), unstable (other checks red), unknown (computing).
+        state = pr.get("mergeable_state") or "unknown"
+        return {"head": (pr.get("head") or {}).get("sha"), "conflict": state == "dirty", "merge_state": state}
+
+    def update_branch(self, url: str, head: str) -> str | None:
+        """Let GitHub merge the base into the pull request's branch. None on success, otherwise GitHub's reason."""
+        number = url.rstrip("/").rsplit("/", 1)[-1]
+        try:
+            self._api("PUT", f"pulls/{number}/update-branch", {"expected_head_sha": head})
+        except HostError as exc:
+            return str(exc)[-300:]
+        return None
 
     def failed_check(self, sha: str) -> tuple[str, str] | None:
         """(check name, workflow run id) of a red check on this commit that no run of the same name made up for."""
@@ -339,6 +354,15 @@ class LocalHost:
 
     def pull_request(self, url: str) -> dict | None:
         return None   # a local run has a branch, not a pull request
+
+    def update_branch(self, url: str, head: str) -> str | None:
+        with open(self.run_dir / "updated-branches.jsonl", "a") as fh:
+            fh.write(json.dumps({"pr": url, "head": head}) + "\n")
+        return None
+
+    @staticmethod
+    def caller_workflow() -> str:
+        return "factory.yml"
 
     def pr_diff(self, url: str) -> dict[str, str | None] | None:
         return None   # nothing to review on

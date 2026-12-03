@@ -195,6 +195,8 @@ Merging then happens without a human, but only if all rules are met (`delivery.a
 
 If a rule is not met, the pull request stays open and the comment on the issue names the reason. New projects start without auto-merge.
 
+If the rules are met but GitHub refuses the merge for now (required checks still running, the branch behind its base, mergeability not worked out yet), the factory waits instead of giving up: the event `merge_waiting` tells the sweep to try again. A branch that is only behind its base is brought up to date by GitHub (update branch), and the project's checks start again on it. A conflict found when the base is brought in at delivery is resolved right away (phase `rework_base`), not at the next sweep. After each automatic merge the factory starts the orchestrator at once, so the other open pull requests on the same base are checked within minutes. The factory resolves a conflict at most `delivery.max_conflict_rounds` times (default 3); after that it stays with you.
+
 ## More autonomy
 
 Three switches let the factory do more on its own. Together they look like this in the profile:
@@ -217,7 +219,8 @@ overrides:
 - **Orchestrator** (`python3 -m factory orchestrate`, on a schedule in the calling workflow): looks at all tickets of the project and
   - restarts tickets whose run broke off (no run and no event for `orchestrator.stale_minutes`) or that got stuck on a fault of the machinery, at most `orchestrator.max_auto_restarts` times; stops caused by the work itself (budget, rework rounds, judge) stay with you;
   - fetches CI results that never arrived (red: rework, green: merge);
-  - brings delivered pull requests that GitHub reports as a merge conflict with the base back up to date by itself: the next run brings in the base, the implementer resolves the conflict (phase `rework_base`), then checks, review and judge test again. At most once per commit of the base, only with a free slot and daily budget left; a conflict that stays waits for you;
+  - brings delivered pull requests that GitHub reports as a merge conflict with the base back up to date by itself: the next run brings in the base, the implementer resolves the conflict (phase `rework_base`), then checks, review and judge test again. At most once per commit of the base and `delivery.max_conflict_rounds` times in all, only with a free slot and daily budget left; a conflict that stays waits for you;
+  - with auto-merge on, brings a pull request that is behind its base up to date and tries a merge GitHub refused for now again;
   - gives free slots to waiting tickets.
 
   `limits.max_parallel_tickets` and `limits.daily_budget_usd` (spending of all tickets of one UTC day) limit slots and money. A ticket without a slot waits with the label `factory:queued`; every run that ends starts the oldest waiting one itself, the schedule is only the net underneath.
