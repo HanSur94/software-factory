@@ -241,6 +241,9 @@ delivery:
   # Ist ein Ticket gemergt, schreibt die Factory einen Abschlussbericht ins Issue: Auftrag, was umgesetzt
   # wurde, Nachweise (Checks, Review, Richter, CI), Bild-Belege, Annahmen und Aufwand (factory/summary.py).
   closing_summary: true
+  # Die Befunde des Reviewers als Review im Pull Request: blockierende Punkte als Kommentare an ihren Zeilen
+  # (factory/prreview.py). Sonst stehen sie nur in der Beschreibung des Pull Requests.
+  review_on_pr: true
   # Ein Pull Request der Factory startet keine Workflows des Projekts. Verlangt der Branch-Schutz
   # Checks, startet die Factory die hier genannten Workflows selbst auf dem Ticket-Branch
   # (sie brauchen den Auslöser workflow_dispatch). Eintrag: Dateiname, oder { file, inputs }.
