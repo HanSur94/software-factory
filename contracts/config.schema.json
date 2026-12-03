@@ -289,6 +289,10 @@
           "minimum": 0,
           "description": "0 = no limit. After this long a run starts no new task or check round: it hands the ticket to a new run of the workflow, so the job time limit (run-ticket.yml) never cuts work off."
         },
+        "split_tickets": {
+          "type": "boolean",
+          "description": "Split a ticket the planner estimates above split_above_lines into parts; false never splits."
+        },
         "split_above_lines": {
           "type": "integer",
           "minimum": 0,

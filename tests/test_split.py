@@ -82,6 +82,16 @@ def test_a_single_task_is_never_split(product, monkeypatch):
     assert st["phase"] == "delivered" and not _created(product)
 
 
+def test_with_splitting_off_a_big_plan_is_built_as_one_ticket():
+    plan = {"tasks": [{"estimated_lines": 5000}, {"estimated_lines": 5000}]}
+    ctx = SimpleNamespace(cfg={"pipeline": {"split_tickets": False, "split_above_lines": 800}}, label=lambda n: f"factory:{n}")
+    assert not split.wanted(ctx, plan, {"labels": []})
+    ctx.cfg["pipeline"]["split_tickets"] = True
+    assert split.wanted(ctx, plan, {"labels": []})
+    del ctx.cfg["pipeline"]["split_tickets"]          # a profile written before the switch keeps splitting
+    assert split.wanted(ctx, plan, {"labels": []})
+
+
 class Host:
     def __init__(self, issues):
         self.issues, self.dispatched, self.closed, self.label_calls = issues, [], [], []

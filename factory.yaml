@@ -124,8 +124,10 @@ pipeline:
   parallel_tasks: 3
   max_plan_rounds: 2
   max_rework_rounds: 3
-  # Schätzt der Planer mehr geänderte Zeilen als das, wird jeder Task ein eigenes Ticket mit eigenem
-  # Pull Request (factory/split.py). 0 schaltet das ab.
+  # Große Tickets aufteilen: Schätzt der Planer mehr geänderte Zeilen als split_above_lines, wird jeder
+  # Task ein eigenes Ticket mit eigenem Pull Request (factory/split.py). false: nie aufteilen, das Ticket
+  # wird als ein Pull Request gebaut, wie groß es auch ist.
+  split_tickets: true
   split_above_lines: 800
   escalate_after: 2
   max_judge_rounds: 2
