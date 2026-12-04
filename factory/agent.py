@@ -85,7 +85,7 @@ def runtime_info() -> dict:
 def run_agent(
     cfg: dict, profile: dict, role: str, prompt: str, cwd: Path, *,
     model: str, effort: str | None, budget_usd: float, dirs: list[Path], plugin_dirs: list[Path],
-    on_tool=None, on_event=None, env_extra: dict | None = None,
+    on_tool=None, on_event=None, env_extra: dict | None = None, extra_commands: list[str] = (),
 ) -> AgentResult:
     rc = cfg["roles"][role]
     ac = cfg.get("agent", {})
@@ -98,7 +98,7 @@ def run_agent(
     req = harnesses.Request(
         prompt=prompt, cwd=cwd, model=model, effort=effort, budget_usd=budget_usd, fallback=rc.get("fallback"),
         dirs=list(dirs), plugin_dirs=list(plugin_dirs), tools=rc.get("tools", "read"),
-        agent_commands=list(profile.get("agent_commands") or []), sandboxed=box,
+        agent_commands=list(profile.get("agent_commands") or []), extra_commands=list(extra_commands), sandboxed=box,
         command=(ac.get("command") if default else "") or "", settings=ac)
     env = {**clean_env(cfg, profile, h), **(env_extra or {})}
     rtk = rtks.find(cfg) if "shell_hook" in h.capabilities else ""

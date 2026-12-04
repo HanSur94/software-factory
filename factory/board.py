@@ -419,8 +419,12 @@ def evidence_of(text: str | None) -> dict | None:
              for i in record.get("items") or []
              if isinstance(i, dict) and re.fullmatch(r"[\w.-]+", str(i.get("file") or ""))
              and Path(str(i["file"])).suffix.lower() in IMAGE_TYPES]
+    missing = [str(f) for f in record.get("missing") or [] if isinstance(f, str)][:20]
+    if not items and not missing:
+        return None
     return {"round": record.get("round"), "ts": record.get("ts"), "items": items,
-            "skipped": record.get("skipped") or 0} if items else None
+            "skipped": record.get("skipped") or 0, "missing": missing if not items else [],
+            "why": str(record.get("why") or "")[:400] if not items else ""}
 
 
 def evidence_bytes(repo: str, branch: str, number: int, name: str) -> bytes:

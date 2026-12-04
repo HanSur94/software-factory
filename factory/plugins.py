@@ -1,4 +1,10 @@
-"""Skill packs: fetched once, pinned to a commit, loaded only by stations that name them."""
+"""Skill packs: fetched once, pinned to a commit, loaded only by stations that name them.
+
+A pack is a git repository (plugins.<name>.repo at plugins.<name>.ref). Most keep their plugin at the top; one that
+lives in a folder of a larger repository names it with `path` (frontend-design sits in
+anthropics/claude-plugins-official under plugins/frontend-design). A pack whose skills call their own scripts names
+those under `commands`, with {dir} for the plugin folder: a run that loads the pack may start them, and no others.
+"""
 from __future__ import annotations
 
 import subprocess
@@ -7,6 +13,13 @@ from pathlib import Path
 
 def plugin_root(workdir: Path) -> Path:
     return workdir / "plugins"
+
+
+def plugin_dir(cfg: dict, workdir: Path, name: str) -> Path:
+    """The folder to load: the clone, or the folder in it that `path` names."""
+    spec = (cfg.get("plugins") or {}).get(name) or {}
+    sub = str(spec.get("path") or "").strip("/")
+    return plugin_root(workdir) / name / sub if sub else plugin_root(workdir) / name
 
 
 def fetch(cfg: dict, workdir: Path) -> list[str]:
@@ -30,7 +43,17 @@ def fetch(cfg: dict, workdir: Path) -> list[str]:
 
 def available(cfg: dict, workdir: Path, name: str) -> bool:
     spec = (cfg.get("plugins") or {}).get(name) or {}
-    return bool(spec.get("enabled")) and (plugin_root(workdir) / name).is_dir()
+    return bool(spec.get("enabled")) and plugin_dir(cfg, workdir, name).is_dir()
+
+
+def commands(cfg: dict, workdir: Path, names: list[str]) -> list[str]:
+    """The scripts of the loaded packs that a run may start, with {dir} filled in."""
+    out = []
+    for name in names:
+        spec = (cfg.get("plugins") or {}).get(name) or {}
+        folder = str(plugin_dir(cfg, workdir, name))
+        out += [c.replace("{dir}", folder) for c in spec.get("commands") or []]
+    return out
 
 
 def needed_by(rc: dict) -> list[str]:

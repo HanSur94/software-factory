@@ -944,7 +944,8 @@ function card(c, where) {
   if (c.round > 1) foot.append(el("span", "chip", "Runde " + c.round));
   if (MONEY ? c.spent : cardTokens(c)) foot.append(el("span", "chip", MONEY ? c.spent.toFixed(2) + " $" : toks(cardTokens(c)) + " Tokens"));
   if (c.verdict) foot.append(el("span", "chip " + (c.verdict.passed ? "ok" : "bad"), "Richter " + c.verdict.text));
-  if (c.evidence) foot.append(el("span", "chip", c.evidence.items.length + (c.evidence.items.length === 1 ? " Bild" : " Bilder")));
+  if (c.evidence && c.evidence.items.length) foot.append(el("span", "chip", c.evidence.items.length + (c.evidence.items.length === 1 ? " Bild" : " Bilder")));
+  else if (c.evidence && c.evidence.missing.length) foot.append(el("span", "chip warn", "Oberfläche ohne Bild"));
   const ci = (c.workflow.stations || []).find(s => s.id === "ci");
   if (ci && ci.checks.length && ci.state !== "skipped") foot.append(el("span", "chip " + (ci.state === "failed" ? "bad" : ci.state === "done" ? "ok" : ""),
     "CI " + (ci.state === "failed" ? "rot" : ci.state === "done" ? "grün" : "läuft")));
@@ -1119,6 +1120,13 @@ const EVIDENCE_FROM = { agent: "vom Implementierer", repo: "im Repo geändert", 
 const evidenceUrl = (c, i) => `/api/evidence?source=${encodeURIComponent(c.source)}&number=${c.number}&file=${encodeURIComponent(i.file)}&v=${i.hash || ""}`;
 function evidenceFold(c) {
   const items = c.evidence.items;
+  if (!items.length) {   // the change touches the interface, and no picture of it came
+    const m = fold("evidence", "Belege", true, el("span", "n", "keine Bilder"));
+    m.append(el("p", null, "Die Änderung berührt die Oberfläche, aber weder Implementierer noch Fotograf konnten sie abbilden" +
+      (c.evidence.why ? ": " + c.evidence.why : ".")),
+      el("div", "hintline", "Dateien: " + c.evidence.missing.join(", ") + ". Bitte selbst anschauen."));
+    return m;
+  }
   const d = fold("evidence", "Belege", true, el("span", "n", items.length + (items.length === 1 ? " Bild" : " Bilder")));
   const figure = (i, caption) => {
     const f = el("figure", "ev"), b = el("button", "evimg");

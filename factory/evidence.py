@@ -15,6 +15,12 @@ The pictures are shrunk and stored in the ticket's folder on the state branch (e
 evidence.json), never in the product repository. The board shows them, the pull request
 embeds them, and reviewer and judge are asked to look at them (evidence.reviewer_sees,
 evidence.judge_sees). Evidence never stops a ticket: whatever fails here is a note.
+
+A change to the interface needs pictures. Telling the implementer to save some was not enough: of a few hundred
+tickets of a browser app, one had any, because the implementer had nothing to take them with and nothing checked.
+So the implementer gets a screenshot helper (factory/shot.py), and when a round's diff touches interface files
+(ui_files) but no picture came, the photographer station starts the app and takes them (ensure). If that brings
+none either, evidence.json says so (`missing`), and the board, the pull request and the reviewer show it.
 """
 from __future__ import annotations
 
@@ -23,16 +29,27 @@ import json
 import re
 import shutil
 import subprocess
-from pathlib import Path
+from fnmatch import fnmatch
+from pathlib import Path, PurePosixPath
 
 from . import events, gitops, warm
+from .config import ROOT
 from .context import Ctx
 
 IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
-DEFAULTS = {"enabled": True, "max_images": 12, "max_px": 1600, "max_kb": 600, "reviewer_sees": True, "judge_sees": True}
+DEFAULTS = {"enabled": True, "max_images": 12, "max_px": 1600, "max_kb": 600, "reviewer_sees": True, "judge_sees": True,
+            "ask_when_missing": True}
 SIDES = re.compile(r"^(?:(before|after|vorher|nachher)[-_ ](.+)|(.+?)[-_ ](before|after|vorher|nachher))$", re.I)
 SIDE = {"before": "before", "vorher": "before", "after": "after", "nachher": "after"}
-WRITERS = ("implementer",)   # roles that may save pictures
+WRITERS = ("implementer", "photographer")   # roles that may save pictures
+
+# What counts as an interface file when the project names none (evidence.ui_paths in its profile): files that are
+# interface by their kind, and script files in a folder that holds the interface. Tests never count.
+UI_SUFFIXES = {".css", ".scss", ".sass", ".less", ".styl", ".html", ".htm", ".vue", ".svelte", ".astro", ".tsx", ".jsx",
+               ".xaml", ".axaml", ".qml", ".ui", ".uxml", ".uss", ".storyboard", ".xib"}
+UI_FOLDERS = {"web", "frontend", "ui", "client", "components", "pages", "views", "screens", "styles", "widgets"}
+SCRIPT_SUFFIXES = {".ts", ".js", ".mjs", ".cjs", ".tsx", ".jsx", ".dart", ".swift", ".kt"}
+TEST_PARTS = {"test", "tests", "__tests__", "spec", "specs", "e2e", "__snapshots__", "fixtures"}
 
 
 def conf(cfg: dict) -> dict:
@@ -48,6 +65,21 @@ def inbox(ctx: Ctx) -> Path:
     path = Path(ctx.workdir) / "evidence" / str(ctx.ticket)
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def shot_command() -> str:
+    """The factory's screenshot helper, as the command an agent may start."""
+    return f"python3 {ROOT / 'factory' / 'shot.py'}"
+
+
+def commands(ctx: Ctx, role: str) -> list[str]:
+    """What a role may start for its pictures: the screenshot helper, for the roles that save pictures."""
+    return [shot_command()] if enabled(ctx) and role in WRITERS else []
+
+
+def view_hint(ctx: Ctx) -> str:
+    """How to see the project running, as its profile says (evidence.view), for the roles that take pictures."""
+    return str((ctx.profile.get("evidence") or {}).get("view") or "").strip()
 
 
 def dirs(ctx: Ctx, role: str) -> list[Path]:
@@ -78,9 +110,20 @@ def note(ctx: Ctx, role: str) -> str:
                 "change too, name them as a pair: `before-<what>.png` and `after-<what>.png`. They go to the ticket "
                 "and the pull request. The project's own tools find this folder in `$FACTORY_EVIDENCE_DIR`. Do not commit "
                 "pictures to the repository unless the ticket asks for files there. "
-                "A change nobody can see needs no pictures.\n")
+                "A change nobody can see needs no pictures.\n\n"
+                f"To take a screenshot of a page, start the app (in the background) and run `{shot_command()} <url> "
+                f"{inbox(ctx)}/after-<what>.png`; `--click <selector>` opens a panel first, `--selector <css>` pictures "
+                "one element, `--help` lists the rest. Stop what you started when you are done."
+                + (f"\n\nHow to see this project running: {view_hint(ctx)}" if view_hint(ctx) else "") + "\n")
     wanted = {"reviewer": c["reviewer_sees"], "judge": c["judge_sees"]}.get(role)
-    items = manifest(ctx.run_dir).get("items") or []
+    record = manifest(ctx.run_dir)
+    items = record.get("items") or []
+    if wanted and not items and record.get("missing") and role == "reviewer":
+        return ("\n## No pictures of an interface change\n\n"
+                "This change touches interface files (" + ", ".join(f"`{f}`" for f in record["missing"][:8]) + ") but "
+                "neither the implementer nor the photographer could picture it"
+                + (f": {record['why']}" if record.get("why") else "") + ". Judge the interface from the code, and add "
+                "a `minor` finding \"needs a human: look at …\" naming the views a person should check.\n")
     if not wanted or not items:
         return ""
     folder = ctx.run_dir / "evidence"
@@ -218,6 +261,72 @@ def collect(ctx: Ctx, wt: Path, captured: dict | None = None) -> dict:
     return record
 
 
+# ---- an interface change without pictures --------------------------------------------------------------------
+
+def is_ui(path: str, patterns: list[str] | None = None) -> bool:
+    """Whether a changed file is part of what users see: the project's evidence.ui_paths, else the defaults."""
+    p = PurePosixPath(path)
+    if patterns:
+        return any(fnmatch(path, pat) for pat in patterns)
+    parts = {x.lower() for x in p.parts[:-1]}
+    name = p.name.lower()
+    if parts & TEST_PARTS or ".test." in name or ".spec." in name or name.startswith("test_"):
+        return False
+    suffix = p.suffix.lower()
+    return suffix in UI_SUFFIXES or (suffix in SCRIPT_SUFFIXES and bool(parts & UI_FOLDERS))
+
+
+def ui_files(ctx: Ctx, wt: Path) -> list[str]:
+    """The files of this ticket's change, against its base, that users see."""
+    base = ctx.status.get("base_sha")
+    if not base:
+        return []
+    try:
+        changed = gitops.changed_files(wt, base)
+    except gitops.GitError:
+        return []
+    patterns = list((ctx.profile.get("evidence") or {}).get("ui_paths") or [])
+    return [f for f in changed if is_ui(f, patterns)]
+
+
+def mark_missing(ctx: Ctx, files: list[str], why: str = "") -> dict:
+    """Record that this round changed the interface and has no picture of it."""
+    record = {"round": ctx.status.get("round", 1), "rework_round": ctx.status.get("rework_rounds", 0),
+              "ts": events.now(), "items": [], "skipped": 0, "missing": files[:20], "why": why.strip()[:400]}
+    (ctx.run_dir / "evidence.json").write_text(json.dumps(record, ensure_ascii=False, indent=1) + "\n")
+    ctx.emit("evidence", "missing", outcome="warn", detail=f"{len(files)} Oberflächen-Dateien ohne Bild")
+    return record
+
+
+def ensure(ctx: Ctx, wt: Path, record: dict, photograph) -> dict:
+    """After gather(): if this round changed the interface and brought no picture, ask the photographer once per
+    ticket (photograph(files) -> why it could not, or ""), collect again, and record what is still missing."""
+    if not enabled(ctx) or (record or {}).get("items"):
+        return record
+    files = ui_files(ctx, wt)
+    if not files:
+        return record
+    why = ctx.status.get("evidence_why", "")
+    if conf(ctx.cfg)["ask_when_missing"] and not ctx.status.get("evidence_asked"):
+        ctx.status["evidence_asked"] = True   # once per ticket: an app it cannot start stays unstartable
+        try:
+            why = photograph(files) or ""
+        except Exception as exc:   # budget, a failed run: evidence never stops a ticket
+            why = f"Der Fotograf lief nicht: {exc}"
+        ctx.status["evidence_why"] = why[:400]
+        try:
+            record = collect(ctx, wt)
+        except Exception as exc:
+            ctx.note(f"Bild-Belege nicht gesammelt: {exc}"[:300])
+            record = {}
+        if record.get("items"):
+            return record
+    try:
+        return mark_missing(ctx, files, why)
+    except OSError:
+        return record
+
+
 # ---- the project's capture command: the same views of the base and of the change ---------------------------
 
 def capture_command(ctx: Ctx) -> str:
@@ -318,6 +427,10 @@ def pr_section(ctx: Ctx) -> list[str]:
     record = manifest(ctx.run_dir)
     items = record.get("items") or []
     repo = getattr(ctx.host, "repo", None)
+    if not items and record.get("missing"):
+        files = ", ".join(f"`{f}`" for f in record["missing"][:6]) + (" …" if len(record["missing"]) > 6 else "")
+        return ["", f"**Belege:** keine Bilder, obwohl die Änderung die Oberfläche berührt ({files})."
+                + (f" Grund: {record['why']}" if record.get("why") else "") + " Bitte selbst anschauen.", ""]
     if not items:
         return []
     branch = ctx.cfg["storage"]["branch"]
