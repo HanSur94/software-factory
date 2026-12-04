@@ -38,6 +38,7 @@ tasks:
     depends_on: []
     estimated_lines: 120
 questions: []
+proposals: []
 assumptions: []
 risks: []
 ---

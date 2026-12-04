@@ -42,6 +42,7 @@ Write `{{out}}` as JSON:
   "size": "S",
   "sensitive": false,
   "questions": [],
+  "proposals": [],
   "assumptions": [],
   "reason": ""
 }
@@ -50,5 +51,5 @@ Write `{{out}}` as JSON:
 - `acceptance`: behaviours a user or a test can observe, one per entry. Take them from the issue; add the obvious ones the issue implies (error cases it names, existing behaviour that must keep working). Do not invent requirements.
 - `size`: `S` is one small change, `M` touches a few files, `L` is larger than that.
 - `sensitive`: true only if the change touches authentication or access control, secrets or credentials, payment, or personal data, or if it irreversibly changes or deletes data that already exists (a migration, a bulk clean-up, a change to how stored data is read). A sensitive ticket is never merged without a human, so do not mark one out of caution: a feature whose purpose is to let users delete their own items is not sensitive.
-- `questions` is required for `needs_info`, `reason` for `rejected`. Leave out the fields you do not need.
+- `questions` is required for `needs_info`, `reason` for `rejected`. `proposals` holds your recommended answer to each question, in the same order. Leave out the fields you do not need.
 - `assumptions`: every choice you made where the issue left room, one sentence each, so the owner can check it in the pull request. Empty when there were none.

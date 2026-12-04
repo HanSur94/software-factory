@@ -195,20 +195,22 @@ def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out
 BLOCKERS = ("something only the owner can provide: a program or device that is not in the repository and cannot be "
             "installed from it (a game, a licence, hardware), an account or a secret, or a decision where a wrong "
             "guess would be expensive to undo (deleting or migrating existing data, a public interface others rely on)")
+PROPOSE = (" For every question, write the answer you would recommend under `proposals`, in the same order and "
+           "one sentence each, so the owner can approve it with one click.")
 NEEDS_INFO = {
     "ask": ("- `needs_info`: something is missing that changes what gets built. Ask at most three questions, each "
-            "answerable in a sentence. Do not ask about things a planner can decide from the code."),
+            "answerable in a sentence. Do not ask about things a planner can decide from the code." + PROPOSE),
     "assume": ("- `needs_info`: only when the work cannot start without " + BLOCKERS + ". Ask at most three questions. "
                "Everything else you decide yourself: take the most reasonable reading of the issue, set `ready`, and "
                "write each such choice under `assumptions`. The owner prefers a pull request with a stated assumption "
-               "to a ticket that waits."),
+               "to a ticket that waits." + PROPOSE),
 }
 QUESTIONS = {
     "ask": ("If the ticket leaves a decision open that changes what gets built and that you cannot settle from the "
-            "code, put it under `questions` (at most three) instead of guessing. The ticket then waits for the owner."),
+            "code, put it under `questions` (at most three) instead of guessing. The ticket then waits for the owner." + PROPOSE),
     "assume": ("If the ticket leaves a decision open that you cannot settle from the code, decide it yourself, the way "
                "that is easiest to change later, and write the decision under `assumptions`. Use `questions` (at most "
-               "three) only for " + BLOCKERS + ". The ticket then waits for the owner."),
+               "three) only for " + BLOCKERS + ". The ticket then waits for the owner." + PROPOSE),
 }
 
 
