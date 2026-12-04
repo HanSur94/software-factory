@@ -515,6 +515,7 @@ def card(repo: str, number: int, files: dict, issue: dict | None, url_base: str 
     column, step = PHASES.get(status.get("phase", "intake"), ("queue", "Eingang"))
     detail = ""
     questions: list[str] = []
+    proposals: list[str] = []      # the asker's recommended answer to each question, "" where it gave none
     human = [e["outcome"] for e in events if e["kind"] == "human" and e.get("outcome") in ("merged", "closed")]
     aborted = ABORTED in labels
     if aborted:   # the cancelled run may not have written it down: its station shows stopped, not running
@@ -530,9 +531,11 @@ def card(repo: str, number: int, files: dict, issue: dict | None, url_base: str 
         column, detail = "waiting", WAITING.get(status["waiting"]["reason"], status["waiting"]["reason"])
         # what the agent asks, word for word: from the intake's ticket or the planner's plan
         reason = status["waiting"]["reason"]
-        asked = ticket.get("questions") if reason == "intake_questions" else \
-            _front_matter(files.get("plan.md")).get("questions") if reason == "plan_questions" else None
-        questions = [str(q) for q in asked or [] if str(q).strip()][:12]
+        source = ticket if reason == "intake_questions" else \
+            _front_matter(files.get("plan.md")) if reason == "plan_questions" else {}
+        asked, proposed = source.get("questions") or [], source.get("proposals") or []
+        kept = [(q, proposed[i] if i < len(proposed) and proposed[i] else "") for i, q in enumerate(asked) if str(q).strip()][:12]
+        questions, proposals = [str(q) for q, _ in kept], [str(a).strip() for _, a in kept]
     elif status.get("queued"):
         column, step, detail = "queue", "wartet auf einen freien Platz", status["queued"]
     elif not status and PROPOSED in labels:
@@ -552,7 +555,7 @@ def card(repo: str, number: int, files: dict, issue: dict | None, url_base: str 
     log = flowlog.lanes(events, column, status.get("phase"), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     return {
         "repo": repo, "number": number, "column": column, "step": step, "detail": detail[:220], "parts": parts,
-        "questions": questions,
+        "questions": questions, "proposals": proposals,
         "title": ticket.get("title") or (issue or {}).get("title") or f"Ticket {number}",
         "round": status.get("round", 1), "spent": status.get("spent_usd", 0.0),
         "running": not aborted and ("factory:running" in labels or (issue is None and bool(status.get("current")))),
@@ -932,6 +935,22 @@ def rework(repo: str, number: int) -> dict:
         raise RuntimeError(f"#{number}: Label {REWORK} ließ sich nicht setzen")
     restart(repo, number)
     return {"ok": True, "message": f"#{number} geht zum Nachbessern zurück; der Lauf erscheint gleich auf GitHub."}
+
+
+def answer(repo: str, number: int, text: str) -> dict:
+    """Answer a waiting ticket's questions as the owner: a comment on its issue. The comment starts the ticket's
+    workflow (issue_comment by the owner on a factory:waiting issue), and the asking station gets the text as its
+    feedback (pipeline._resume)."""
+    text = (text or "").strip()
+    if not text:
+        return {"error": "Die Antwort ist leer."}
+    if len(text) > 20_000:
+        return {"error": "Die Antwort ist zu lang."}
+    proc = subprocess.run(["gh", "issue", "comment", str(number), "--repo", repo, "--body-file", "-"],
+                          input=text, text=True, capture_output=True, timeout=60)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip()[-300:] or "gh issue comment failed")
+    return {"ok": True, "message": f"Antwort an #{number} gesendet; das Ticket läuft gleich weiter."}
 
 
 def proposal(repo: str, number: int, action: str) -> dict:
@@ -1464,6 +1483,17 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
                     snap.stale()
                     return result
                 self._json(again_judge)
+            elif url.path == "/api/answer":
+                def reply():
+                    kind, _, repo = str(body.get("source") or "").partition(":")
+                    if kind != "gh" or repo not in repos:
+                        return {"error": "Lokale Tickets beantwortest du in ihrem Terminal."}
+                    result = answer(repo, int(body.get("number")), str(body.get("text") or ""))
+                    if result.get("ok"):
+                        pending[(f"gh:{repo}", int(body.get("number")))] = time.time()
+                        snap.stale()
+                    return result
+                self._json(reply)
             elif url.path == "/api/proposal":
                 def answer():
                     kind, _, repo = str(body.get("source") or "").partition(":")

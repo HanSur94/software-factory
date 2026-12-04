@@ -389,6 +389,28 @@
   #panel .questions .answer { font: 600 12px var(--mono); }
   .card ol.asked { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.45; color: var(--text); display: grid; gap: 3px; }
   .card ol.asked li { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  /* The asker's recommended answer under its question, and the box that answers from the board */
+  .proposal { margin-top: 4px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg);
+    font-size: 12.5px; line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere; }
+  .proposal .tag { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 4px; font: 600 10px/16px var(--mono);
+    letter-spacing: .04em; text-transform: uppercase; background: var(--ok-dim); color: var(--ok); }
+  .card .proposal { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .reply { display: flex; flex-direction: column; }
+  .item > .reply { border: 1px solid var(--line); border-top: none; border-radius: 0 0 var(--r) var(--r); background: var(--surface); }
+  .item > .reply > .actions { border: none; border-radius: 0; background: none; }
+  #panel .reply { margin: 0 0 12px; }
+  #panel .reply > .actions { padding: 0; border: none; background: none; }
+  .reply-form { display: flex; flex-direction: column; gap: 6px; padding: 0 12px 10px 14px; }
+  #panel .reply-form { padding: 10px 0 0; }
+  .reply-form[hidden] { display: none; }
+  .reply-form label { font-size: 12.5px; color: var(--text-2); }
+  .reply-form textarea { width: 100%; box-sizing: border-box; min-height: 96px; padding: 8px 10px; resize: vertical; border: 1px solid var(--line-2);
+    border-radius: var(--r); background: var(--bg); color: var(--text); font: 13px/1.5 var(--mono); }
+  .reply-form textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .reply-form .actions { padding: 0; border: none; background: none; align-items: center; }
+  .reply-form .hint { font: 11px var(--mono); color: var(--muted); }
+  .reply-note:empty { display: none; } .reply-note { margin: 0; padding: 0 12px 10px 14px; font-size: 12.5px; color: var(--text-2); }
+  #panel .reply-note { padding: 8px 0 0; }
   #panel .detail { font-size: 13px; line-height: 1.5; margin: 0 0 12px; padding: 10px 12px; white-space: pre-wrap; max-height: 180px; overflow-y: auto; }
 
   .links { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
@@ -913,7 +935,9 @@ function card(c, where) {
   if (c.running) { const m = loadMeters(c); if (m) box.append(m); }
   if (c.detail) box.append(linked("div", "detail", c.detail));
   if ((c.questions || []).length) {
-    const ol = el("ol", "asked"); c.questions.slice(0, 3).forEach(t => ol.append(el("li", null, t))); box.append(ol);
+    const ol = el("ol", "asked");
+    c.questions.slice(0, 3).forEach((t, i) => { const li = el("li", null, t); const pr = proposalOf(c, i); if (pr) li.append(pr); ol.append(li); });
+    box.append(ol);
   }
   const foot = el("div", "foot");
   if (c.conflict) foot.append(el("span", "chip bad", "Merge-Konflikt"));
@@ -966,6 +990,7 @@ function item(c, where) {
     wrap.append(bar);
     return wrap;
   }
+  if (canAnswer(c)) { wrap.append(answerBox(c, go)); return wrap; }
   if (go.length || canRestart(c) || canRework(c)) {
     const bar = el("div", "actions");
     if (canRestart(c)) bar.append(restartButton(c, "primary"));
@@ -974,6 +999,73 @@ function item(c, where) {
     wrap.append(bar);
   }
   return wrap;
+}
+
+// ---- a waiting ticket's questions: each with the asker's recommended answer, approved with one click ----------
+const canAnswer = c => String(c.source || "").startsWith("gh:") && c.column === "waiting" && (c.questions || []).length > 0 && !c.restarting;
+function proposalOf(c, i) {
+  const text = (c.proposals || [])[i];
+  if (!text) return null;
+  const box = el("div", "proposal"); box.append(el("span", "tag", "Vorschlag"), el("span", null, text));
+  return box;
+}
+// The comment that answers: the asking station reads it as its feedback, so it repeats the questions it answers.
+function answerText(c, take) {
+  const lines = c.questions.map((q, i) => `${i + 1}. ${q}\n   → ${take ? (c.proposals || [])[i] || "" : ""}`);
+  return (take ? "Vorschläge übernommen:\n\n" : "Antwort:\n\n") + lines.join("\n");
+}
+// The board redraws every few seconds: an answer being written survives it (open state, text, focus, caret).
+const drafts = {};
+let answerSeq = 0;
+function answerBox(c, go) {
+  const k = key(c), d = drafts[k] || (drafts[k] = { open: false, text: "" });
+  const box = el("div", "reply"), bar = el("div", "actions"), note = el("p", "reply-note"); note.setAttribute("role", "status");
+  const all = c.questions.every((q, i) => (c.proposals || [])[i]);
+  const send = async (text, button) => {
+    const label = button.textContent; button.disabled = true; button.textContent = "wird gesendet …";
+    try {
+      const res = await fetch("/api/answer", { method: "POST", headers: { "Content-Type": "application/json", "X-Factory-Token": TOKEN },
+        body: JSON.stringify({ source: c.source, number: c.number, text }) });
+      if (res.status === 403) { note.textContent = "Die Seite ist veraltet, weil das Board neu gestartet wurde. Sie lädt neu; dann bitte noch einmal."; setTimeout(() => location.reload(), 2500); return; }
+      if (!res.ok) throw new Error("Das Board antwortete mit " + res.status);
+      const out = await res.json();
+      if (out.error) throw new Error(out.error);
+      delete drafts[k];
+      button.textContent = "gesendet ✓"; note.textContent = out.message || "Gesendet.";
+      box.querySelectorAll("button, textarea").forEach(b => b.disabled = true);
+      setTimeout(refresh, 1500);
+    } catch (e) { button.disabled = false; button.textContent = label; note.textContent = "Nicht gesendet: " + e.message; }
+  };
+  if (all) {
+    const ok = el("button", "primary", c.questions.length === 1 ? "Vorschlag übernehmen" : "Vorschläge übernehmen"); ok.type = "button";
+    ok.title = "Schreibt die Vorschläge als deine Antwort ins Issue; das Ticket läuft damit weiter.";
+    ok.onclick = e => { e.stopPropagation(); send(answerText(c, true), ok); };
+    bar.append(ok);
+  }
+  const own = el("button", all ? null : "primary", "Selbst antworten"); own.type = "button";
+  bar.append(own);
+  go.forEach(([u, t]) => bar.append(link(u, t)));
+  const form = el("div", "reply-form"); form.hidden = !d.open;
+  const id = "ans-" + (++answerSeq);
+  const lab = el("label", null, "Deine Antwort, so wie sie ins Issue geht"); lab.htmlFor = id;
+  const ta = el("textarea"); ta.id = id; ta.rows = Math.min(10, 3 + c.questions.length * 2);
+  const row = el("div", "actions"), sendOwn = el("button", "primary", "Antwort senden"), cancel = el("button", null, "Abbrechen");
+  sendOwn.type = cancel.type = "button";
+  ta.value = d.text; own.setAttribute("aria-expanded", String(d.open));
+  const caret = () => { d.caret = ta.selectionStart; d.focus = true; };   // typing means the field has focus, even when no focus event came
+  ta.oninput = () => { d.text = ta.value; caret(); }; ta.onkeyup = ta.onclick = caret;
+  // a redraw removes the focused field; only a blur while it is still on the page means the person left it
+  ta.onfocus = () => { d.focus = true; }; ta.onblur = () => setTimeout(() => { if (ta.isConnected) d.focus = false; }, 0);
+  if (d.open && d.focus) setTimeout(() => { if (!ta.isConnected) return; ta.focus(); ta.selectionStart = ta.selectionEnd = d.caret ?? ta.value.length; }, 0);
+  sendOwn.onclick = e => { e.stopPropagation(); send(ta.value, sendOwn); };
+  cancel.onclick = e => { e.stopPropagation(); d.open = false; d.focus = false; form.hidden = true; own.setAttribute("aria-expanded", "false"); own.focus(); };
+  ta.onkeydown = e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) sendOwn.click(); if (e.key === "Escape") { e.stopPropagation(); cancel.click(); } };
+  row.append(sendOwn, cancel, el("span", "hint", "⌘↵ sendet"));
+  form.append(lab, ta, row);
+  own.onclick = e => { e.stopPropagation(); const open = form.hidden; d.open = open; form.hidden = !open; own.setAttribute("aria-expanded", String(open));
+    if (open) { if (!ta.value) d.text = ta.value = answerText(c, all); ta.focus(); } };
+  box.append(bar, form, note);
+  return box;
 }
 
 // A proposal of the backlog planner: the owner starts it or drops it.
@@ -1226,9 +1318,10 @@ function panel(c) {
   if (c.detail) p.append(linked("div", "detail", c.detail));
   if ((c.questions || []).length) {   // what the agent asks, so the owner can answer without opening the issue first
     const q = el("div", "questions"), ol = el("ol");
-    c.questions.forEach(t => ol.append(linked("li", null, t)));
+    c.questions.forEach((t, i) => { const li = linked("li", null, t); const pr = proposalOf(c, i); if (pr) li.append(pr); ol.append(li); });
     q.append(el("div", "eyebrow", c.questions.length === 1 ? "Die Frage" : `Die ${c.questions.length} Fragen`), ol);
-    if (c.issue_url) { const a = link(c.issue_url, "Im Issue antworten ↗"); a.className = "answer"; q.append(a); }
+    if (canAnswer(c)) q.append(answerBox(c, []));
+    else if (c.issue_url) { const a = link(c.issue_url, "Im Issue antworten ↗"); a.className = "answer"; q.append(a); }
     p.append(q);
   }
   const links = el("div", "links");

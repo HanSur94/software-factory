@@ -152,8 +152,11 @@ def _keep_work(ctx: Ctx, wt: Path) -> None:
         print(f"[factory] could not push {ctx.status['branch']}: {exc}", flush=True)
 
 
-def _questions(items: list[str], intro: str) -> str:
-    numbered = "\n".join(f"{i}. {q}" for i, q in enumerate(items, 1))
+def _questions(items: list[str], intro: str, proposals: list[str] | None = None) -> str:
+    """The comment that asks: each question numbered, the asker's recommended answer under it."""
+    proposals = proposals or []
+    numbered = "\n".join(f"{i}. {q}" + (f"\n   *Vorschlag:* {proposals[i - 1]}" if i <= len(proposals) and proposals[i - 1] else "")
+                         for i, q in enumerate(items, 1))
     return f"**Rückfrage der Factory**\n\n{intro}\n\n{numbered}\n\nAntworte hier im Issue; deine Antwort setzt das Ticket fort."
 
 
@@ -349,7 +352,7 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
         if phase == "intake":
             ticket = stations.intake(ctx, wt, issue)
             if ticket["status"] == "needs_info":
-                since = host.comment(_questions(ticket["questions"], "Bevor geplant wird, fehlt noch:"))
+                since = host.comment(_questions(ticket["questions"], "Bevor geplant wird, fehlt noch:", ticket.get("proposals")))
                 raise Park("intake_questions", since)
             if ticket.get("assumptions"):
                 host.comment("**Annahmen der Factory** (statt Rückfragen)\n\n" + "\n".join(f"- {a}" for a in ticket["assumptions"])
@@ -367,7 +370,7 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
             st["plan_rounds"] += 1
             st["plan_approved"] = False
             if plan.get("questions"):
-                since = host.comment(_questions(plan["questions"], "Der Planer braucht eine Entscheidung:"))
+                since = host.comment(_questions(plan["questions"], "Der Planer braucht eine Entscheidung:", plan.get("proposals")))
                 raise Park("plan_questions", since)
             st["phase"] = "plan_check"
 

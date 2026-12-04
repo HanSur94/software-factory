@@ -84,6 +84,14 @@
         "minLength": 1
       }
     },
+    "proposals": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "string"
+      },
+      "description": "The recommended answer to each question, in the same order; the board offers them for one-click approval."
+    },
     "risks": {
       "type": "array",
       "items": {
