@@ -864,7 +864,7 @@ def test_agents_without_a_sandbox_are_told_which_programs_they_may_start(product
     sh(product.repo, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "unity")
     prompts = []
     real = stations.commands_note
-    monkeypatch.setattr(stations, "commands_note", lambda ctx, rc: prompts.append((rc.get("tools"), real(ctx, rc))) or prompts[-1][1])
+    monkeypatch.setattr(stations, "commands_note", lambda ctx, rc, extra=(): prompts.append((rc.get("tools"), real(ctx, rc, extra))) or prompts[-1][1])
     assert cli.main(product.args) == 0
     writer = [p for tools, p in prompts if tools == "write"]
     reader = [p for tools, p in prompts if tools == "read"]
