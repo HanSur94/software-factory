@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import checks, contracts, events, evidence, floormap, gitops, orchestrator, split, stations, warm, workers
 from .context import Ctx
+from .deliver import JUDGE_UNSATISFIED
 from .stations import BudgetExceeded, StationError
 
 
@@ -133,6 +134,10 @@ def _take_in_base(ctx: Ctx, wt: Path) -> None:
         ctx.status["base_sha"] = base_point(ctx, wt) or ctx.status["base_sha"]
         ctx.emit("pipeline", "pipeline", outcome="base_merged", detail=ctx.base_ref)
         _keep_work(ctx, wt)
+        if ctx.status.get("phase") == "judge":
+            # A ticket that stopped right before the judge and starts again on a newer base: checks and review
+            # saw the branch without that base, so they look at the merged state before the judge does.
+            ctx.status["phase"] = "checks"
     else:
         ctx.note(f"Der neue Stand von `{ctx.base_branch}` ließ sich nicht ohne Konflikt einarbeiten; "
                  "das Ticket arbeitet auf dem älteren Stand weiter.")
@@ -186,12 +191,30 @@ def _resume(ctx: Ctx, issue: dict) -> bool:
         guidance = [c["body"] for c in issue["comments"] if c["by_owner"] and since and c["created_at"] >= since]
         if guidance:
             ctx.feedback = "\n\n".join(guidance)
-        if st["phase"] == "judge":   # stopped because the judge stayed unsatisfied: one more round of rework
+        if st["phase"] == "judge" and st["stopped"] == JUDGE_UNSATISFIED and _judge_findings(ctx) is not None:
+            # stopped because the judge stayed unsatisfied: one more round of rework
             st["phase"], st["round"] = "rework_judge", st["round"] + 1
+        # Any other stop in phase judge (the state could not be saved, the judge job died, a gate without a
+        # verdict) left nothing to rework: the ticket stays there and goes to the judge again.
         st["stopped"], st["budget_base"], st["rework_rounds"], st["ci_rounds"] = None, st["spent_usd"], 0, 0
         st.pop("open_findings", None)
         st.pop("review_stalled", None)
     return True
+
+
+def _judge_findings(ctx: Ctx) -> str | None:
+    """What the judge found wrong, as the implementer gets it. None when there is no verdict that failed:
+    the judge never ran for this ticket, or its verdict could not be saved."""
+    verdict_file = ctx.run_dir / "verdict.json"
+    if not verdict_file.exists():
+        return None
+    try:
+        verdict = contracts.read_json(verdict_file, "verdict")
+    except contracts.ContractError:
+        return None
+    if verdict.get("passed") is not False:
+        return None
+    return "\n".join(f"- {f['symptom']}" for f in verdict["failures"])
 
 
 def owner_rework(ctx: Ctx) -> bool:
@@ -408,9 +431,17 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
             st["phase"] = "checks"
 
         elif phase == "rework_judge":
-            verdict = contracts.read_json(ctx.run_dir / "verdict.json", "verdict")
-            findings = "\n".join(f"- {f['symptom']}" for f in verdict["failures"])
-            _rework(ctx, wt, "judge", findings)
+            findings = _judge_findings(ctx)
+            if findings is None:
+                # No failed verdict to rework: a ticket that an earlier restart sent here by mistake (it had
+                # stopped in phase judge for another reason than the judge). That restart counted a round the
+                # judge never asked for. The run may have merged a newer base, so the checks look again first.
+                st["round"] = max(1, st["round"] - 1)
+                ctx.emit("pipeline", "guard", outcome="no_verdict", detail="rework_judge without a failed verdict")
+                ctx.note("Das Ticket stand in der Nacharbeit nach dem Richter, aber ein Urteil mit Fehlerbildern "
+                         "gab es nicht. Checks, Review und Richter prüfen den Stand stattdessen neu.")
+            else:
+                _rework(ctx, wt, "judge", findings)
             st["phase"] = "checks"
 
         elif phase == "rework_ci":
