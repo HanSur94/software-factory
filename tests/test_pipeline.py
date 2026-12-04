@@ -544,6 +544,95 @@ def test_ci_that_stays_red_stops_and_a_restart_clears_the_count(product, monkeyp
     assert st["phase"] == "delivered" and st["ci_rounds"] == 0 and st["stopped"] is None
 
 
+PUSH_LOST = ("could not push state to factory-state: ! [remote rejected] HEAD -> factory-state "
+             "(cannot lock ref 'refs/heads/factory-state': is at 94b6392 but expected 7b38bba)")
+
+
+def _roles_of_the_next_run(product, monkeypatch):
+    seen = []
+
+    def run(role, values, cwd, out):
+        real_fake(role, values, cwd, out)
+        seen.append(role)
+    monkeypatch.setattr(fake, "run", run)
+    return seen
+
+
+def test_a_ticket_stopped_before_the_judge_by_the_machinery_goes_to_the_judge_not_to_rework(product, monkeypatch):
+    # Checks and review were through, the state could not be saved, the ticket stopped in phase judge.
+    # No judge has seen it: there is no verdict, and nothing to rework.
+    assert cli.main(product.args) == 0
+    st = product.status()
+    st.update(phase="judge", stopped=PUSH_LOST, pr=None)
+    (product.run_dir / "status.json").write_text(json.dumps(st))
+    (product.run_dir / "verdict.json").unlink()
+    seen = _roles_of_the_next_run(product, monkeypatch)
+    assert cli.main(product.args) == 0
+    st = product.status()
+    assert st["phase"] == "delivered" and st["round"] == 1 and st["stopped"] is None
+    assert seen == ["judge"]                                 # no implementer, no second review
+    assert json.loads((product.run_dir / "verdict.json").read_text())["passed"] is True
+
+
+def test_a_ticket_stuck_in_rework_after_the_judge_without_a_verdict_recovers(product, monkeypatch):
+    # What the restart before this fix left behind: phase rework_judge, one round counted, no verdict.json.
+    # Every further restart stopped with "verdict.json was not written".
+    assert cli.main(product.args) == 0
+    st = product.status()
+    st.update(phase="rework_judge", round=2, stopped="verdict.json was not written", pr=None)
+    (product.run_dir / "status.json").write_text(json.dumps(st))
+    (product.run_dir / "verdict.json").unlink()
+    seen = _roles_of_the_next_run(product, monkeypatch)
+    assert cli.main(product.args) == 0
+    st = product.status()
+    assert st["phase"] == "delivered" and st["round"] == 1 and st["stopped"] is None
+    assert "implementer" not in seen and seen[-1] == "judge"
+    assert any(e.get("outcome") == "no_verdict" for e in product.events())
+    assert any("Urteil mit Fehlerbildern" in n for n in st["notes"])
+
+
+def test_an_older_failed_verdict_is_not_reworked_again_after_a_stop_by_the_machinery(product, monkeypatch):
+    gate(product, "judge")
+
+    def run(role, values, cwd, out):
+        real_fake(role, values, cwd, out)
+        if role == "judge":
+            manifest = json.loads(Path(values["manifest_path"]).read_text())
+            out.write_text(json.dumps({"schema": "judge-result/1", "results": [
+                {"id": m["id"], "satisfied": False, "symptom": "the list stays empty"} for m in manifest]}))
+    monkeypatch.setattr(fake, "run", run)
+    cli.main(product.args)                                   # round 1: the judge sends the ticket back
+    st = product.status()
+    assert st["phase"] == "rework_judge" and st["round"] == 2
+    # Round 2 was reworked, checked and reviewed; then the state could not be saved. The verdict on file is
+    # the one of round 1, and its findings are dealt with.
+    st.update(phase="judge", stopped=PUSH_LOST)
+    (product.run_dir / "status.json").write_text(json.dumps(st))
+    seen = _roles_of_the_next_run(product, monkeypatch)      # this time the judge is satisfied
+    cli.main(product.args)
+    st = product.status()
+    assert st["phase"] == "delivered" and st["round"] == 2
+    assert seen == ["judge"]
+
+
+def test_a_restart_before_the_judge_on_a_newer_base_runs_the_checks_again(product, monkeypatch):
+    assert cli.main(product.args) == 0
+    st = product.status()
+    (product.repo / "tools.md").write_text("a new tool on the base\n")
+    sh(product.repo, "git", "add", "-A")
+    sh(product.repo, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "new tool")
+    st.update(phase="judge", stopped=PUSH_LOST, pr=None)
+    (product.run_dir / "status.json").write_text(json.dumps(st))
+    (product.run_dir / "verdict.json").unlink()
+    before = len(product.events())
+    seen = _roles_of_the_next_run(product, monkeypatch)
+    assert cli.main(product.args) == 0
+    assert product.status()["phase"] == "delivered"
+    later = [(e["kind"], e.get("outcome")) for e in product.events()[before:]]
+    assert later.index(("pipeline", "base_merged")) < later.index(("check", "pass"))   # the merged state is checked
+    assert seen == ["reviewer", "judge"]
+
+
 def test_board_restarts_a_ticket_through_the_project_workflow(monkeypatch):
     from factory import board
     calls = []

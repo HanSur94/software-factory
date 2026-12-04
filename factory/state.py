@@ -1,6 +1,8 @@
 """Where ticket state lives between runs. Two interchangeable stores."""
 from __future__ import annotations
 
+import random
+import time
 from pathlib import Path
 
 from .gitops import GitError, commit_all, git, git_net, git_net_try, git_ok, remote_has_branch
@@ -30,6 +32,12 @@ class BranchState:
     Survives runners, gives an audit trail, needs no database. Parallel tickets
     write to different folders, so a rejected push is fixed by rebasing.
     """
+
+    # How often a save tries to push. Every ticket publishes its progress every few seconds, so with a dozen
+    # running the branch moves every two or three seconds, about as long as one fetch, rebase and push takes:
+    # each try loses that race about every second time. Five tries in a row were lost often enough to stop
+    # finished tickets; twelve lose about once in several thousand saves.
+    ATTEMPTS = 12
 
     def __init__(self, repo: Path, branch: str, workdir: Path, author: dict):
         self.repo, self.branch, self.author = Path(repo), branch, author
@@ -77,7 +85,10 @@ class BranchState:
         error = ""
         # Rebasing rewrites commits, so git wants a committer. A GitHub-hosted runner has none configured.
         who = ["-c", f"user.name={self.author['name']}", "-c", f"user.email={self.author['email']}"]
-        for _ in range(5):
+        for attempt in range(self.ATTEMPTS):
+            if attempt:
+                # Tickets that lost the same race would all come back at the same moment: spread them out.
+                time.sleep(random.uniform(0.0, min(0.5 * attempt, 3.0)))
             ok, error = git_net_try(self.wt, "push", "--quiet", "origin", f"HEAD:refs/heads/{self.branch}")
             if ok:
                 return

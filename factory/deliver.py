@@ -61,6 +61,11 @@ def _pr_body(ctx: Ctx, verdict: dict | None) -> str:
     return "\n".join(parts)
 
 
+# Why a ticket stops when a judge in gate mode is still unsatisfied after the last round. A restart reads it
+# (pipeline._resume): only this stop means "one more round of rework with the judge's findings".
+JUDGE_UNSATISFIED = "Richter nach der letzten Runde nicht zufrieden"
+
+
 def deliver(ctx: Ctx, verdict: dict | None) -> str:
     st, host, L = ctx.status, ctx.host, ctx.label
     if st["phase"] != "judge":
@@ -98,7 +103,7 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
             ctx.save("judge sent the ticket back")
             host.dispatch()
             return "rework"
-        st["stopped"] = "Richter nach der letzten Runde nicht zufrieden"
+        st["stopped"] = JUDGE_UNSATISFIED
         st["stopped_at"] = host.comment(
             f"**Factory angehalten:** Der Richter ist nach Runde {st['round']} nicht zufrieden.\n\n{symptoms}\n\n"
             f"Das Label `{L('go')}` startet eine weitere Runde; ein Kommentar von dir davor geht als Hinweis an den "
