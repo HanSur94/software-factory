@@ -101,6 +101,29 @@ class GitHubHost:
         created = self._api("POST", "pulls", {"title": title, "head": branch, "base": base, "body": body})
         return created["html_url"]
 
+    def pr_diff(self, url: str) -> dict[str, str | None]:
+        """Each changed file of the pull request with its patch (None for a file too big or binary to show one)."""
+        number = url.rstrip("/").rsplit("/", 1)[-1]
+        out = self._gh("api", "--paginate", f"repos/{self.repo}/pulls/{number}/files",
+                       "--jq", ".[] | {filename, patch}")
+        return {f["filename"]: f.get("patch") for f in map(json.loads, out.splitlines()) if f}
+
+    def post_review(self, url: str, review: dict) -> str:
+        """Post a review on the pull request. Returns the event it was posted as.
+
+        GitHub refuses "Request changes" (and "Approve") from the pull request's author, and the factory opens its pull
+        requests with the same token it reviews with: then the review is posted as a comment, its text says the
+        verdict."""
+        number = url.rstrip("/").rsplit("/", 1)[-1]
+        try:
+            self._api("POST", f"pulls/{number}/reviews", review)
+            return review["event"]
+        except HostError:
+            if review["event"] == "COMMENT":
+                raise
+        self._api("POST", f"pulls/{number}/reviews", {**review, "event": "COMMENT"})
+        return "COMMENT"
+
     can_merge = True
 
     def merge_pr(self, url: str, branch: str, method: str) -> str | None:
@@ -316,6 +339,13 @@ class LocalHost:
 
     def pull_request(self, url: str) -> dict | None:
         return None   # a local run has a branch, not a pull request
+
+    def pr_diff(self, url: str) -> dict[str, str | None] | None:
+        return None   # nothing to review on
+
+    def post_review(self, url: str, review: dict) -> str:
+        (self.run_dir / "pr-review.json").write_text(json.dumps(review, indent=2, ensure_ascii=False))
+        return review["event"]
 
     def approve_waiting_runs(self, branch: str, sha: str, wait_s: int = 45) -> list[str]:
         return []

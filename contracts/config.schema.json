@@ -550,6 +550,10 @@
         "closing_summary": {
           "type": "boolean",
           "description": "Write a closing report on the issue once its pull request is merged (factory/summary.py)."
+        },
+        "review_on_pr": {
+          "type": "boolean",
+          "description": "Post the reviewer's findings as a review on the pull request, blocking ones on their lines (factory/prreview.py)."
         }
       }
     },

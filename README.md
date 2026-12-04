@@ -74,7 +74,7 @@ On the board choose "+ Projekt verbinden" (connect project, see [Connecting a pr
 | Checks | the project's commands | the branch | the result; on failure Haiku 5.5 sums up the logs |
 | Reviewer | Opus 5.5 | diff, ticket, plan | `review.md` |
 | Judge | Opus 5.5 | the built state, the scenario repo | `verdict.json`: score and failure, never the scenario text |
-| Delivery | script | the verdict | the pull request and, in dark mode, the merge; or the next round |
+| Delivery | script | the verdict | the pull request with the reviewer's findings as a review on it and, in dark mode, the merge; or the next round |
 
 Every station starts with fresh context and sees only the files of the stations before it. A plain script (`factory/pipeline.py`) is in charge, not an agent: it runs the stations in a fixed order, counts rounds and budget, and stops at a limit.
 
@@ -212,6 +212,7 @@ overrides:
 ```
 
 - **Assumptions instead of questions** (`pipeline.questions: assume`): Intake and planner settle open points themselves, take the reading that is easiest to change later, and write every assumption into a comment on the issue and into the pull request ("Annahmen, bitte prüfen": assumptions, please check). The ticket stops only for what only you can provide: a program or device outside the repo (such as an installed game), an access, a secret, or a decision where a wrong assumption would be expensive. Big plans no longer wait for `/approve`.
+- **Review on the pull request** (`delivery.review_on_pr`, on by default): The reviewer's findings appear as a GitHub review on the pull request, blocking findings as comments on their lines; findings outside the diff and minor points go into the review's text. It is posted once per commit, so each rework round that reaches the pull request posts a new one. GitHub refuses "Request changes" from the pull request's own author, and the factory reviews with the token it opened the pull request with, so the review is then posted as a comment whose first line names the verdict.
 - **Merging without judge scenarios** (`auto_merge_rules.require_judge: false`): If the judge has nothing to test, the factory merges as soon as all checks on the pull request are green, the review approved and the other rules are met. A judge that explicitly fails still holds the merge. Tickets with assumptions stay with a human as long as `allow_assumptions` is not set.
 - **Orchestrator** (`python3 -m factory orchestrate`, on a schedule in the calling workflow): looks at all tickets of the project and
   - restarts tickets whose run broke off (no run and no event for `orchestrator.stale_minutes`) or that got stuck on a fault of the machinery, at most `orchestrator.max_auto_restarts` times; stops caused by the work itself (budget, rework rounds, judge) stay with you;

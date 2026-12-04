@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import contracts, events, evidence, floormap, split, summary
+from . import contracts, events, evidence, floormap, prreview, split, summary
 from .context import Ctx
 
 MODES = {"advisory": "beratend", "gate": "Tor", "off": "aus"}
@@ -124,6 +124,7 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
     url = host.open_pr(st["branch"], st["base_branch"] or host.default_branch(), ticket["title"], _pr_body(ctx, verdict))
     st["phase"], st["pr"] = "delivered", url
     _start_project_checks(ctx)
+    _post_review(ctx, url)
 
     held = ""
     if ctx.cfg["delivery"].get("auto_merge"):
@@ -142,6 +143,17 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
     ctx.emit("pipeline", "pipeline", outcome="delivered", detail=url)
     ctx.save("delivered")
     return "delivered"
+
+
+def _post_review(ctx: Ctx, url: str) -> None:
+    """The reviewer's findings as a review on the pull request. The pull request is open whether or not GitHub takes
+    the review, so a refusal is noted, not a reason to stop."""
+    from .hosts import HostError
+
+    try:
+        prreview.post(ctx, url)
+    except HostError as exc:
+        ctx.emit("pipeline", "pipeline", outcome="review_post_failed", detail=str(exc)[:300])
 
 
 def _merge(ctx: Ctx, url: str, verdict: dict | None) -> list[str]:
