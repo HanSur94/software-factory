@@ -680,7 +680,7 @@
           },
           "commands": {
             "type": "array",
-            "description": "Scripts of the pack a run that loads it may start; {dir} is the plugin folder.",
+            "description": "Scripts of the pack that a run which loads it and may write may start; {dir} is the plugin folder.",
             "items": {
               "type": "string",
               "minLength": 1

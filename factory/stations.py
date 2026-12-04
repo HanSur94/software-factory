@@ -94,6 +94,19 @@ def skills_note(rc: dict, usable: list[str], h) -> str:
             + h.skill_instruction(bool(when)))
 
 
+def station_skills(ctx: Ctx, rc: dict, sensitive: bool = False) -> tuple[list[str], list[str], list[str]]:
+    """What a role gets from the skill packs: the packs to load, the skills to offer, the pack scripts it may start.
+
+    A pack that is switched off or was not fetched drops out, and with it its skills. A pack's scripts (a skill
+    that searches its design data) go only to roles that may write: such a script can save files, and a read-only
+    role works from the skill's texts."""
+    loaded = [n for n in plugins.needed_by(rc) if plugins.available(ctx.cfg, ctx.workdir, n)]
+    skills = list(rc.get("skills") or []) + (list(rc.get("sensitive_skills") or []) if sensitive else [])
+    usable = [s for s in skills if ":" not in s or s.split(":", 1)[0] in loaded]
+    scripts = plugins.commands(ctx.cfg, ctx.workdir, loaded) if rc.get("tools", "read") in ("write", "run") else []
+    return loaded, usable, scripts
+
+
 def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out: Path | None, loader, *,
                 readonly: bool, station: str | None = None, model: str | None = None,
                 effort: str | None = None, extra_dirs: tuple = (), sensitive: bool = False,
@@ -109,12 +122,10 @@ def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out
     if not model and rc.get("fallback"):
         attempts.append((rc["fallback"], rc.get("effort")))
 
-    loaded = [n for n in plugins.needed_by(rc) if plugins.available(ctx.cfg, ctx.workdir, n)]
-    skills = list(rc.get("skills") or []) + (list(rc.get("sensitive_skills") or []) if sensitive else [])
-    usable = [s for s in skills if ":" not in s or s.split(":", 1)[0] in loaded]
+    loaded, usable, scripts = station_skills(ctx, rc, sensitive)
     # The factory's own helpers a run may start besides the project's commands: the scripts of the skill packs it
-    # loads (a skill that searches its design data) and, for the roles that take pictures, the screenshot helper.
-    extra = plugins.commands(ctx.cfg, ctx.workdir, loaded) + evidence.commands(ctx, role)
+    # loads and, for the roles that take pictures, the screenshot helper.
+    extra = scripts + evidence.commands(ctx, role)
     prompt = render(template, values, ctx.cfg.get("prompts")) + commands_note(ctx, rc, extra) + evidence.note(ctx, role)
     h = harnesses.for_role(ctx.cfg, role)
     prompt += skills_note(rc, usable, h)

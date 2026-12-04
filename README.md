@@ -172,6 +172,18 @@ A harness without command allowlists runs only on a sandbox runner (`FACTORY_SAN
 
 A new harness is one module next to `claude.py` and one line in `factory/harness/__init__.py`.
 
+### Skill packs and interface work
+
+A skill pack is a git repository pinned to a commit (`plugins.<name>.repo`, `ref`). A station loads only the packs whose skills it names (`roles.<role>.skills`, as `pack:skill`), and `roles.<role>.skill_when` says when the agent reads a skill, since every skill read costs context.
+
+- **A pack in a folder of a larger repository:** `path: plugins/frontend-design`. Only that folder is checked out and loaded.
+- **A pack with scripts of its own:** `commands`, with `{dir}` for the pack's folder. A run that loads the pack and may write may start them; a read-only role works from the skill's texts.
+- **A pack that is switched off or could not be fetched** drops out: its skills are not offered, the ticket runs without them. `skills_offered` and `skills_used` in the agent event and on the board show what a run had.
+
+Two packs are for tickets that change an interface: `ui-ux-pro-max` (styles, palettes, font pairings, UX and accessibility rules, with a local search script) and `frontend-design` (design of new views). The implementer reads them only when a task changes what a user sees, and follows the project's own look first. The reviewer reads the rules of `ui-ux-pro-max` only when the diff changes the interface: a broken acceptance criterion or basic accessibility (contrast, keyboard, focus, reduced motion) is blocking, taste is minor. Both packs can be switched off per project on the settings page.
+
+An interface change needs pictures. The implementer gets a screenshot helper (`factory/shot.py`, needs Playwright or a Chrome on the runner). When a round changes interface files and no picture came, the photographer station starts the app once per ticket and takes them (`evidence.ask_when_missing`). If none comes then either, the board and the pull request say so. A project helps with two lines in its profile: `evidence.ui_paths` (globs of the files users see; without it the kind of file and folders like `web/` or `components/` decide) and `evidence.view` (the command that starts the app and the address to open).
+
 ## Dark mode
 
 A project goes dark when its profile turns the checking stations into gates and switches on auto-merge:

@@ -36,6 +36,71 @@ def test_a_pack_in_a_folder_of_its_repository_loads_that_folder_and_its_scripts(
     assert plugins.commands(cfg, tmp_path, ["ui", "fd"]) == [f"python3 {tmp_path}/plugins/ui/scripts/search.py"]
 
 
+def upstream(tmp_path, name, files: dict) -> tuple:
+    """A repository a pack is cloned from, and its commit."""
+    repo = tmp_path / "upstream" / name
+    repo.mkdir(parents=True)
+    git(repo, "init", "-q", "-b", "main")
+    commit(repo, files)
+    return repo, git(repo, "rev-parse", "HEAD")
+
+
+def test_fetch_checks_out_the_pinned_commit_and_of_a_collection_only_the_packs_folder(tmp_path, monkeypatch):
+    ui, ui_ref = upstream(tmp_path, "ui", {".claude-plugin/plugin.json": "{}", "scripts/search.py": "print(1)\n"})
+    many, many_ref = upstream(tmp_path, "many", {"plugins/fd/skills/fd/SKILL.md": "# fd\n",
+                                                 "plugins/other/skills/other/SKILL.md": "# other\n"})
+    monkeypatch.setattr(plugins, "source", lambda spec: str(tmp_path / "upstream" / spec["repo"]))
+    cfg = {"plugins": {"ui": {"repo": "ui", "ref": ui_ref, "enabled": True},
+                       "fd": {"repo": "many", "ref": many_ref, "enabled": True, "path": "plugins/fd"},
+                       "off": {"repo": "ui", "ref": ui_ref, "enabled": False}}}
+    work = tmp_path / "work"
+    assert plugins.fetch(cfg, work) == ["ui", "fd"]
+    assert git(work / "plugins" / "ui", "rev-parse", "HEAD") == ui_ref
+    assert git(work / "plugins" / "fd", "rev-parse", "HEAD") == many_ref
+    assert (plugins.plugin_dir(cfg, work, "fd") / "skills" / "fd" / "SKILL.md").is_file()
+    assert not (work / "plugins" / "fd" / "plugins" / "other").exists()       # the other packs stay out
+    assert plugins.available(cfg, work, "ui") and plugins.available(cfg, work, "fd") and not (work / "plugins" / "off").exists()
+
+    commit(ui, {"scripts/search.py": "print(2)\n"})                           # the pin moves: the clone follows
+    cfg["plugins"]["ui"]["ref"] = git(ui, "rev-parse", "HEAD")
+    assert plugins.fetch(cfg, work) == ["ui", "fd"]
+    assert (work / "plugins" / "ui" / "scripts" / "search.py").read_text() == "print(2)\n"
+
+
+def test_a_pack_that_cannot_be_fetched_is_left_out_and_the_others_still_come(tmp_path, monkeypatch, capsys):
+    ui, ui_ref = upstream(tmp_path, "ui", {"skills/a/SKILL.md": "# a\n"})
+    monkeypatch.setattr(plugins, "source", lambda spec: str(tmp_path / "upstream" / spec["repo"]))
+    cfg = {"plugins": {"gone": {"repo": "nowhere", "ref": "0" * 40, "enabled": True},
+                       "wrong-commit": {"repo": "ui", "ref": "1" * 40, "enabled": True},
+                       "wrong-folder": {"repo": "ui", "ref": ui_ref, "enabled": True, "path": "plugins/none"},
+                       "ui": {"repo": "ui", "ref": ui_ref, "enabled": True}}}
+    work = tmp_path / "work"
+    assert plugins.fetch(cfg, work) == ["ui"]
+    said = capsys.readouterr().out
+    for name in ("gone", "wrong-commit", "wrong-folder"):
+        assert not plugins.available(cfg, work, name) and not (work / "plugins" / name).exists(), name
+        assert f"plugin {name} not fetched" in said
+    assert plugins.available(cfg, work, "ui")
+
+
+def test_a_missing_pack_takes_its_skills_along_and_only_writing_roles_get_a_packs_scripts(tmp_path):
+    ctx, _ = make_ctx(tmp_path)
+    ctx.cfg["plugins"] = {
+        "ui": {"repo": "o/ui", "ref": "0" * 40, "enabled": True, "commands": ["python3 {dir}/scripts/search.py"]},
+        "fd": {"repo": "o/all", "ref": "1" * 40, "enabled": True, "path": "plugins/fd"},
+        "off": {"repo": "o/off", "ref": "2" * 40, "enabled": False}}
+    for name in ("ui", "off"):
+        (ctx.workdir / "plugins" / name).mkdir(parents=True)              # fd was not fetched; off is switched off
+    script = f"python3 {ctx.workdir}/plugins/ui/scripts/search.py"
+    implementer = {"tools": "write", "skills": ["simplify", "ui:ui", "fd:fd", "off:x"]}
+    assert stations.station_skills(ctx, implementer) == (["ui"], ["simplify", "ui:ui"], [script])
+    reviewer = {"tools": "read", "skills": ["code-review", "ui:ui"], "sensitive_skills": ["security-review"]}
+    assert stations.station_skills(ctx, reviewer) == (["ui"], ["code-review", "ui:ui"], [])     # reads, runs nothing
+    assert stations.station_skills(ctx, reviewer, sensitive=True)[1] == ["code-review", "ui:ui", "security-review"]
+    (ctx.workdir / "plugins" / "fd" / "plugins" / "fd").mkdir(parents=True)                      # now it is there
+    assert stations.station_skills(ctx, implementer)[:2] == (["fd", "ui"], ["simplify", "ui:ui", "fd:fd"])
+
+
 def test_the_factory_offers_ui_skills_to_implementer_and_reviewer_only_with_a_condition():
     cfg = load_config()
     for role in ("implementer", "reviewer"):
@@ -44,6 +109,10 @@ def test_the_factory_offers_ui_skills_to_implementer_and_reviewer_only_with_a_co
         assert "only when" in rc["skill_when"]["ui-ux-pro-max:ui-ux-pro-max"]
     assert "frontend-design:frontend-design" in cfg["roles"]["implementer"]["skill_when"]
     assert cfg["plugins"]["frontend-design"]["path"] == "plugins/frontend-design"
+    assert "quick-reference.md" in cfg["roles"]["reviewer"]["skill_when"]["ui-ux-pro-max:ui-ux-pro-max"]
+    assert cfg["plugins"]["ui-ux-pro-max"]["commands"] == ["python3 {dir}/.claude/skills/ui-ux-pro-max/scripts/search.py"]
+    for name in ("ui-ux-pro-max", "frontend-design"):
+        assert cfg["plugins"][name]["enabled"] and len(cfg["plugins"][name]["ref"]) == 40
     assert cfg["roles"]["photographer"]["tools"] == "run" and (ROOT / cfg["roles"]["photographer"]["prompt"]).is_file()
 
 
