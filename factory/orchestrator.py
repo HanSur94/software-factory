@@ -12,7 +12,11 @@ a schedule in the project's caller workflow and repairs what no event reports:
   older than the CI relay, a lost dispatch);
 - a delivered ticket whose pull request GitHub reports as conflicting with its base goes back
   for one round: the base is merged in, the conflict resolved, checks and judge run again
-  (once per commit of the base, and only while a slot and money for the day are free);
+  (once per commit of the base, at most delivery.max_conflict_rounds times, and only while a
+  slot and money for the day are free);
+- a delivered pull request that is only behind its base is brought up to date by GitHub, and a
+  merge GitHub refused for now (merge_waiting) is tried again; a deliver that merges starts
+  a sweep at once, so the others need not wait for the schedule;
 - waiting tickets get the slots that are free.
 
 Restarts are counted per ticket (orchestrator.max_auto_restarts); after that a ticket
@@ -235,17 +239,31 @@ def sweep(ctx, ticket_ctx) -> dict:
                 continue
             if pr.get("conflict") and _rework_conflict(ctx, ticket_ctx, number, status, room, done, decisions):
                 continue   # its run takes in the base: a CI result of the old head does not count any more
+            hold = deliver.last_hold(evs)
+            # unknown: GitHub has not worked out yet whether it can merge; the next sweep asks again
+            may_merge = cfg["delivery"].get("auto_merge") and (hold or ("",))[0] != "merge_held" \
+                and pr.get("merge_state") != "unknown"
             seen = " ".join(str(e.get("detail", "")) for e in evs if e.get("station") == "ci")
             state = host.checks_state(sha)
-            if state == "red":
+            if may_merge and pr.get("merge_state") == "behind" and state != "red":
+                # The branch protection wants the newest base before a merge: no need to wait for checks that would
+                # have to run again on the updated branch anyway.
+                if deliver.update_base(ticket_ctx(number), sha) == "updated":
+                    done["ci"].append((number, "updated"))
+                    decisions.append({"ticket": number, "action": "ci", "why": f"Branch hinter {status.get('base_branch')}: "
+                                      "GitHub arbeitet den neuen Stand ein, die Checks laufen neu"})
+            elif state == "red":
                 failed = host.failed_check(sha)
                 if failed and host.run_url(failed[1]) not in seen:   # each red run is acted on once
                     outcome = deliver.ci_result(ticket_ctx(number), failed[0], "failure", failed[1], sha)
                     done["ci"].append((number, outcome))
                     decisions.append({"ticket": number, "action": "ci",
                                       "why": f"CI-Ergebnis nachgeholt: {failed[0]} rot, {outcome}"})
-            elif state == "green" and cfg["delivery"].get("auto_merge") and "merge_held" not in \
-                    {e.get("outcome") for e in evs[-1:]}:
+            elif state == "green" and may_merge and hold:   # GitHub refused for now: try again
+                if deliver.retry_merge(ticket_ctx(number)) == "merged":
+                    done["ci"].append((number, "merged"))
+                    decisions.append({"ticket": number, "action": "ci", "why": f"gemergt, nachdem GitHub warten ließ ({hold[1]})"[:300]})
+            elif state == "green" and may_merge:
                 outcome = deliver.ci_result(ticket_ctx(number), "CI", "success", "", sha)
                 if outcome == "merged":
                     done["ci"].append((number, outcome))

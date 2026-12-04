@@ -25,6 +25,8 @@ NOTABLE = {
     ("pipeline", "delivered"): ("Pull Request geöffnet", "ok"),
     ("pipeline", "merged"): ("automatisch gemergt", "done"),
     ("pipeline", "merge_held"): ("wartet auf deinen Merge", "warn"),
+    ("pipeline", "merge_waiting"): ("wartet, bis GitHub den Merge zulässt", "warn"),
+    ("pipeline", "base_updated"): ("Branch auf den Stand der Basis gebracht", "ok"),
     ("pipeline", "split"): ("in Teil-Tickets aufgeteilt", "info"),
     ("pipeline", "stopped"): ("angehalten", "bad"),
     ("human", "merged"): ("gemergt", "done"),

@@ -351,8 +351,10 @@ def test_dark_does_not_merge_over_a_conflict_or_a_red_check(product, monkeypatch
             commit_on_main(product, "FACTORY_DRYRUN.md", "someone else wrote this file\n")
     monkeypatch.setattr(fake, "run", run)
     cli.main(product.args)
-    assert product.status()["phase"] == "delivered" and merged == []
-    assert "nicht ohne Konflikt" in (product.run_dir / "comments.md").read_text()
+    # never merged over the conflict: the ticket goes straight back to resolve it (deliver.base_conflict)
+    st = product.status()
+    assert st["phase"] == "rework_base" and st["conflict_rounds"] == 1 and merged == []
+    assert "Merge-Konflikt mit `main`" in (product.run_dir / "comments.md").read_text()
 
 
 def test_dark_does_not_merge_when_the_combined_state_is_red(product, monkeypatch):

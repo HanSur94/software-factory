@@ -200,6 +200,7 @@ function sections() {
     { path: ["delivery", "auto_merge_rules", "max_changed_lines"], label: "Höchstens geänderte Zeilen", type: "number", min: 1, step: 1, help: "Größere Änderungen bleiben bei dir." },
     { path: ["delivery", "auto_merge_rules", "min_scenarios"], label: "Mindestens Szenarien beim Richter", type: "number", min: 0, step: 1 },
     { path: ["delivery", "auto_merge_rules", "allow_sensitive"], label: "Sensible Tickets automatisch mergen", type: "select", options: ONOFF },
+    { path: ["delivery", "max_conflict_rounds"], label: "Merge-Konflikte selbst auflösen, höchstens", type: "number", min: 0, step: 1, help: "Ändert die Basis dieselben Zeilen wie ein offener Pull Request der Factory, arbeitet sie den neuen Stand selbst ein und prüft neu, eine Runde je neuem Stand der Basis. Danach bleibt der Konflikt bei dir. 0: nie selbst." },
     { path: ["delivery", "review_on_pr"], label: "Review im Pull Request", type: "select", options: ONOFF, help: "Die Befunde des Reviewers als Review im Pull Request: blockierende Punkte als Kommentare an ihren Zeilen, der Rest im Text des Reviews. Aus: Sie stehen nur in der Beschreibung des Pull Requests." },
     { path: ["delivery", "closing_summary"], label: "Abschlussbericht ins Issue", type: "select", options: ONOFF, help: "Nach dem Merge: Auftrag, Umsetzung, Nachweise (Checks, Review, Richter, CI), Bild-Belege und Aufwand als Kommentar im Issue." },
     { path: ["delivery", "branch_prefix"], label: "Präfix der Ticket-Branches", type: "text" },

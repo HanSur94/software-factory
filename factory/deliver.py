@@ -1,6 +1,7 @@
 """Delivery: act on the verdict. Opens the pull request or sends the ticket back."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from . import contracts, events, evidence, floormap, prreview, split, summary
@@ -128,21 +129,57 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
 
     held = ""
     if ctx.cfg["delivery"].get("auto_merge"):
-        reasons = merge_blockers(ctx, verdict, ticket) or _freshen(ctx, ticket["title"])
+        waiting = False
+        try:
+            reasons = merge_blockers(ctx, verdict, ticket) or _freshen(ctx, ticket["title"])
+        except BaseConflict as conflict:
+            # The base changed the same lines while this ticket was built: resolve it now, not when the hourly sweep
+            # finds the pull request in conflict.
+            if base_conflict(ctx, conflict.base) == "rework":
+                return "rework"
+            reasons = ["der Basis-Branch hat sich geändert und lässt sich nicht ohne Konflikt einarbeiten"]
         if not reasons:
             reasons = _merge(ctx, url, verdict)
             if not reasons:
                 return "merged"
-        ctx.emit("pipeline", "pipeline", outcome="merge_held", detail="; ".join(reasons)[:300])
+            waiting = True   # GitHub refused for now: checks still running, branch behind, mergeability unknown
+        _hold(ctx, reasons, waiting)
         held = "\n\nNicht automatisch gemergt, weil:\n" + "\n".join(f"- {r}" for r in reasons)
-        if not ctx.cfg["delivery"]["auto_merge_rules"].get("require_judge", True) and _waits_for_ci(reasons):
-            held += "\n\nSobald die CI des Projekts grün ist, merged die Factory selbst."
+        if waiting:
+            held += ("\n\nSobald GitHub den Merge zulässt (Checks grün, Branch auf dem Stand der Basis), merged die "
+                     "Factory selbst.")
 
     host.comment(f"**Bereit zur Prüfung:** {url}{held}\n\nVerbraucht: {st['spent_usd']:.2f} $.")
     host.labels(add=[L("review")], remove=[L("running")])
     ctx.emit("pipeline", "pipeline", outcome="delivered", detail=url)
     ctx.save("delivered")
     return "delivered"
+
+
+class BaseConflict(Exception):
+    """The base branch cannot be merged into the ticket branch without a conflict."""
+
+    def __init__(self, base: str):
+        super().__init__(base)
+        self.base = base
+
+
+def _hold(ctx: Ctx, reasons: list[str], waiting: bool) -> None:
+    """Say why the pull request was not merged. merge_held: a rule holds it, and it stays for the owner.
+    merge_waiting: GitHub refused for now, and the sweep tries again. The same refusal is written down once."""
+    outcome, detail = ("merge_waiting" if waiting else "merge_held"), "; ".join(reasons)[:300]
+    if (outcome, detail) != last_hold(events.read(ctx.run_dir)):
+        ctx.emit("pipeline", "pipeline", outcome=outcome, detail=detail)
+
+
+def last_hold(evs: list[dict]) -> tuple[str, str] | None:
+    """The newest word on the merge since the pull request was last delivered: (merge_held or merge_waiting, why)."""
+    for e in reversed(evs):
+        if e.get("outcome") in ("merge_held", "merge_waiting"):
+            return e["outcome"], e.get("detail")
+        if e.get("outcome") in ("delivered", "merged", "base_updated"):
+            return None
+    return None
 
 
 def _post_review(ctx: Ctx, url: str) -> None:
@@ -174,12 +211,18 @@ def _merge(ctx: Ctx, url: str, verdict: dict | None) -> list[str]:
     split.release(ctx, host.issue()["body"])
     ctx.emit("pipeline", "pipeline", outcome="merged", detail=url)
     ctx.save("merged automatically")
+    _wake_orchestrator(ctx)
     return []
 
 
-def _waits_for_ci(reasons: list[str]) -> bool:
-    """A merge GitHub refused only because required checks have not run yet."""
-    return len(reasons) == 1 and reasons[0].startswith("der Merge wurde abgelehnt")
+def _wake_orchestrator(ctx: Ctx) -> None:
+    """The base moved on: other delivered pull requests may now be behind it or in conflict with it. Start the
+    orchestrator now, so they are brought up to date within minutes instead of at the next hourly sweep."""
+    host = ctx.host
+    try:
+        host.run_workflow(host.caller_workflow(), host.default_branch(), {"orchestrate": "true"})
+    except Exception as exc:   # the merge happened; the hourly sweep is still there
+        print(f"[factory] could not start the orchestrator after the merge: {str(exc)[:200]}", flush=True)
 
 
 def merge_blockers(ctx: Ctx, verdict: dict | None, ticket: dict) -> list[str]:
@@ -237,7 +280,7 @@ def _freshen(ctx: Ctx, title: str) -> list[str]:
     if gitops.git_ok(wt, "merge-base", "--is-ancestor", base, "HEAD"):
         return []
     if not gitops.merge(wt, base, ctx.cfg["delivery"]["author"]):
-        return ["der Basis-Branch hat sich geändert und lässt sich nicht ohne Konflikt einarbeiten"]
+        raise BaseConflict(gitops.git(wt, "rev-parse", base))
     st["base_sha"] = gitops.git(wt, "merge-base", "HEAD", base, check=False) or st["base_sha"]
     failed = [r.name for r in checks.run_all(ctx, wt) if not r.ok]
     if failed:
@@ -312,6 +355,17 @@ def base_conflict(ctx: Ctx, base_sha: str) -> str:
     if st.get("conflict_base") == base_sha:
         return "tried"
     base = st.get("base_branch") or "der Basis"
+    limit = int(ctx.cfg["delivery"].get("max_conflict_rounds", 3))
+    if st.get("conflict_rounds", 0) >= limit:
+        st["conflict_base"] = base_sha
+        if not st.get("conflict_given_up"):   # said once; a base that moves on again does not repeat it
+            st["conflict_given_up"] = True
+            host.comment(f"**Merge-Konflikt mit `{base}`:** Die Factory hat schon {limit} Konflikte mit `{base}` "
+                         "selbst aufgelöst, und der Pull Request ist wieder nicht mergebar. Er bleibt jetzt für dich: "
+                         "bitte den Konflikt von Hand lösen oder die Änderung kleiner schneiden.")
+            _hold(ctx, [f"Merge-Konflikt mit {base} nach {limit} Runden"], waiting=False)
+        ctx.save("merge conflict left for the owner")
+        return "limit"
     st["conflict_base"], st["conflict_rounds"] = base_sha, st.get("conflict_rounds", 0) + 1
     st["phase"], st["rework_rounds"] = "rework_base", 0
     why = f"Merge-Konflikt mit {base} ({base_sha[:7]}): die Factory arbeitet den neuen Stand ein"
@@ -326,15 +380,51 @@ def base_conflict(ctx: Ctx, base_sha: str) -> str:
     return "rework"
 
 
+def update_base(ctx: Ctx, head: str) -> str:
+    """GitHub reports the pull request as behind its base: the branch protection wants it on the newest base before
+    it may be merged. GitHub merges the base in itself (no conflict, or it would say dirty); the project's checks then
+    run again on the new head, and the sweep merges once they are green. Once per head commit."""
+    st, host = ctx.status, ctx.host
+    if st.get("phase") != "delivered" or not st.get("pr"):
+        return "ignored"
+    if st.get("updated_from") == head:
+        return "tried"   # GitHub has not put the merge commit on the branch yet
+    error = host.update_branch(st["pr"], head)
+    if error:   # tried again at the next sweep
+        _hold(ctx, [f"GitHub konnte den Branch nicht auf den Stand der Basis bringen: {error}"], waiting=True)
+        ctx.save("branch update refused")
+        return "refused"
+    st["updated_from"] = head
+    for _ in range(10):   # GitHub answers before the merge commit is on the branch
+        new = host.branch_head(st["branch"])
+        if not new or new != head:
+            break
+        time.sleep(3)
+    ctx.emit("pipeline", "pipeline", outcome="base_updated", detail=f"{st.get('base_branch') or ''} {head[:7]}".strip())
+    _start_project_checks(ctx)
+    ctx.save("branch brought up to date with its base")
+    return "updated"
+
+
+def retry_merge(ctx: Ctx) -> str:
+    """The sweep tries a merge GitHub refused for now (merge_waiting) again, without counting the CI once more."""
+    if ctx.status.get("phase") != "delivered" or not ctx.status.get("pr"):
+        return "ignored"
+    return "merged" if _merge_after_ci(ctx) else "waiting"
+
+
 def _merge_after_ci(ctx: Ctx) -> bool:
     """Every check on the pull request is green: merge it if the rules allow, as deliver would have."""
     verdict_file = ctx.run_dir / "verdict.json"
     verdict = contracts.read_json(verdict_file, "verdict") if verdict_file.exists() else None
     ticket = contracts.read_json(ctx.run_dir / "ticket.json", "ticket")
-    reasons = merge_blockers(ctx, verdict, ticket) or _merge(ctx, ctx.status["pr"], verdict)
+    reasons, waiting = merge_blockers(ctx, verdict, ticket), False
+    if not reasons:
+        reasons = _merge(ctx, ctx.status["pr"], verdict)
+        waiting = bool(reasons)
     if reasons:
-        ctx.emit("pipeline", "pipeline", outcome="merge_held", detail="; ".join(reasons)[:300])
-        ctx.save("merge held after CI")
+        _hold(ctx, reasons, waiting)
+        ctx.save("merge waits for GitHub" if waiting else "merge held after CI")
     return not reasons
 
 

@@ -147,12 +147,15 @@ def workflow(status: dict, ticket: dict, verdict: dict | None, events: list[dict
             f"{verdict['scenarios_passed']} von {verdict['scenarios_total']} Szenarien, "
             + ("bestanden" if verdict["passed"] else "nicht bestanden"))
     held = last(("pipeline",), "pipeline")
-    outcomes = [e for e in events if e["station"] == "pipeline" and e.get("outcome") in ("merged", "delivered", "merge_held")]
+    outcomes = [e for e in events if e["station"] == "pipeline" and e.get("outcome") in ("merged", "delivered", "merge_held", "merge_waiting")]
     if phase == "merged":
         summaries["deliver"] = "automatisch gemergt"
     elif phase == "delivered":
-        reason = next((e.get("detail") for e in reversed(outcomes) if e["outcome"] == "merge_held"), None)
-        summaries["deliver"] = "Pull Request offen" + (f"; nicht gemergt: {reason}" if reason else "")
+        last = next((e for e in reversed(outcomes) if e["outcome"] in ("merge_held", "merge_waiting", "merged")), None)
+        reason = last.get("detail") if last and last["outcome"] != "merged" else None
+        waits = bool(last) and last["outcome"] == "merge_waiting"
+        summaries["deliver"] = "Pull Request offen" + (
+            f"; {'wartet, bis GitHub den Merge zulässt' if waits else 'nicht gemergt'}: {reason}" if reason else "")
     if finished:
         summaries["deliver"] = finished
 

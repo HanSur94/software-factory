@@ -237,6 +237,9 @@ delivery:
     allow_sensitive: false         # als sensibel markierte Tickets bleiben beim Menschen
     require_judge: true            # false: merged auch ohne Richter-Szenarien, wenn die CI grün ist
     allow_assumptions: false       # true: auch Tickets mit eigenen Annahmen (questions: assume)
+  # Wie oft die Factory einen Merge-Konflikt ihres Pull Requests mit der Basis selbst auflöst (je neuem Stand
+  # der Basis eine Runde); danach bleibt er für dich.
+  max_conflict_rounds: 3
   branch_prefix: "factory/"
   # Ist ein Ticket gemergt, schreibt die Factory einen Abschlussbericht ins Issue: Auftrag, was umgesetzt
   # wurde, Nachweise (Checks, Review, Richter, CI), Bild-Belege, Annahmen und Aufwand (factory/summary.py).
