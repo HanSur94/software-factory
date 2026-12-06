@@ -32,7 +32,7 @@ def run(role: str, values: dict, cwd: Path, out: Path | None) -> None:
         marker.write_text(previous + f"\n- pass {previous.count(chr(10) + '- pass') + 1}\n")
     elif role == "checks":
         out.write_text("Dry run: no triage.\n")
-    elif role == "reviewer":
+    elif role in ("reviewer", "pr_reviewer"):
         out.write_text("---\nschema: review/1\nverdict: approve\nblocking: []\nminor: []\n---\n\nDry run.\n")
     elif role == "scenario_writer":
         out.write_text(json.dumps({"schema": "scenarios/1", "scenarios": [

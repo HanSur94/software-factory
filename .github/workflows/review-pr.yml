@@ -1,0 +1,109 @@
+name: factory review-pr
+
+# The PR agent (factory/pragent.py): reviews one pull request against the project's rules and merges it when the
+# review approves and the CI is green. Called from the product repository's factory.yml on pull_request, on a
+# "/factory review" comment of the owner, and on workflow_dispatch with pr (the orchestrator uses that).
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: Where the small control jobs of the factory run, as JSON for runs-on (a self-hosted label such as factory-mac keeps everything on one machine)
+        type: string
+        default: '["ubuntu-latest"]'
+      # Text, not a number: a number computed by an expression in the caller keeps this workflow from starting.
+      pr:
+        type: string
+        required: true
+      base:
+        type: string
+        default: ''
+    secrets:
+      ANTHROPIC_API_KEY:
+        required: false
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      # A second identity (a GitHub App token or a second account's token): its approval and its request for
+      # changes count for the branch protection, also on pull requests the factory opened itself.
+      FACTORY_REVIEW_TOKEN:
+        required: false
+
+permissions: {}
+
+env:
+  FACTORY_BASE: ${{ inputs.base || github.event.repository.default_branch }}
+
+jobs:
+  route:
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      work_runner: ${{ steps.route.outputs.work_runner }}
+      work_sandboxed: ${{ steps.route.outputs.work_sandboxed }}
+      work_install: ${{ steps.route.outputs.work_install }}
+    steps:
+      - name: Release worktrees of earlier jobs
+        if: runner.environment != 'github-hosted'
+        shell: bash
+        run: git -C "$GITHUB_WORKSPACE" worktree prune 2>/dev/null || true
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base || github.event.repository.default_branch }}
+          sparse-checkout: ${{ runner.environment == 'github-hosted' && '.factory' || '' }}
+          persist-credentials: false
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
+        with:
+          python-version: '3.12'
+      - id: route
+        uses: HanSur94/software-factory@main
+        with:
+          command: route --repo .
+
+  review:
+    needs: route
+    runs-on: ${{ fromJSON(needs.route.outputs.work_runner) }}
+    timeout-minutes: 60
+    permissions:
+      contents: write        # the state branch, and the merge
+      issues: write
+      pull-requests: write   # the review, and resolving its own threads
+      checks: read
+    steps:
+      - name: Release worktrees of earlier jobs
+        if: runner.environment != 'github-hosted'
+        shell: bash
+        run: git -C "$GITHUB_WORKSPACE" worktree prune 2>/dev/null || true
+      # The base branch, not the pull request: the rules and the profile come from there. The pull request's
+      # head is fetched into its own worktree by the factory.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base || github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+          clean: ${{ needs.route.outputs.work_sandboxed == '1' }}
+      - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted' && (needs.route.outputs.work_sandboxed == '1')
+        with:
+          python-version: '3.12'
+      - name: Agent CLIs
+        if: ${{ needs.route.outputs.work_sandboxed == '1' && needs.route.outputs.work_install != '' }}
+        env:
+          PACKAGES: ${{ needs.route.outputs.work_install }}
+        run: npm install --global --silent $PACKAGES
+      - name: Skill packs
+        uses: HanSur94/software-factory@main
+        with:
+          command: fetch-plugins --repo .
+      - uses: HanSur94/software-factory@main
+        with:
+          command: pr-review --repo . --pr ${{ inputs.pr }}
+        env:
+          FACTORY_GH_TOKEN: ${{ github.token }}
+          FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}
+          FACTORY_CALLER_WORKFLOW: ${{ github.workflow_ref }}
+          FACTORY_SANDBOXED: ${{ needs.route.outputs.work_sandboxed }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
