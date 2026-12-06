@@ -31,6 +31,7 @@
         "delivered",
         "merged",
         "rejected",
+        "reverted",
         "split"
       ]
     },
@@ -143,6 +144,42 @@
         "string",
         "null"
       ]
+    },
+    "merge_queued": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Since when the pull request waits in GitHub's merge queue (deliver._enqueue)."
+    },
+    "merge_sha": {
+      "type": "string",
+      "description": "The commit an automatic merge put on the base branch; the sweep watches its checks (factory/aftermerge.py)."
+    },
+    "merge_watch": {
+      "type": "object",
+      "description": "What the base branch's CI said about the merge: state pending, green, unwatched, base_was_red, reverting or reverted; since; revert_pr.",
+      "properties": {
+        "state": {
+          "enum": [
+            "pending",
+            "green",
+            "unwatched",
+            "base_was_red",
+            "reverting",
+            "reverted"
+          ]
+        }
+      }
+    },
+    "reverted": {
+      "type": "object",
+      "description": "The merge that was taken back: its commit, the revert's pull request, the red check and its run, and whether the ticket branch was restored."
+    },
+    "rejudge_rounds": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How often the judge looked again because the base brought in before the merge changed files of this ticket."
     },
     "current": {
       "description": "Station running right now, for the board.",

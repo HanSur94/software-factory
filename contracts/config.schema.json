@@ -562,6 +562,64 @@
         "review_on_pr": {
           "type": "boolean",
           "description": "Post the reviewer's findings as a review on the pull request, blocking ones on their lines (factory/prreview.py)."
+        },
+        "merge_lock": {
+          "description": "One automatic merge at a time per base branch (factory/mergelock.py). false switches it off.",
+          "type": [
+            "object",
+            "boolean"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "wait_minutes": {
+              "type": "number",
+              "minimum": 0,
+              "description": "How long a ticket's run waits for another ticket that is merging into the same base; after that the sweep merges it."
+            },
+            "stale_minutes": {
+              "type": "number",
+              "minimum": 1,
+              "description": "A lock older than this was left behind by a run that died, and is broken."
+            }
+          }
+        },
+        "merge_queue": {
+          "enum": [
+            "auto",
+            "off"
+          ],
+          "description": "auto: where the base branch has a GitHub merge queue, the pull request goes into it instead of being merged directly."
+        },
+        "rejudge_after_base": {
+          "type": "boolean",
+          "description": "Send the ticket to the judge once more when the base brought in before the merge changed files the ticket touched."
+        },
+        "after_merge": {
+          "type": "object",
+          "description": "Watching the base branch after an automatic merge (factory/aftermerge.py).",
+          "additionalProperties": false,
+          "properties": {
+            "watch": {
+              "type": "boolean",
+              "description": "Look at the CI of the merge commit on the base branch."
+            },
+            "revert": {
+              "type": "boolean",
+              "description": "Open a pull request that reverts a merge that turned the base red."
+            },
+            "pause": {
+              "type": "boolean",
+              "description": "Merge nothing automatically while an open issue carries the label reverted."
+            },
+            "wait_hours": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Stop waiting for a CI result on the base after this long."
+            }
+          }
         }
       }
     },

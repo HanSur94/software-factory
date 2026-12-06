@@ -232,6 +232,8 @@ human:
     blocked: "factory:blocked"     # ein Teil-Ticket, das auf andere Teile wartet
     proposed: "factory:proposed"   # vom Backlog-Planer vorgeschlagen; startet erst mit factory:go
     aborted: "factory:aborted"     # von Hand abgebrochen (Board): kein Lauf, kein Orchestrator fasst es an
+    reverted: "factory:reverted"   # sein Merge hat die Basis rot gemacht und wurde zurückgenommen; solange ein
+                                   # offenes Issue es trägt, merged die Factory nichts von selbst
 
 # ---- Auslieferung ------------------------------------------------------------
 delivery:
@@ -249,6 +251,27 @@ delivery:
   # Wie oft die Factory einen Merge-Konflikt ihres Pull Requests mit der Basis selbst auflöst (je neuem Stand
   # der Basis eine Runde); danach bleibt er für dich.
   max_conflict_rounds: 3
+  # Ein Merge nach dem anderen je Basis-Branch: Basis einarbeiten, Checks und Merge laufen unter einer Sperre,
+  # damit zwei Tickets, die gleichzeitig fertig werden, je auf dem Stand des anderen geprüft sind
+  # (factory/mergelock.py). Ein Lauf wartet so lange auf die Sperre; danach merged der Orchestrator.
+  merge_lock:
+    enabled: true
+    wait_minutes: 20
+    stale_minutes: 90              # eine ältere Sperre stammt von einem abgebrochenen Lauf und wird gelöst
+  # auto: hat der Basis-Branch eine Merge-Queue von GitHub, geht der Pull Request dort hinein statt direkt
+  # gemergt zu werden (die Workflows des Projekts brauchen dafür den Auslöser merge_group). off: nie.
+  merge_queue: auto
+  # Hat die eingearbeitete Basis Dateien geändert, die auch das Ticket geändert hat, urteilt der Richter vor
+  # dem Merge noch einmal über den neuen Stand.
+  rejudge_after_base: true
+  # Nach einem automatischen Merge schaut der Orchestrator auf die CI des Basis-Branches. Ist sie rot und war
+  # es davor nicht, nimmt die Factory den Merge mit einem Revert-Pull-Request zurück, öffnet das Issue wieder
+  # (Label reverted) und merged nichts mehr von selbst, bis du das Label entfernst (factory/aftermerge.py).
+  after_merge:
+    watch: true
+    revert: true
+    pause: true
+    wait_hours: 6                  # so lange wartet er auf ein CI-Ergebnis auf der Basis
   branch_prefix: "factory/"
   # Ist ein Ticket gemergt, schreibt die Factory einen Abschlussbericht ins Issue: Auftrag, was umgesetzt
   # wurde, Nachweise (Checks, Review, Richter, CI), Bild-Belege, Annahmen und Aufwand (factory/summary.py).

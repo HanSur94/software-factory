@@ -102,7 +102,7 @@ def test_a_conflict_found_at_delivery_is_resolved_right_away(product, monkeypatc
     overrides(product, AUTO)
     monkeypatch.setattr(hosts.LocalHost, "can_merge", True, raising=False)
 
-    def conflict(ctx, title):
+    def conflict(ctx, title, verdict=None):
         raise deliver.BaseConflict("c" * 40)
 
     monkeypatch.setattr(deliver, "_freshen", conflict)

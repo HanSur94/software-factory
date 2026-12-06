@@ -213,6 +213,64 @@ class GitHubHost:
             return str(exc)[-300:]
         return None
 
+    # ---- one merge at a time, and what happens after it (deliver, aftermerge) ----
+
+    def behind_base(self, url: str) -> int:
+        """How many commits of its base branch the pull request's branch does not contain."""
+        pr = self._api("GET", f"pulls/{url.rstrip('/').rsplit('/', 1)[-1]}", check=False) or {}
+        base, head = (pr.get("base") or {}).get("ref"), (pr.get("head") or {}).get("sha")
+        if not base or not head:
+            return 0
+        found = self._api("GET", f"compare/{quote(base, safe='')}...{head}", check=False) or {}
+        return int(found.get("behind_by") or 0)
+
+    def _graphql(self, query: str, **fields) -> dict:
+        args = [x for key, value in fields.items()
+                for x in (("-F", f"{key}={value}") if isinstance(value, int) else ("-f", f"{key}={value}"))]
+        out = self._gh("api", "graphql", "-f", f"query={query}", *args, check=False)
+        try:
+            return json.loads(out) or {}
+        except ValueError:
+            return {}
+
+    def merge_queue(self, base: str) -> bool:
+        """Whether the base branch has a merge queue (a branch rule of the repository)."""
+        owner, name = self.repo.split("/")
+        query = "query($o:String!,$n:String!,$b:String!){repository(owner:$o,name:$n){mergeQueue(branch:$b){id}}}"
+        found = self._graphql(query, o=owner, n=name, b=base)
+        return bool((((found.get("data") or {}).get("repository") or {}).get("mergeQueue") or {}).get("id"))
+
+    def enqueue_pr(self, url: str) -> str | None:
+        """Put the pull request into the merge queue of its base. None on success, otherwise GitHub's reason."""
+        pr = self._api("GET", f"pulls/{url.rstrip('/').rsplit('/', 1)[-1]}", check=False) or {}
+        if not pr.get("node_id"):
+            return "der Pull Request ist nicht lesbar"
+        mutation = "mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{id}}}"
+        found = self._graphql(mutation, id=pr["node_id"])
+        if (((found.get("data") or {}).get("enqueuePullRequest") or {}).get("mergeQueueEntry") or {}).get("id"):
+            return None
+        errors = "; ".join(str(e.get("message") or "") for e in found.get("errors") or [])
+        return (errors or "keine Antwort von GitHub")[:300]
+
+    def pr_state(self, url: str) -> dict | None:
+        """Whether a pull request is merged, and whether it waits in the merge queue. None when GitHub says nothing."""
+        owner, name = self.repo.split("/")
+        query = ("query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){"
+                 "state merged isInMergeQueue}}}")
+        found = self._graphql(query, o=owner, n=name, p=int(url.rstrip("/").rsplit("/", 1)[-1]))
+        pr = ((found.get("data") or {}).get("repository") or {}).get("pullRequest")
+        if not pr:
+            return None
+        return {"open": pr.get("state") == "OPEN", "merged": bool(pr.get("merged")), "queued": bool(pr.get("isInMergeQueue"))}
+
+    def commit_parents(self, sha: str) -> list[str]:
+        """The commits right before this one; the first is the one on the same branch."""
+        found = self._api("GET", f"commits/{sha}", check=False) or {}
+        return [p["sha"] for p in found.get("parents") or [] if p.get("sha")]
+
+    def reopen_issue(self) -> None:
+        self._api("PATCH", f"issues/{self.ticket}", {"state": "open"}, check=False)
+
     def failed_check(self, sha: str) -> tuple[str, str] | None:
         """(check name, workflow run id) of a red check on this commit that no run of the same name made up for."""
         runs = (self._api("GET", f"commits/{sha}/check-runs?per_page=100", check=False) or {}).get("check_runs") or []
@@ -393,6 +451,12 @@ class LocalHost:
         pass
 
     def push(self, worktree: Path, branch: str) -> None:
+        pass
+
+    def behind_base(self, url: str) -> int:
+        return 0
+
+    def reopen_issue(self) -> None:
         pass
 
     def open_pr(self, branch: str, base: str, title: str, body: str) -> str:
