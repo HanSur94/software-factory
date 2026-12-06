@@ -158,7 +158,7 @@ The same values can be changed in the files. The most common moves:
 - **Arm a station:** `pipeline.modes`. `advisory` only reports, `gate` blocks and sends back, `off` skips. At the start plan check, review and judge are advisory; `python3 -m factory report` shows from when a station agrees with your verdict often enough.
 - **Swap runners:** `runtime.capabilities` says where a capability runs. A project names only the capability in its profile (`runtime: { work: unity }`).
 - **Differ for one project:** the `overrides` section in the project's profile.
-- **Choose the agent CLI:** `agent.harness` for all stations, `roles.<role>.harness` for a single one (also on the settings page, per station). Today there is only `claude` (Claude Code).
+- **Choose the agent CLI:** `agent.harness` for all stations, `roles.<role>.harness` for a single one (also on the settings page, per station). There are `claude` (Claude Code) and `codex` (Codex CLI).
 
 Budget, satisfaction threshold and the rule for arming are example values.
 
@@ -193,7 +193,21 @@ A station needs only this from the agent: run a prompt in a folder, report resul
 
 On GitHub every job installs the CLIs of the harnesses its stations run in; the judge job only the judge's. `agent.versions.<harness>` sets the version, for the default harness also `agent.version`, otherwise `latest`.
 
-A harness without command allowlists runs only on a sandbox runner (`FACTORY_SANDBOXED=1`); otherwise the station stops with a message. Which secrets a project needs follows from the harnesses its stations run in.
+A harness that has neither command allowlists nor a sandbox of its own runs only on a sandbox runner (`FACTORY_SANDBOXED=1`); otherwise the station stops with a message. Which secrets a project needs follows from the harnesses its stations run in.
+
+**Codex CLI** (`codex exec --json`) is the second harness. A station runs in it with two lines:
+
+```yaml
+overrides:
+  roles:
+    reviewer: { harness: codex, model: gpt-6.2-sol, fallback: null }
+```
+
+- **Access:** the secret `CODEX_API_KEY` (an OpenAI API key). The product's workflow hands it on like the Claude secrets; an older `factory.yml` needs the line `CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}` in its three `secrets:` blocks. Locally a login of the CLI works too (`codex login`).
+- **Limits:** Codex cannot be limited to named commands. Every run is in Codex's own sandbox instead: it writes only in its worktree and the ticket's folder, and its commands reach no network unless `agent.codex.network: true`. On GitHub's throwaway runners the runner is the sandbox.
+- **Cost:** Codex reports tokens, not money. The factory prices them with the table `agent.prices` (USD per million tokens by model). A role in Codex whose model has no price is refused when the configuration is read, because the ticket's budget could not be kept. Codex has no budget limit of its own: a single run ends at the station's time limit, the ticket at its budget.
+- **Skills:** Codex has no Skill tool. The prompt says where the skill files are, and a run that reads a skill's file counts as having used it.
+- The model of a role must belong to its harness: `roles.reviewer.model: claude-opus-5-5` with `harness: codex` is refused.
 
 A new harness is one module next to `claude.py` and one line in `factory/harness/__init__.py`.
 

@@ -22,6 +22,7 @@ CAPABILITIES = {
     "fallback_model": "switches to a second model inside one run when the first is overloaded",
     "effort": "takes a reasoning-effort setting",
     "tool_allowlist": "can run without a sandbox, limited to named commands",
+    "own_sandbox": "puts every run into its own sandbox (writing only in the run's folders), so it needs no command allowlist",
     "plugins": "loads skill packs from plugin directories",
     "skill_tool": "has a tool that invokes a skill by name, so the run reports which skills it used",
     "slash_commands": "can start from a /plugin:command entry",
@@ -91,6 +92,10 @@ class Reader:
     def final(self, model: str) -> Final:
         raise NotImplementedError
 
+    def spent(self) -> dict:
+        """The tokens of the run so far, for a CLI that reports them on the way; empty when it does not."""
+        return {}
+
 
 class Harness:
     name = ""
@@ -113,6 +118,10 @@ class Harness:
         """The shell commands a run without a sandbox may start (by prefix); empty when it cannot be limited."""
         return []
 
+    def prompt(self, req: Request) -> str:
+        """What goes to the CLI's standard input: the station's prompt, and what this CLI needs said on top."""
+        return req.prompt
+
     def skill_instruction(self, chosen: bool = False) -> str:
         """The sentence that tells the agent how to use the skills a station offers. chosen: the station
         says when each skill applies, so the agent reads only the ones its work reaches."""
@@ -130,7 +139,8 @@ class Harness:
 
 def _adapters() -> dict[str, Harness]:
     from .claude import Claude
-    return {h.name: h for h in (Claude(),)}
+    from .codex import Codex
+    return {h.name: h for h in (Claude(), Codex())}
 
 
 _ADAPTERS: dict[str, Harness] | None = None
@@ -193,4 +203,30 @@ def problems(cfg: dict) -> list[str]:
     for role, rc in (cfg.get("roles") or {}).items():
         if (rc or {}).get("harness") not in (None, *known):
             found.append(f"roles.{role}.harness: '{rc['harness']}' is not one of the harnesses ({', '.join(known)})")
+    return found + model_problems(cfg)
+
+
+def model_problems(cfg: dict) -> list[str]:
+    """A role whose model belongs to another harness than the one it runs in, or whose cost nobody could tell."""
+    from .. import prices
+    known = all_harnesses()
+    owner = {m: h for h in known.values() for m in h.models}
+    found = []
+    agent = cfg.get("agent") or {}
+    default = agent.get("harness") or DEFAULT
+    for h in known.values():   # agent.command is the program of the default harness, not of another one
+        if h.name != default and default in known and agent.get("command") == h.command:
+            found.append(f"agent.command: '{h.command}' is the program of {h.label}, but agent.harness is {default}: "
+                         f"set agent.command to '{known[default].command}'")
+    for role, rc in (cfg.get("roles") or {}).items():
+        if not isinstance(rc, dict) or name_for(cfg, role) not in known:
+            continue
+        h = known[name_for(cfg, role)]
+        for key in ("model", "fallback"):
+            model = rc.get(key)
+            if model in owner and owner[model].name != h.name:
+                found.append(f"roles.{role}.{key}: '{model}' is a model of {owner[model].label}, but the role runs in {h.label}")
+            elif model and "cost" not in h.capabilities and not prices.known(cfg, model):
+                found.append(f"roles.{role}.{key}: '{model}' has no price in agent.prices, and {h.label} reports no cost: "
+                             "the ticket's budget could not be kept")
     return found
