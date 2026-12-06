@@ -98,6 +98,7 @@ jobs:
     outputs:
       status: ${{ steps.work.outputs.status }}
       branch: ${{ steps.work.outputs.branch }}
+      wave: ${{ steps.work.outputs.wave }}
     steps:
       # persist-credentials: false keeps the token out of .git/config, where an
       # agent could use it. The factory passes it to its own git calls only.
@@ -140,11 +141,96 @@ jobs:
         with:
           command: work --repo . --issue ${{ inputs.issue }}
         env:
+          FACTORY_WAVE_JOBS: '1'   # this workflow has the worker jobs below (pipeline.distributed_workers)
           FACTORY_CALLER_WORKFLOW: ${{ github.workflow_ref }}   # a hand-over starts the next run of it
           FACTORY_GH_TOKEN: ${{ github.token }}
           FACTORY_SANDBOXED: ${{ needs.route.outputs.work_sandboxed }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  # pipeline.distributed_workers: the work job handed a wave of independent tasks out (status "wave").
+  # One job per task, each on its own runner; it pushes its commit to a branch of its own.
+  workers:
+    needs: [route, work]
+    if: needs.work.outputs.status == 'wave'
+    runs-on: ${{ fromJSON(needs.route.outputs.work_runner) }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false   # what the other workers finish is kept
+      matrix:
+        task: ${{ fromJSON(needs.work.outputs.wave) }}
+    permissions:
+      contents: write
+    steps:
+      - name: Release worktrees of earlier jobs
+        if: runner.environment != 'github-hosted'
+        shell: bash
+        run: git -C "$GITHUB_WORKSPACE" worktree prune 2>/dev/null || true
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base || github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+          clean: ${{ needs.route.outputs.work_sandboxed == '1' }}
+      - name: Drop untracked files
+        if: needs.route.outputs.work_sandboxed != '1'
+        run: git clean -ffd
+      - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted' && (needs.route.outputs.work_sandboxed == '1')
+        with:
+          python-version: '3.12'
+      - name: Agent CLIs
+        if: ${{ !inputs.dry_run && needs.route.outputs.work_sandboxed == '1' && needs.route.outputs.work_install != '' }}
+        env:
+          PACKAGES: ${{ needs.route.outputs.work_install }}
+        run: npm install --global --silent $PACKAGES
+      - name: Skill packs
+        if: ${{ !inputs.dry_run }}
+        uses: HanSur94/software-factory@main
+        with:
+          command: fetch-plugins --repo .
+      - uses: HanSur94/software-factory@main
+        with:
+          command: worker --repo . --issue ${{ inputs.issue }} --task ${{ matrix.task }}
+        env:
+          FACTORY_GH_TOKEN: ${{ github.token }}
+          FACTORY_SANDBOXED: ${{ needs.route.outputs.work_sandboxed }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  # Puts the workers' commits on the ticket branch, in plan order, and starts the run that goes on.
+  # Runs also when a worker job failed: what the others finished is kept.
+  combine:
+    needs: [route, work, workers]
+    if: ${{ !cancelled() && needs.work.outputs.status == 'wave' }}
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Release worktrees of earlier jobs
+        if: runner.environment != 'github-hosted'
+        shell: bash
+        run: git -C "$GITHUB_WORKSPACE" worktree prune 2>/dev/null || true
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base || github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
+        with:
+          python-version: '3.12'
+      - uses: HanSur94/software-factory@main
+        with:
+          command: combine --repo . --issue ${{ inputs.issue }}
+        env:
+          FACTORY_GH_TOKEN: ${{ github.token }}
+          FACTORY_CALLER_WORKFLOW: ${{ github.workflow_ref }}
 
   judge:
     needs: [route, work]

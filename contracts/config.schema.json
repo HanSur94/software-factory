@@ -280,6 +280,16 @@
           "minimum": 1,
           "maximum": 8
         },
+        "distributed_workers": {
+          "description": "A wave of parallel tasks runs as one job per task, each on its own runner, when at least two runners can take them.",
+          "type": "boolean"
+        },
+        "worker_runners": {
+          "description": "How many of the project's own runners can take worker jobs, for when the job's token may not read the list of runners. 0: unknown, the wave runs in the work job.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64
+        },
         "questions": {
           "enum": [
             "ask",

@@ -131,6 +131,11 @@ pipeline:
   # Tasks eines Tickets, die nicht voneinander abhängen und verschiedene Dateien anfassen,
   # laufen gleichzeitig, jeder Arbeiter in einem eigenen Ordner. 1 = alle nacheinander.
   parallel_tasks: 3
+  # Eine Welle auf mehreren Runnern: ein Job je Task statt alle Arbeiter in einem Job. Greift, wenn mindestens
+  # zwei Runner die Jobs nehmen können (GitHub-Runner: immer). Bei eigenen Runnern liest die Factory die Liste
+  # der Runner; darf das Token des Jobs das nicht, gilt worker_runners (0 = unbekannt, die Welle läuft im Arbeits-Job).
+  distributed_workers: false
+  worker_runners: 0
   max_plan_rounds: 2
   max_rework_rounds: 3
   # Große Tickets aufteilen: Schätzt der Planer mehr geänderte Zeilen als split_above_lines, wird jeder

@@ -85,8 +85,29 @@ def cmd_work(args) -> int:
     with machine.Meter(ctx.cfg) as meter:
         outcome = pipeline.work(ctx)
     _measured(ctx, "work", meter)
-    _output(status=outcome, branch=ctx.status.get("branch") or "")
+    # wave: the tasks the workflow starts one job each for (pipeline.distributed_workers); always valid JSON
+    wave = (ctx.status.get("wave") or {}).get("tasks") or [] if outcome == "wave" else []
+    _output(status=outcome, branch=ctx.status.get("branch") or "", wave=json.dumps(wave))
     if outcome in ("waiting_human", "rejected", "failed", "done", "split", "aborted"):   # this ticket's slot is free again
+        _hand_on(ctx)
+    return 0
+
+
+def cmd_worker(args) -> int:
+    """One task of a wave that the work job handed out, on this runner (factory/distributed.py)."""
+    from . import distributed
+    ctx = make_ctx(args, local=False)
+    result = distributed.work(ctx, args.task)
+    _output(status="failed" if result.get("error") else "done" if result else "ignored")
+    return 0
+
+
+def cmd_combine(args) -> int:
+    """After the worker jobs of a wave: their commits go onto the ticket branch, and a new run goes on."""
+    ctx = make_ctx(args, local=False)
+    outcome = pipeline.combine(ctx)
+    _output(status=outcome)
+    if outcome == "failed":
         _hand_on(ctx)
     return 0
 
@@ -297,6 +318,8 @@ def main(argv: list[str] | None = None) -> int:
         return p
 
     add("work", cmd_work)
+    add("worker", cmd_worker).add_argument("--task", required=True)
+    add("combine", cmd_combine)
     p = add("judge", cmd_judge)
     p.add_argument("--scenarios")
     p.add_argument("--out", required=True)

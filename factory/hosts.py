@@ -183,6 +183,13 @@ class GitHubHost:
         return [{"id": str(r["databaseId"]), "created_at": r["createdAt"]} for r in json.loads(out or "[]")
                 if r["status"] not in ("completed",) and str(r["databaseId"]) != own]
 
+    def runners(self) -> list[dict]:
+        """The repository's own runners: name, status and labels. Needs a token that may administer the
+        repository; with the job's own token this raises, and the caller falls back to what the project says."""
+        found = self._api("GET", "actions/runners?per_page=100") or {}
+        return [{"name": r.get("name"), "status": r.get("status"), "labels": [x.get("name") for x in r.get("labels") or []]}
+                for r in found.get("runners") or []]
+
     def pr_info(self, url: str) -> dict:
         """Size and merge commit of a pull request, for the closing report."""
         pr = self._api("GET", f"pulls/{url.rstrip('/').rsplit('/', 1)[-1]}", check=False) or {}

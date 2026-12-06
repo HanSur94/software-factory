@@ -158,6 +158,17 @@
         "type": "string"
       }
     },
+    "wave": {
+      "description": "A wave that runs on other runners, one job per task (factory/distributed.py). tasks: still out. again: collected, these run again in the ticket's own folder.",
+      "type": ["object", "null"],
+      "properties": {
+        "tasks": { "type": "array", "items": { "type": "string" } },
+        "again": { "type": "array", "items": { "type": "string" } },
+        "base": { "description": "Commit of the ticket branch every worker starts from.", "type": "string" },
+        "share": { "description": "USD each worker may spend.", "type": "number" },
+        "since": { "type": "string" }
+      }
+    },
     "workers": {
       "description": "Tasks being worked on at the same time right now, each in its own folder.",
       "type": "array",

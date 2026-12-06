@@ -93,10 +93,15 @@ When the workers of a wave are done, the script puts their commits onto the tick
 
 Parallel workers shorten the lead time. They do not save cost, and they use up the subscription quota faster.
 
-On GitHub these are four jobs with different permissions (`.github/workflows/run-ticket.yml`):
+**On several runners.** All workers of a wave run in one job on one machine, so its cores, its memory or a Unity licence limit how wide a wave can be. With `pipeline.distributed_workers: true` the work job hands the wave out instead: the workflow starts one job per task, each on its own runner. A worker job checks out the ticket branch as it stands, runs its task, and pushes its commit to a branch of its own (`<ticket branch>--<task>`). A last job puts the commits onto the ticket branch in plan order, as a local wave does, and starts the run that goes on with the ticket. A commit that does not fit, or a task whose job never reported, runs again in that next run, in the ticket's folder. If a worker fails, the ticket stops and keeps what the others finished. The board shows for every run which runner it was on.
+
+A wave is handed out only when at least two runners can take the jobs. With GitHub's runners that is always so. With your own runners the factory reads the list of runners; the token of a job may not read it, so then `pipeline.worker_runners` says how many there are (0, the default, means unknown: the wave runs in the work job as before). Every wave that is handed out costs one more run of the workflow, and its jobs wait for free runners like any other job.
+
+On GitHub these are four jobs with different permissions (`.github/workflows/run-ticket.yml`), and two more when a wave is handed out:
 
 - `route` reads the project profile and picks the runners
 - `work` runs from intake to review and pushes the ticket branch
+- `workers` runs one task of a wave per job, `combine` puts their commits together (only with `pipeline.distributed_workers`)
 - `judge` is the only job that sees the scenario repo; only `verdict.json` leaves it
 - `deliver` opens the pull request or starts the next round
 
