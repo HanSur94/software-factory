@@ -9,6 +9,9 @@ Everything is counted from the tickets' events, so it costs no model call and no
 - checks that ended at their time limit, which is no failing test and needs another answer than a rework round.
 
 `factory report` prints it per week; the board shows it per project (factory/overview.py).
+
+Measures (pipeline.measures) are changes meant to lower the rework rounds. Each can be switched on alone, every
+agent run notes the ones it worked under, and the numbers are shown for the tickets with and without each one.
 """
 from __future__ import annotations
 
@@ -26,6 +29,16 @@ SENDS_BACK = {("checks", "verdict", "fail"): "checks", ("review", "verdict", "ch
 CAUSE_WORDS = {"checks": "Checks", "review": "Review", "judge": "Richter", "ci": "CI des Projekts",
                "human": "dein Review"}
 WEEKS = 8
+# What can be switched on against rework rounds, and the station whose runs carry it (factory/stations.py).
+MEASURES = ("self_review", "observable_criteria")
+MEASURE_WORDS = {"self_review": "Selbst-Review des Implementierers",
+                 "observable_criteria": "Kriterien als beobachtbares Verhalten"}
+
+
+def measures(cfg: dict) -> list[str]:
+    """The measures switched on in this configuration."""
+    on = (cfg.get("pipeline") or {}).get("measures") or {}
+    return [m for m in MEASURES if on.get(m)]
 
 
 def categories(findings: list[dict]) -> dict:
@@ -48,6 +61,7 @@ def ticket(events: list[dict]) -> dict:
     """What one ticket's history says about quality."""
     causes: Counter = Counter()
     kinds: Counter = Counter()
+    under: set = set()
     pending = None
     delivered, outcome, check_fails, timeouts = False, "open", 0, 0
     for e in events:
@@ -70,11 +84,13 @@ def ticket(events: list[dict]) -> dict:
             timeouts += bool(e.get("timed_out"))
         if key == ("review", "verdict", "changes"):
             kinds.update(e.get("categories") or {})
+        if e.get("kind") == "agent":
+            under.update(m for m in e.get("measures") or [] if m in MEASURES)
     reworks = sum(causes.values())
     return {"week": week_of(events[0].get("ts")) if events else "", "delivered": delivered,
             "outcome": outcome if delivered or outcome == "merged" else "open", "reworks": reworks,
             "first_pass": delivered and not reworks, "causes": dict(causes), "categories": dict(kinds),
-            "check_fails": check_fails, "check_timeouts": timeouts}
+            "check_fails": check_fails, "check_timeouts": timeouts, "measures": sorted(under)}
 
 
 def _rate(part: int, whole: int) -> float | None:
@@ -104,6 +120,20 @@ def summarize(tickets: list[dict], weeks: int = WEEKS) -> dict:
     names = sorted({t["week"] for t in tickets if t["week"]})[-weeks:]
     out["weeks"] = [{"week": w, **{k: v for k, v in _sum([t for t in tickets if t["week"] == w]).items()
                                    if k not in ("causes", "categories")}} for w in names]
+    out["measures"] = compare(tickets)
+    return out
+
+
+def compare(tickets: list[dict]) -> list[dict]:
+    """For each measure some ticket ran under: the tickets with it next to those without. The tickets without are
+    mostly the older ones, so this is a before and after, not an experiment."""
+    short = ("delivered", "first_pass", "first_pass_rate", "merged", "merge_rate", "reworks")
+    out = []
+    for m in MEASURES:
+        with_, without = ([t for t in tickets if (m in (t.get("measures") or [])) == yes] for yes in (True, False))
+        if with_:
+            out.append({"measure": m, "with": {k: _sum(with_)[k] for k in short},
+                        "without": {k: _sum(without)[k] for k in short}})
     return out
 
 
@@ -135,6 +165,13 @@ def render(q: dict) -> str:
         if q["check_timeouts"] * 2 >= q["check_fails"]:
             lines.append("    Die meisten endeten am Zeitlimit, nicht an einem Test: Zeitlimit des Checks im Profil "
                          "anheben oder die Suite schneller machen.")
+    if q.get("measures"):
+        lines += ["", "  Maßnahmen: Tickets mit und ohne (ohne sind meist die älteren)",
+                  "    Maßnahme                                      mit PR  ohne Nacharbeit  Runden"]
+        for m in q["measures"]:
+            for label, part in ((MEASURE_WORDS.get(m["measure"], m["measure"]), m["with"]), ("  ohne", m["without"])):
+                lines.append(f"    {label:<44} {part['delivered']:>6}  {part['first_pass']:>6} "
+                             f"{_pct(part['first_pass_rate']):>6}  {part['reworks']:>6}")
     if q["weeks"]:
         lines += ["", "  Woche      mit PR  ohne Nacharbeit  gemergt  Runden"]
         for w in q["weeks"]:

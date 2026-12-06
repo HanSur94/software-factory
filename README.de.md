@@ -440,6 +440,11 @@ Unter dem Board steht eine Tabelle über alle Tickets: Dauer und Kosten je Stati
 
 Ein Check, der an seinem Zeitlimit endet, ist an keinem Test gescheitert. Er läuft einmal neu, bevor er als fehlgeschlagen zählt (`verify.retry_timed_out_checks`), und der Bericht sagt, wie viele fehlgeschlagene Checks so endeten. Sind das die meisten, heb `timeout_minutes` des Checks im Profil des Projekts an oder mach die Suite schneller.
 
+**Maßnahmen gegen Nacharbeits-Runden** (`pipeline.measures`) lassen sich einzeln einschalten. Jeder Lauf eines Agenten merkt sich, unter welchen Maßnahmen er lief, und der Bericht und die Karte „Qualität“ stellen die Tickets mit einer Maßnahme neben die ohne. Die Tickets ohne sind meist die älteren; lies es als Vorher und Nachher. Schalte eine ein, zähl zwei Wochen, dann die nächste:
+
+- `self_review` (an): Als letzten Schritt geht der Implementierer sein eigenes Diff gegen die Liste durch, nach der auch der Reviewer prüft (`stations/_review-checklist.md`, eine Datei für beide).
+- `observable_criteria` (aus): Der Planer schreibt jedes Kriterium als Verhalten, das man von außen sieht, und die Plan-Prüfung achtet darauf. Das ist für Tickets, die der Richter zurückschickt.
+
 Die Factory liest dafür jeden Agent-Lauf Zeile für Zeile mit und veröffentlicht ihren Stand vor jeder Station und währenddessen etwa alle 15 Sekunden.
 
 ## Lokal laufen lassen

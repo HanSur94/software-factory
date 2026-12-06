@@ -6,7 +6,7 @@ import os
 import re
 from pathlib import Path
 
-from . import contracts, events, evidence, fake, gitops, plugins
+from . import contracts, events, evidence, fake, gitops, plugins, quality
 from . import harness as harnesses
 from .agent import AgentResult, redact, run_agent, runtime_info
 from .config import ROOT, fake_agent
@@ -63,6 +63,7 @@ def render(template: str, values: dict, prompts: dict | None = None) -> str:
 
 
 COMMON = "stations/_common.md"
+CHECKLIST = "stations/_review-checklist.md"   # what the reviewer looks for; the implementer's self-review uses it too
 
 
 def _bullets(items) -> str:
@@ -110,11 +111,12 @@ def station_skills(ctx: Ctx, rc: dict, sensitive: bool = False) -> tuple[list[st
 def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out: Path | None, loader, *,
                 readonly: bool, station: str | None = None, model: str | None = None,
                 effort: str | None = None, extra_dirs: tuple = (), sensitive: bool = False,
-                task: str | None = None, budget_cap: float | None = None):
+                task: str | None = None, budget_cap: float | None = None, measures: list[str] | None = None):
     """Run one station: fresh agent, then validate the contract file it left behind.
 
     A broken file gets one repair attempt; a refusal or failure moves on to the
-    role's fallback model. Everything is recorded as an event.
+    role's fallback model. Everything is recorded as an event. `measures` names the quality measures
+    (factory/quality.py) this run worked under, so the report can compare tickets with and without them.
     """
     rc = ctx.cfg["roles"][role]
     name = station or role
@@ -187,7 +189,7 @@ def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out
                      sandbox=result.sandbox or None,
                      tokens=result.tokens or None, context_peak=result.context_peak or None,
                      context_window=result.context_window or None, subscription=result.subscription or None,
-                     rtk=result.rtk or None, seq=seq, task=task,
+                     rtk=result.rtk or None, seq=seq, task=task, measures=measures or None,
                      mcp_offered=result.mcp.get("offered") or None, mcp_missing=result.mcp.get("missing") or None,
                      mcp_used=result.mcp.get("used") if result.mcp.get("offered") else None)
             _log(ctx, name, result, seq)
@@ -232,6 +234,38 @@ QUESTIONS = {
 }
 
 
+# Measures against rework rounds (pipeline.measures, factory/quality.py). Each one is a piece of a prompt that is
+# there or not, so one can be switched on alone and its effect counted.
+SELF_REVIEW = ("- Last, review your change the way the reviewer will. The reviewer sees only the diff, the ticket and "
+               "the plan, and sends the change back for each of these points. Go through `git diff` once for every "
+               "point, name to yourself a concrete input or situation in which it would show, and fix what you find "
+               "before you finish:\n{checklist}\n"
+               "  A point you cannot fix inside your task goes into your notes, with the reason.")
+CRITERIA_RULE = (" Write each criterion as behaviour that can be observed from outside the code: what a user, a caller "
+                 "or a command does, and what they then see (an output, a file, an exit code, a state on screen). "
+                 "\"Function X exists\" or \"the module handles Y\" names work, not behaviour. After the implementation "
+                 "a judge tries the built product from the outside against the ticket, without reading the code; "
+                 "what a criterion does not let anyone observe, no task is held to.")
+CRITERIA_LENS = (" Is every acceptance criterion behaviour that can be observed from outside the code (a command and "
+                 "its output, a file, a state a user sees), not only a named function or file? A criterion that only "
+                 "names work is blocking when the ticket's own criterion behind it is observable.")
+
+
+def _on(ctx: Ctx, measure: str) -> bool:
+    return measure in quality.measures(ctx.cfg)
+
+
+def _self_review(ctx: Ctx) -> str:
+    if not _on(ctx, "self_review"):
+        return ""
+    points = prompt_text(CHECKLIST, ctx.cfg.get("prompts")).strip().splitlines()
+    return SELF_REVIEW.format(checklist="\n".join("  " + p for p in points if p.strip()))
+
+
+def _used(ctx: Ctx, *names: str) -> list[str]:
+    return [n for n in names if _on(ctx, n)]
+
+
 def policy(ctx: Ctx) -> str:
     return ctx.cfg["pipeline"].get("questions") or "ask"
 
@@ -259,9 +293,11 @@ def plan(ctx: Ctx, cwd: Path, feedback: str | None) -> dict:
         block = (f"A previous plan exists at {ctx.run_dir / 'plan.prev.md'} and was sent back. "
                  f"Revise it; keep what was not criticised.\n\nFeedback:\n{feedback}")
     values = {"ticket_path": ctx.run_dir / "ticket.json", "out": out, "feedback_block": block, "ticket": ctx.ticket,
-              "questions_rule": QUESTIONS[policy(ctx)]}
+              "questions_rule": QUESTIONS[policy(ctx)],
+              "criteria_rule": CRITERIA_RULE if _on(ctx, "observable_criteria") else ""}
     _, loaded = run_station(ctx, "planner", ctx.cfg["roles"]["planner"]["prompt"], values, cwd, out,
-                            lambda p: contracts.read_frontmatter(p, "plan"), readonly=True)
+                            lambda p: contracts.read_frontmatter(p, "plan"), readonly=True,
+                            measures=_used(ctx, "observable_criteria"))
     return loaded[0]
 
 
@@ -272,9 +308,11 @@ def load_plan(ctx: Ctx) -> dict:
 def plan_check(ctx: Ctx, cwd: Path, ticket: dict) -> dict:
     out = ctx.run_dir / "plan-review.json"
     values = {"ticket_path": ctx.run_dir / "ticket.json", "plan_path": ctx.run_dir / "plan.md",
-              "size": ticket["size"], "out": out}
+              "size": ticket["size"], "out": out,
+              "criteria_lens": CRITERIA_LENS if _on(ctx, "observable_criteria") else ""}
     _, review = run_station(ctx, "plan_check", ctx.cfg["roles"]["plan_check"]["prompt"], values, cwd, out,
-                            lambda p: contracts.read_json(p, "plan-review"), readonly=True)
+                            lambda p: contracts.read_json(p, "plan-review"), readonly=True,
+                            measures=_used(ctx, "observable_criteria"))
     return review
 
 
@@ -288,9 +326,10 @@ def implement(ctx: Ctx, cwd: Path, task: dict, budget_cap: float | None = None) 
         "task_id": task["id"], "task_title": task["title"], "task_goal": task["goal"],
         "task_acceptance": _bullets(task["acceptance"]), "task_files": _bullets(task.get("files") or []),
         "checks": _check_commands(ctx), "notes_path": ctx.run_dir / f"notes-{task['id']}.md",
+        "self_review": _self_review(ctx),
     }
     run_station(ctx, "implementer", ctx.cfg["roles"]["implementer"]["prompt"], values, cwd, None, None,
-                readonly=False, task=task["id"], budget_cap=budget_cap)
+                readonly=False, task=task["id"], budget_cap=budget_cap, measures=_used(ctx, "self_review"))
 
 
 def rework(ctx: Ctx, cwd: Path, source: str, findings: str, escalate: bool) -> None:
@@ -316,10 +355,11 @@ def rework(ctx: Ctx, cwd: Path, source: str, findings: str, escalate: bool) -> N
         "ticket_path": ctx.run_dir / "ticket.json", "plan_path": ctx.run_dir / "plan.md", "source": source,
         "findings": findings, "source_hint": hint, "checks": _check_commands(ctx),
         "notes_path": ctx.run_dir / f"notes-rework-{ctx.status['rework_rounds'] + 1}.md",
+        "self_review": _self_review(ctx),
     }
     esc = ctx.cfg["roles"].get("escalation") or {}
     run_station(ctx, "implementer", ctx.cfg["roles"]["implementer"]["rework_prompt"], values, cwd, None, None,
-                readonly=False, station="rework",
+                readonly=False, station="rework", measures=_used(ctx, "self_review"),
                 model=esc.get("model") if escalate else None, effort=esc.get("effort") if escalate else None)
 
 
@@ -395,6 +435,7 @@ def review(ctx: Ctx, cwd: Path, ticket: dict) -> dict:
         "ticket_path": ctx.run_dir / "ticket.json", "plan_path": ctx.run_dir / "plan.md",
         "base": ctx.status["base_sha"], "out": out,
         "evidence_note": _evidence_note(ctx),
+        "review_checklist": prompt_text(CHECKLIST, ctx.cfg.get("prompts")).strip(),
         "sensitive_block": ("The ticket is marked sensitive: also review for security problems "
                             "(input handling, secrets, access checks, data loss)." if sensitive else ""),
     }

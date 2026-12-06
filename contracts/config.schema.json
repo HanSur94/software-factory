@@ -270,6 +270,19 @@
           "type": "integer",
           "minimum": 0
         },
+        "measures": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Changes meant to lower the rework rounds; each can be switched on alone (factory/quality.py).",
+          "properties": {
+            "self_review": {
+              "type": "boolean"
+            },
+            "observable_criteria": {
+              "type": "boolean"
+            }
+          }
+        },
         "escalate_after": {
           "type": "integer",
           "minimum": 0

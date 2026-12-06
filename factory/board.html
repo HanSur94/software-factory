@@ -2824,6 +2824,7 @@ function throughputCard(data) {
 // merged, and which station sent the others back. Per week (by the week a ticket started) and per project.
 const QCAUSE = { checks: "Checks", review: "Review", judge: "Richter", ci: "CI des Projekts", human: "dein Review" };
 const QKIND = { correctness: "Verhalten", tests: "Tests", scope: "Umfang", style: "Stil", security: "Sicherheit", other: "ohne Angabe" };
+const QMEASURE = { self_review: "Selbst-Review des Implementierers", observable_criteria: "Kriterien als beobachtbares Verhalten" };
 const share = r => r == null ? "–" : Math.round(r * 100) + " %";
 function qualityCard(projects, data) {
   const q = (data.overview || {}).quality;
@@ -2857,6 +2858,12 @@ function qualityCard(projects, data) {
     }
     wrap.append(t); return wrap;
   };
+  // Measures against rework rounds (pipeline.measures): the tickets that ran under one, next to those that did not.
+  const measured = (q.measures || []).filter(m => m.with.delivered);
+  if (measured.length) {
+    box.append(el("div", "ov-label", "Maßnahmen: Tickets mit und ohne"));
+    box.append(table("Maßnahme", measured.flatMap(m => [[QMEASURE[m.measure] || m.measure, m.with], ["ohne (meist die älteren)", m.without]])));
+  }
   const week = w => "KW " + Number(w.week.slice(-2)) + " " + w.week.slice(0, 4);
   const weeks = (q.weeks || []).filter(w => w.delivered);
   if (weeks.length) { box.append(el("div", "ov-label", "Je Woche, nach dem Start des Tickets")); box.append(table("Woche", weeks.map(w => [week(w), w]))); }

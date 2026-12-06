@@ -153,6 +153,14 @@ pipeline:
   worker_runners: 0
   max_plan_rounds: 2
   max_rework_rounds: 3
+  # Maßnahmen gegen Nacharbeits-Runden. Jede lässt sich einzeln schalten, damit sich ihre Wirkung messen lässt:
+  # Jeder Lauf merkt sich, unter welchen er lief, und der Bericht (factory report, Karte „Qualität“) stellt die
+  # Tickets mit und ohne nebeneinander. Erst eine einschalten, zwei Wochen zählen, dann die nächste.
+  #   self_review         = der Implementierer prüft sein Diff zuletzt gegen die Liste des Reviewers
+  #                         (stations/_review-checklist.md)
+  #   observable_criteria = der Planer schreibt jedes Kriterium als Verhalten, das man von außen sieht,
+  #                         und der Plan-Check prüft das
+  measures: { self_review: true, observable_criteria: false }
   # Große Tickets aufteilen: Schätzt der Planer mehr geänderte Zeilen als split_above_lines, wird jeder
   # Task ein eigenes Ticket mit eigenem Pull Request (factory/split.py). false: nie aufteilen, das Ticket
   # wird als ein Pull Request gebaut, wie groß es auch ist.

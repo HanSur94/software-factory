@@ -445,6 +445,11 @@ Below the board is a table of all tickets: duration and cost per station, workin
 
 A check that ends at its time limit has not failed a test. It runs once more before it counts as failed (`verify.retry_timed_out_checks`), and the report says how many failed checks ended that way. If that is most of them, raise the check's `timeout_minutes` in the project's profile or make the suite faster.
 
+**Measures against rework rounds** (`pipeline.measures`) can be switched on one at a time. Every agent run notes the measures it worked under, and the report and the quality card show the tickets with a measure next to those without. The tickets without are mostly the older ones, so read it as before and after. Switch on one, count for two weeks, then the next:
+
+- `self_review` (on): as its last step the implementer goes through its own diff against the list the reviewer uses (`stations/_review-checklist.md`, one file for both).
+- `observable_criteria` (off): the planner writes every acceptance criterion as behaviour that can be observed from outside the code, and the plan check looks for it. This is for tickets the judge sends back.
+
 For this the factory reads every agent run line by line and publishes its state before every station and about every 15 seconds while it runs.
 
 ## Running locally
