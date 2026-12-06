@@ -7,6 +7,7 @@ name: factory
 #   Kommentar des Besitzers          setzt ein wartendes Ticket fort (Label "factory:waiting")
 #   Actions → factory → Run workflow startet ein Ticket von Hand, auf Wunsch als Trockenlauf
 #   Pull Request geschlossen         hält fest, ob du den Stand gemergt oder verworfen hast
+#   Dein Review "Request changes"    auf einem Pull Request der Factory: Nacharbeit mit deinen Punkten
 #   Pull Request geöffnet/neu gepusht der PR-Agent prüft ihn und merged ihn, wenn Regeln und CI es erlauben
 #                                    (pr_agent im Profil; Kommentar "/factory review" prüft erneut)
 #   Zeitplan                         der Orchestrator schaut nach allen Tickets (unten: schedule)
@@ -19,6 +20,10 @@ on:
     types: [created]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, closed]
+  # Dein Review auf einem Pull Request der Factory: "Request changes" schickt das Ticket mit deinen Punkten
+  # zur Nacharbeit zurück. Einzelne Kommentare ohne abgeschicktes Review starten nichts.
+  pull_request_review:
+    types: [submitted]
   # Die CI des Projekts auf einem Pull Request der Factory. Ist sie rot, geht das Ticket zur Nacharbeit
   # zurück. Die Namen sind die `name:` der Workflows, die der Branch-Schutz verlangt.
   # workflow_run:
@@ -108,6 +113,7 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       SCENARIOS_DEPLOY_KEY: ${{ secrets.SCENARIOS_DEPLOY_KEY }}
+      FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}
 
   outcome:
     if: >-
@@ -119,6 +125,20 @@ jobs:
       merged: ${{ github.event.pull_request.merged }}
       # base: develop
       # Die kleinen Steuer-Jobs auf eigenen Runnern statt auf GitHubs, etwa alles auf einem Mac:
+      # runner: '["factory-mac"]'
+
+  human_review:
+    if: >-
+      github.event_name == 'pull_request_review'
+      && startsWith(github.event.pull_request.head.ref, 'factory/')
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.sender.login == github.repository_owner
+      && (github.event.review.state == 'changes_requested' || github.event.review.state == 'approved')
+    uses: HanSur94/software-factory/.github/workflows/human-review.yml@main
+    with:
+      branch: ${{ github.event.pull_request.head.ref }}
+      review: ${{ format('{0}', github.event.review.id) }}
+      # base: develop
       # runner: '["factory-mac"]'
 
   ci:

@@ -216,6 +216,8 @@ overrides:
 - **Assumptions instead of questions** (`pipeline.questions: assume`): Intake and planner settle open points themselves, take the reading that is easiest to change later, and write every assumption into a comment on the issue and into the pull request ("Annahmen, bitte prüfen": assumptions, please check). The ticket stops only for what only you can provide: a program or device outside the repo (such as an installed game), an access, a secret, or a decision where a wrong assumption would be expensive. Big plans no longer wait for `/approve`.
 - **Review on the pull request** (`delivery.review_on_pr`, on by default): The reviewer's findings appear as a GitHub review on the pull request, blocking findings as comments on their lines; findings outside the diff and minor points go into the review's text. It is posted once per commit, so each rework round that reaches the pull request posts a new one. GitHub refuses "Request changes" from the pull request's own author, and the factory reviews with the token it opened the pull request with, so the review is then posted as a comment whose first line names the verdict.
 - **Merging without judge scenarios** (`auto_merge_rules.require_judge: false`): If the judge has nothing to test, the factory merges as soon as all checks on the pull request are green, the review approved and the other rules are met. A judge that explicitly fails still holds the merge. Tickets with assumptions stay with a human as long as `allow_assumptions` is not set.
+- **Projects without CI** (`auto_merge_rules.allow_without_ci`, off by default): The factory finds out whether a project runs anything on its pull requests (a workflow with `on: pull_request`, a check the branch protection requires, or a workflow named in `delivery.trigger_workflows`). If not, the pull request, the closing report and the board say so ("keine CI auf Pull Requests"): only the factory's own checks have tested the change. With auto-merge on, such a pull request stays with you and says why; with `allow_without_ci: true` it is merged on the factory's checks alone. The factory never waits for checks that will not come.
+- **Your review on the pull request** (`pull_request_review` in the project's `factory.yml`): when you submit a review with "Request changes" on a pull request of the factory, the ticket goes back to the implementer with the review's text and its comments on lines as findings (phase `rework_human`). Checks and review run again, the pull request is updated, and the factory answers under each of your comments with the commit that took it up. Single comments without a submitted review start nothing, so you can comment freely and send the batch with "Request changes". Reviews of other people start nothing either. At most `pipeline.max_rework_rounds` such rounds run before the ticket stops for you. Every review of yours, approvals included, is written down with whether the factory's own review had reached the same verdict; `python3 -m factory report` shows how often the two agreed.
 - **Orchestrator** (`python3 -m factory orchestrate`, on a schedule in the calling workflow): looks at all tickets of the project and
   - restarts tickets whose run broke off (no run and no event for `orchestrator.stale_minutes`) or that got stuck on a fault of the machinery, at most `orchestrator.max_auto_restarts` times; stops caused by the work itself (budget, rework rounds, judge) stay with you;
   - fetches CI results that never arrived (red: rework, green: merge);
@@ -242,6 +244,29 @@ overrides:
 - **Merge gate** (fixed rules, no model): the newest head reviewed and approved, no `needs_human`, every check green (or every check in `pr_agent.merge.required_checks`), and a commit without any check is never green, no unresolved review discussion (its own blocking comments it resolves once a later review approves), no label `do-not-merge`, at most `max_changed_lines`, nothing under `never_paths` (`.github/`, `.factory/`), no conflict, and `min_age_minutes` since the review. A person's branch stays after the merge; a factory ticket merged this way ends as if deliver had merged it.
 - **Budget and board:** a review costs money like a ticket's stations do, and both draw on `limits.daily_budget_usd`. Once the day's budget is used up, no review starts (the orchestrator panel says so once per sweep) and the sweep asks again the next day; merging what is already reviewed goes on. The project's board lists every open pull request the agent looks after as a card of its own kind under "Pull Requests beim PR-Agenten": the review's verdict, why it is not merged yet, and a link. These cards have no stations: a pull request gets a review, nothing else.
 - **Trigger:** `factory.yml` of the project runs `review-pr.yml` on every push to a pull request of the same repository and on the owner's comment `/factory review`. The orchestrator requests a review for every head that was not reviewed yet (at most `max_reviews_per_sweep` per sweep; Dependabot's runs get no secrets, so they always come this way) and merges what passes once the CI is green. A project whose `factory.yml` predates the agent has no `pr` input: the orchestrator then reviews in its own run. State: `prs/N/` on the state branch; decisions appear in the orchestrator panel of the board.
+
+### Reviews that count: a second identity
+
+GitHub lets nobody approve or request changes on a pull request they opened themselves. The factory opens its pull requests with the job token (`github.token`), so its own review on them can only be a comment: it never blocks, and a branch protection that requires an approving review can never be met by the factory. The review then says so in its last line ("Nur Kommentar: …").
+
+A second identity fixes that. With the secret `FACTORY_REVIEW_TOKEN` set, the factory posts its reviews with that token: blocking findings appear as "Changes requested", an approving review as "Approved". This holds for the ticket's own review and for the PR agent.
+
+Two ways to get such a token:
+
+- **A GitHub App** (best): create an App in your account with the repository permissions "Pull requests: Read and write" and "Contents: Read", install it on the project, and create an installation token in a workflow step (for example with `actions/create-github-app-token`). An installation token lives for one hour, so nothing long-lived is stored.
+- **A bot account**: a separate GitHub user that is a collaborator of the project with write access, and a fine-grained personal access token of that user, limited to the project, with "Pull requests: Read and write" and "Contents: Read".
+
+Then store it and pass it on:
+
+```bash
+gh secret set FACTORY_REVIEW_TOKEN --repo OWNER/REPO
+```
+
+The `factory.yml` from `templates/product/` already hands the secret to the jobs that post reviews (`ticket`, `orchestrate`, `pr`); an older `factory.yml` needs the line `FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}` under `secrets:` of those jobs.
+
+Never use your own personal token for this: the review would be yours, and you are usually the one whose approval the branch protection asks for. Only the delivery job and the PR agent get the token. Agents and the project's checks start with a scrubbed environment and never see it, and it is removed from everything the factory writes down.
+
+Without the secret nothing changes: the review is posted as a comment with the note, and the settings page lists the secret as "nicht gesetzt, freiwillig".
 
 ## Connecting a project
 
@@ -298,6 +323,17 @@ A small Kanban board shows all tickets by their state: intake, planning, impleme
 
 ```bash
 python3 -m factory board
+```
+
+As a service that starts at login and comes back after a crash (macOS): `setup/install-board-service.sh`.
+
+**Keeping the board current.** Tickets always run with the factory's newest code (`run-ticket.yml@main`); the board runs the code it was started with. So it knows its own commit and looks at `origin/main` every five minutes. When it is behind, the bar of every page says so: "Board läuft auf `e702b46`, `main` ist 3 Commits weiter". "Aktualisieren und neu starten" takes the new code (`git merge --ff-only origin/main`) and restarts the board; the page reloads once it answers again. Only a clean checkout of `main` is touched. On another branch, with uncommitted changes or with commits of its own, the board names the reason and changes nothing.
+
+So run the board from its own clean clone of `main`, not from the checkout you develop the factory in:
+
+```bash
+git clone https://github.com/HanSur94/software-factory.git ~/software-factory-board
+~/software-factory-board/setup/install-board-service.sh
 ```
 
 <p align="center"><img src="docs/assets/board-kanban-dark.webp" alt="The board with key figures, the tickets that need you and the production line as a Kanban" width="100%"></p>
