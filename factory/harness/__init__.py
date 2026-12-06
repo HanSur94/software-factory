@@ -45,6 +45,7 @@ class Request:
     plugin_dirs: list[Path] = field(default_factory=list)   # skill packs to load
     tools: str = "read"                                     # read | write | run
     agent_commands: list[str] = field(default_factory=list)  # project commands allowed for write and run
+    extra_commands: list[str] = field(default_factory=list)  # the factory's own helpers and skill scripts, any tools
     sandboxed: bool = False                                 # a throwaway runner: no permission prompts needed
     command: str = ""                                       # the CLI to start; empty means the adapter's own
     settings: dict = field(default_factory=dict)            # the agent section of the configuration

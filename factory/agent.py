@@ -64,7 +64,7 @@ class AgentResult:
 def redact(text: str) -> str:
     """Take credentials out of anything that is written down. An agent that prints its
     environment must not put the model token into the ticket's history."""
-    for key in (*sorted(harnesses.all_auth_env()), "FACTORY_GH_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+    for key in (*sorted(harnesses.all_auth_env()), "FACTORY_GH_TOKEN", "FACTORY_REVIEW_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
         value = os.environ.get(key) or ""
         if len(value) >= 8 and not value.startswith("http"):
             text = text.replace(value, "[entfernt]")
@@ -87,7 +87,7 @@ def runtime_info() -> dict:
 def run_agent(
     cfg: dict, profile: dict, role: str, prompt: str, cwd: Path, *,
     model: str, effort: str | None, budget_usd: float, dirs: list[Path], plugin_dirs: list[Path],
-    on_tool=None, on_event=None, env_extra: dict | None = None,
+    on_tool=None, on_event=None, env_extra: dict | None = None, extra_commands: list[str] = (),
 ) -> AgentResult:
     rc = cfg["roles"][role]
     ac = cfg.get("agent", {})
@@ -100,7 +100,7 @@ def run_agent(
     req = harnesses.Request(
         prompt=prompt, cwd=cwd, model=model, effort=effort, budget_usd=budget_usd, fallback=rc.get("fallback"),
         dirs=list(dirs), plugin_dirs=list(plugin_dirs), tools=rc.get("tools", "read"),
-        agent_commands=list(profile.get("agent_commands") or []), sandboxed=box,
+        agent_commands=list(profile.get("agent_commands") or []), extra_commands=list(extra_commands), sandboxed=box,
         command=(ac.get("command") if default else "") or "", settings=ac)
     env = {**clean_env(cfg, profile, h), **(env_extra or {})}
     rtk = rtks.find(cfg) if "shell_hook" in h.capabilities else ""
