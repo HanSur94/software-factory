@@ -324,7 +324,10 @@ def rework(ctx: Ctx, cwd: Path, source: str, findings: str, escalate: bool) -> N
 
 def triage(ctx: Ctx, cwd: Path, failed: list) -> str:
     out = ctx.run_dir / "triage.md"
-    values = {"failed": _bullets(f"{r.name} (exit code {r.code}): log at {r.log}" for r in failed), "out": out}
+    # A check cut off at its time limit, twice: say so, or the triage looks for a failing test that is not there.
+    cut = ", it ended at its time limit twice: no test failed, look for a hang or say the suite is too slow"
+    values = {"failed": _bullets(f"{r.name} (exit code {r.code}{cut if getattr(r, 'timed_out', False) else ''}): "
+                                 f"log at {r.log}" for r in failed), "out": out}
     _, text = run_station(ctx, "checks", ctx.cfg["roles"]["checks"]["prompt"], values, cwd, out,
                           contracts.read_text, readonly=True, station="triage")
     return text

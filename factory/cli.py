@@ -16,6 +16,7 @@ import yaml
 from . import backlog, contracts, deliver as delivery, floormap, gitops, harness, judge as judging, machine, orchestrator, pipeline, plugins, pragent, projectci, report
 from .config import check, deep_merge, load_config, workdir
 from .context import Ctx, new_status
+from . import quality
 from .hosts import GitHubHost, LocalHost
 from .state import BranchState, LocalState
 
@@ -296,7 +297,10 @@ def cmd_report(args) -> int:
     cfg = load_config()
     wd = workdir(repo)
     store = LocalState(wd / "state") if args.local else BranchState(repo, cfg["storage"]["branch"], wd, cfg["delivery"]["author"])
-    print(report.render(report.summarize(cfg, report.collect(store.tickets_dir()))))
+    tickets = report.collect(store.tickets_dir())
+    print(report.render(report.summarize(cfg, tickets)))
+    print()
+    print(quality.render(quality.collect(tickets)))
     return 0
 
 

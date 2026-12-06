@@ -28,6 +28,7 @@ import yaml
 from . import boardversion, cleanup, config, connect, floormap, flowlog, keepalive, machine, overview, projectci, runners, settings, usage, watch
 from . import judge as judging
 from .config import ROOT
+from . import quality
 
 COLUMNS = [
     ("proposed", "Vorschlag"), ("queue", "Eingang"), ("plan", "Planung"), ("build", "Umsetzung"), ("verify", "Prüfung"),
@@ -237,6 +238,7 @@ def workflow(status: dict, ticket: dict, verdict: dict | None, events: list[dict
                    "minor": [f.get("text", "") for f in review.get("minor") or []]} if review else None,
         "failures": [f["symptom"] for f in (verdict or {}).get("failures", [])],
         "notes": status.get("notes") or [], "run_urls": status.get("run_urls") or [],
+        "quality": quality.ticket(events),   # from the whole history; the timeline below is only its end
         "timeline": [{"ts": e["ts"], "station": e["station"], "kind": e["kind"], "outcome": e.get("outcome", ""),
                       "detail": e.get("detail", "")} for e in events][-80:],
         # What the agents did, tool call by tool call. The judge's calls are not here: they stay in its job.

@@ -408,6 +408,15 @@ At the top of the board is the state of your **Claude subscription**: what perce
 
 Below the board is a table of all tickets: duration and cost per station, working time, lead time, total cost, tokens, subscription use and skills used.
 
+**Quality** is counted from the tickets' events, on the overview and in `python3 -m factory report`:
+
+- **Without rework:** of the tickets that reached a pull request, those that never went back to the implementer.
+- **Merged:** merged, closed without a merge and still open, of the same tickets.
+- **What sent tickets back:** each rework round counts for the station whose verdict came before it (checks, review, judge, the project's CI, your own review). The reviewer names the kind of every blocking finding (`correctness`, `tests`, `scope`, `style`, `security`), and the report counts them.
+- **Per week and per project:** by the week a ticket started.
+
+A check that ends at its time limit has not failed a test. It runs once more before it counts as failed (`verify.retry_timed_out_checks`), and the report says how many failed checks ended that way. If that is most of them, raise the check's `timeout_minutes` in the project's profile or make the suite faster.
+
 For this the factory reads every agent run line by line and publishes its state before every station and about every 15 seconds while it runs.
 
 ## Running locally
