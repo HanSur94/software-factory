@@ -37,9 +37,11 @@ def _where(f: dict) -> str:
     return f"`{f['file']}`" + (f":{f['line']}" if f.get("line") else "") + " "
 
 
-def payload(review: dict, summary: str, patches: dict[str, str | None], sha: str, round_no: int) -> dict:
+def payload(review: dict, summary: str, patches: dict[str, str | None], sha: str, round_no: int, *,
+            title: str = "Review der Factory", approve: bool = False) -> dict:
     """The body of POST /pulls/{n}/reviews. A blocking finding goes on its line when that line is part of the diff;
-    GitHub refuses a comment anywhere else, so the rest goes into the review's text."""
+    GitHub refuses a comment anywhere else, so the rest goes into the review's text. approve: a review without
+    blocking findings is posted as an approval (the PR agent), not as a comment (the factory's own pull requests)."""
     lines = {path: diff_lines(patch) for path, patch in patches.items()}
     comments, elsewhere = [], []
     for f in review["blocking"]:
@@ -49,15 +51,17 @@ def payload(review: dict, summary: str, patches: dict[str, str | None], sha: str
         else:
             elsewhere.append(f"- {_where(f)}{f['text']}")
     changes = review["verdict"] == "changes"
-    parts = [f"**Review der Factory** (Runde {round_no}): "
+    parts = [f"**{title}** (Runde {round_no}): "
              + ("Änderungen nötig." if changes else "freigegeben.")]
     if summary.strip():
         parts += ["", summary.strip()]
     if elsewhere:
         parts += ["", "**Blockierend, außerhalb des Diffs**", *elsewhere]
+    if review.get("needs_human"):
+        parts += ["", "**Entscheidest du**", *[f"- {_where(f)}{f['text']}" for f in review["needs_human"]]]
     if review["minor"]:
         parts += ["", "**Unkritisch**", *[f"- {_where(f)}{f['text']}" for f in review["minor"]]]
-    return {"commit_id": sha, "event": "REQUEST_CHANGES" if changes else "COMMENT",
+    return {"commit_id": sha, "event": "REQUEST_CHANGES" if changes else "APPROVE" if approve else "COMMENT",
             "body": "\n".join(parts), "comments": comments}
 
 

@@ -35,7 +35,8 @@ NOTABLE = {
     ("human", "answered"): ("Rückfrage beantwortet", "ok"),
     ("guard", "over_limit"): ("Änderung zu groß", "warn"),
 }
-ORCHESTRATOR = {"restarted": "neu angestoßen", "started": "gestartet, Platz frei", "ci": "CI neu angestoßen"}
+ORCHESTRATOR = {"restarted": "neu angestoßen", "started": "gestartet, Platz frei", "ci": "CI neu angestoßen",
+                "pr_merged": "Pull Request vom PR-Agenten gemergt", "pr_held": "PR-Agent hält einen Pull Request an"}
 
 
 def _when(ts: str | None) -> datetime | None:

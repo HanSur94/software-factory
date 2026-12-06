@@ -13,7 +13,7 @@ from pathlib import Path
 
 import yaml
 
-from . import backlog, contracts, deliver as delivery, floormap, gitops, harness, judge as judging, machine, orchestrator, pipeline, plugins, report
+from . import backlog, contracts, deliver as delivery, floormap, gitops, harness, judge as judging, machine, orchestrator, pipeline, plugins, pragent, report
 from .config import check, deep_merge, load_config, workdir
 from .context import Ctx, new_status
 from .hosts import GitHubHost, LocalHost
@@ -132,6 +132,14 @@ def cmd_orchestrate(args) -> int:
     done = orchestrator.sweep(ctx, lambda n: make_ctx(SimpleNamespace(repo=args.repo, issue=n, budget=None), local=False))
     _output(**{k: ",".join(str(x) for x in done[k]) for k in ("restarted", "ci", "conflicts", "started", "left")})
     helpers = {}
+    if pragent.settings(ctx.cfg)["mode"] != "off":
+        try:   # every open pull request: a review for each new head, a merge for each that passes
+            prs = pragent.sweep(ctx, done["decisions"], review_now=lambda n: pragent.run(ctx, n))
+            helpers["pr_agent"] = ", ".join(f"{k} {','.join(map(str, v))}" for k, v in prs.items() if v) or "nichts zu tun"
+            _output(pr_agent=helpers["pr_agent"])
+        except Exception as exc:   # the PR agent must not fail the sweep
+            helpers["pr_agent"] = f"Fehler: {exc}"[:300]
+            print(f"[factory] PR agent: {exc}", flush=True)
     if (ctx.cfg.get("backlog") or {}).get("enabled"):
         try:
             helpers["backlog"] = backlog.tick(ctx, ctx.host)
@@ -197,6 +205,16 @@ def cmd_ci_result(args) -> int:
     return 0
 
 
+def cmd_pr_review(args) -> int:
+    """Review one pull request (the PR agent, factory/pragent.py) and merge it if it already passes."""
+    args.issue = 0
+    ctx = make_ctx(args, local=False, with_state=False)
+    ctx.store = BranchState(ctx.repo, ctx.cfg["storage"]["branch"], ctx.workdir, ctx.cfg["delivery"]["author"])
+    ctx.host = GitHubHost(ctx.repo, args.pr)
+    _output(status=pragent.run(ctx, args.pr))
+    return 0
+
+
 def cmd_route(args) -> int:
     """Which runner each job needs: the profile names a capability, the config says where it runs."""
     repo = Path(args.repo).resolve()
@@ -215,6 +233,11 @@ def cmd_route(args) -> int:
     work_roles = [r for r in cfg["roles"] if r not in ("judge", "escalation")]
     out["work_install"] = " ".join(harness.install(cfg, work_roles))
     out["judge_install"] = " ".join(harness.install(cfg, ["judge"]))
+    # The orchestrator's sweep runs agents too, where they are switched on: the cartographer, the backlog planner
+    # and the PR agent, which reviews in the sweep when the project's factory.yml cannot start a review run.
+    helpers = [role for role, key in (("cartographer", "map"), ("backlog", "backlog")) if (cfg.get(key) or {}).get("enabled")]
+    helpers += ["pr_reviewer"] if pragent.settings(cfg)["mode"] != "off" else []
+    out["helper_install"] = " ".join(harness.install(cfg, helpers))
     _output(**out)
     return 0
 
@@ -292,6 +315,7 @@ def main(argv: list[str] | None = None) -> int:
         env = os.environ.get("FACTORY_CI_" + name.upper().replace("-", "_"))
         p.add_argument(f"--{name}", default=env or ("" if name == "sha" else None), required=env is None and name != "sha")
     add("orchestrate", cmd_orchestrate, issue=False)
+    add("pr-review", cmd_pr_review, issue=False).add_argument("--pr", type=int, required=True)
     add("route", cmd_route, issue=False)
     add("report", cmd_report, issue=False).add_argument("--local", action="store_true")
     add("fetch-plugins", cmd_fetch_plugins, issue=False)

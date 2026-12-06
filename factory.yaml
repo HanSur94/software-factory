@@ -72,6 +72,15 @@ roles:
     timeout_minutes: 30
     skills: [code-review]
     sensitive_skills: [security-review]
+  pr_reviewer:                     # der PR-Agent (pr_agent unten): prüft Pull Requests, die keine Factory-Runde mehr hat
+    model: claude-opus-5-5
+    effort: high
+    prompt: stations/pr-reviewer.md
+    tools: read
+    budget_usd: 3.00
+    timeout_minutes: 30
+    skills: [code-review]
+    sensitive_skills: [security-review]
   judge:
     model: claude-opus-5-5
     effort: high
@@ -300,6 +309,34 @@ plugins:
     ref: 72d06f52a2482885d9a64bd24b291c6e8628942c
     enabled: false
 
+# ---- PR-Agent: python3 -m factory pr-review ----------------------------------
+# Prüft jeden offenen Pull Request eines Projekts gegen dessen eigene Regeln und merged ihn, sobald das Review
+# freigibt und die CI grün ist (factory/pragent.py). Die Regeln liest er immer vom Basis-Branch, nie aus dem
+# Pull Request: .factory/review.md, je Bereich .factory/review/*.md mit `paths:`, dazu CLAUDE.md und AGENTS.md.
+# Gestartet wird er von factory.yml des Projekts (pull_request, Kommentar "/factory review", workflow_dispatch
+# mit pr) und vom Orchestrator, der jeden noch nicht geprüften Stand aufsammelt und grüne Pull Requests merged.
+#   mode: off     aus
+#   mode: review  nur Reviews, gemergt wird von Hand
+#   mode: merge   Review, und Merge, sobald jede Regel unten erfüllt ist
+pr_agent:
+  mode: "off"
+  dry_run: false                   # true: sagt nur "würde mergen"
+  # Wessen Pull Requests: owner (der Besitzer), collaborators (wer Schreibrechte hat), bots (dependabot,
+  # renovate, …), factory (Pull Requests der Factory, die deliver für dich liegen ließ) oder GitHub-Namen.
+  authors: [owner, collaborators, bots, factory]
+  budget_usd: 3.00                 # je Review
+  max_reviews_per_sweep: 2         # so viele Reviews startet ein Lauf des Orchestrators höchstens
+  rules: .factory/review.md
+  rules_dir: .factory/review
+  hold_label: do-not-merge         # trägt ein Pull Request das Label, merged der Agent ihn nicht
+  merge:
+    method: squash
+    max_changed_lines: 800         # größere Änderungen bleiben beim Menschen; null: keine Grenze
+    min_age_minutes: 5             # so lange nach dem letzten Push wartet er mindestens
+    required_checks: []            # leer: jeder Check muss grün sein, und es muss mindestens einen geben
+    never_paths: [".github/", ".factory/"]
+    require_threads_resolved: true
+
 # ---- Orchestrator: python3 -m factory orchestrate ------------------------------
 # Läuft im Aufruf-Workflow des Projekts nach Zeitplan und schaut nach allen Tickets:
 # startet abgebrochene Läufe neu, holt verpasste CI-Ergebnisse nach und startet
@@ -313,6 +350,8 @@ orchestrator:
 # Deutsch beschrieben) und hält sie nach jedem Merge aktuell; meist ohne Modell, nur neue Dateien beschreibt ein Agent.
 # Jedes Ticket legt nach grünen Checks seine Änderung darüber: Pull Request und Abschlussbericht zeigen die berührten
 # Teile als Diagramm, das Board die ganze Karte mit den markierten Dateien. Braucht Node 18+ auf dem Runner.
+# Nach einem Merge wartet die Karte nicht auf den Zeitplan: Das Board sieht, dass der Basis-Branch weiter ist als die
+# Karte, und stößt den Orchestrator dafür sofort an (factory/keepalive.py). Die Karte steht im Board des Projekts.
 map:
   enabled: true
   every_minutes: 60                # nach einem Fehlschlag frühestens so viel später noch einmal
