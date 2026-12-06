@@ -16,6 +16,7 @@ import secrets
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from html import escape as html_escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -47,9 +48,7 @@ WAITING = {"intake_questions": "Rückfrage zum Issue", "plan_questions": "Rückf
 QUERY = """
 query($owner: String!, $name: String!, $tree: String!, $sweeps: String!, $backlog: String!) {
   repository(owner: $owner, name: $name) {
-    object(expression: $tree) {
-      ... on Tree { entries { name object { ... on Tree { entries { name object { ... on Blob { text } } } } } } }
-    }
+    object(expression: $tree) { ... on Tree { entries { name oid } } }
     sweeps: object(expression: $sweeps) { ... on Tree { entries { name object { ... on Blob { text } } } } }
     backlog: object(expression: $backlog) { ... on Tree { entries { name } } }
     issues(first: 100, states: OPEN, labels: ["factory:go", "factory:running", "factory:waiting", "factory:needs-human", "factory:review", "factory:queued", "factory:part", "factory:proposed"]) {
@@ -58,6 +57,14 @@ query($owner: String!, $name: String!, $tree: String!, $sweeps: String!, $backlo
   }
 }
 """
+# The files of the ticket folders come in their own queries. One query for every file of every ticket took
+# GitHub longer than the ten seconds it gives a GraphQL call once a project had well over a hundred tickets,
+# and the board showed "gh: HTTP 502" or 504 instead of the project. So a query asks for a few folders only,
+# and only for folders whose git id changed since the board last read them: a finished ticket is read once.
+FOLDERS_PER_QUERY = 20
+FOLDER_QUERIES_AT_ONCE = 4
+_FOLDER_FILES: dict[tuple[str, int], tuple[str, dict]] = {}   # (repo, ticket) -> (git id of its folder, its files)
+_FOLDER_LOCK = threading.Lock()
 
 
 def _json(text: str | None):
@@ -700,6 +707,49 @@ def ci_station(card: dict, ci: dict | None) -> dict:
     return {**station, "state": state, "summary": " · ".join(parts)}
 
 
+def _load_folders(repo: str, oids: dict[int, str]) -> dict[int, dict]:
+    """The top-level files of the given ticket folders, in one query. The folders are named by their git id,
+    so the files are the ones the list of folders saw, even if a ticket saved again in between."""
+    owner, name = repo.split("/", 1)
+    body = "\n".join(f't{n}: object(oid: "{oid}") {{ ... on Tree {{ entries {{ name object {{ ... on Blob {{ text }} }} }} }} }}'
+                     for n, oid in sorted(oids.items()))
+    query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {body} }} }}'
+    proc = subprocess.run(["gh", "api", "graphql", "-f", f"query={query}"], text=True, capture_output=True, timeout=60)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip()[-300:] or "gh api failed")
+    data = json.loads(proc.stdout)["data"]["repository"]
+    return {n: {f["name"]: (f.get("object") or {}).get("text") for f in (data.get(f"t{n}") or {}).get("entries") or []}
+            for n in oids}
+
+
+def ticket_folder_files(repo: str, folders: dict[int, str]) -> dict[int, dict]:
+    """The files of every ticket folder of a project (ticket -> name -> text). `folders` is ticket -> git id of
+    its folder; only folders with an id the board has not read yet are loaded, a few per query."""
+    folders = {n: oid for n, oid in folders.items() if re.fullmatch(r"[0-9a-f]{40,64}", oid or "")}
+    with _FOLDER_LOCK:
+        for key in [k for k in _FOLDER_FILES if k[0] == repo and k[1] not in folders]:
+            del _FOLDER_FILES[key]   # the folder is gone from the state branch
+        files = {n: hit[1] for n, oid in folders.items() if (hit := _FOLDER_FILES.get((repo, n))) and hit[0] == oid}
+    missing = sorted(n for n in folders if n not in files)
+    chunks = [missing[i:i + FOLDERS_PER_QUERY] for i in range(0, len(missing), FOLDERS_PER_QUERY)]
+    failed: Exception | None = None
+    with ThreadPoolExecutor(max_workers=FOLDER_QUERIES_AT_ONCE) as pool:
+        loads = [pool.submit(_load_folders, repo, {n: folders[n] for n in chunk}) for chunk in chunks]
+        for load in loads:
+            try:
+                loaded = load.result()
+            except Exception as exc:   # keep what the other queries brought: the next look only asks for the rest
+                failed = failed or exc
+                continue
+            with _FOLDER_LOCK:
+                for n, found in loaded.items():
+                    _FOLDER_FILES[(repo, n)] = (folders[n], found)
+            files.update(loaded)
+    if failed:
+        raise failed
+    return files
+
+
 def github_cards(repo: str, branch: str, extra: dict | None = None) -> list[dict]:
     """The cards of a project; with extra, also what its orchestrator recorded (extra["orchestrator"])."""
     owner, name = repo.split("/", 1)
@@ -718,11 +768,8 @@ def github_cards(repo: str, branch: str, extra: dict | None = None) -> list[dict
               for i in data["issues"]["nodes"]}
     url_base = f"https://github.com/{repo}"
     cards, seen = [], set()
-    for entry in ((data.get("object") or {}).get("entries") or []):
-        if not entry["name"].isdigit():
-            continue
-        number = int(entry["name"])
-        files = {f["name"]: (f.get("object") or {}).get("text") for f in (entry.get("object") or {}).get("entries") or []}
+    folders = {int(e["name"]): e["oid"] for e in ((data.get("object") or {}).get("entries") or []) if e["name"].isdigit()}
+    for number, files in sorted(ticket_folder_files(repo, folders).items()):
         cards.append(card(repo, number, files, issues.get(number), url_base))
         seen.add(number)
     for number, issue in issues.items():   # labelled, but the factory has not written state yet
