@@ -1127,3 +1127,16 @@ def test_a_skill_with_a_condition_is_offered_with_it_and_not_forced():
     # a role without conditions keeps the old, firm wording
     assert "only when" not in stations.skills_note({"skills": ["code-review"]}, ["code-review"], claude)
     assert stations.skills_note(rc, [], claude) == ""
+
+
+def test_a_judge_gate_with_nothing_to_test_holds_nothing_when_the_judge_is_not_required(product):
+    # Dark mode sets the judge to gate and require_judge off: a project without scenarios must not stop every ticket.
+    gate(product, "judge")
+    no_generated_scenarios(product)
+    profile = product.repo / ".factory" / "profile.yaml"
+    profile.write_text(profile.read_text() + "  delivery:\n    auto_merge_rules: { require_judge: false }\n")
+    sh(product.repo, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "judge not required")
+    assert cli.main(product.args[:-2]) == 0                  # no scenarios given
+    st = product.status()
+    assert st["phase"] == "delivered" and not st.get("stopped") and (product.run_dir / "pr.md").exists()
+    assert any(e.get("outcome") == "nothing_to_test" for e in product.events())

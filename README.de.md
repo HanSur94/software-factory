@@ -155,7 +155,7 @@ Danach `http://127.0.0.1:8787/settings` öffnen (oder im Board oben rechts auf �
 - **Alle Projekte:** Speichern schreibt `settings.yaml`, und zwar nur, was von `factory.yaml` abweicht. Lokale Läufe nutzen die Werte sofort. Die Läufe auf GitHub lesen die Factory von `main`, deshalb committet und pusht „Speichern und veröffentlichen“ die Datei gleich mit. Was nur deinen Rechner betrifft, also die Projekte des Boards (`board.repos`, `board.local`) und die Maschinenüberwachung (`machine`), landet in `settings.local.yaml`. Git ignoriert diese Datei, damit deine Projektliste nicht mit der Factory veröffentlicht wird.
 - **Ein Projekt:** Speichern schreibt den Abschnitt `overrides` in `.factory/profile.yaml` als Commit auf den Standard-Branch des Projekts. Leere Felder übernehmen den Wert für alle Projekte. Die Seite zeigt dort auch die Checks des Projekts und ob die beiden Zugänge (Secrets) gesetzt sind; eintragen musst du sie selbst.
 
-Einstellbar sind der Ablauf (beratend, blockierend oder aus je Station, Zahl der Runden), die Auslieferung samt Regeln für das automatische Mergen, Schwellen und Budgets, je Station Modell, Effort, Budget, Zeitlimit, Ersatzmodell und Skills, die Runner, die Skill-Packs und das Board. Der Schalter **Dark-Modus** setzt die vier Werte auf einmal. Für alles ohne eigenes Feld gibt es unter „Erweitert“ `settings.yaml` als Text.
+Einstellbar sind der Ablauf (beratend, blockierend oder aus je Station, Zahl der Runden), die Auslieferung samt Regeln für das automatische Mergen, Schwellen und Budgets, je Station Modell, Effort, Budget, Zeitlimit, Ersatzmodell und Skills, die Runner, die Skill-Packs und das Board. Der Schalter **Dark-Modus** setzt alle Werte des Dark-Modus auf einmal (siehe „Dark-Modus“). Für alles ohne eigenes Feld gibt es unter „Erweitert“ `settings.yaml` als Text.
 
 Die Seite ist die einzige Stelle des Boards, die schreibt. Sie nimmt nur Anfragen an, die von ihr selbst auf diesem Rechner kommen.
 
@@ -246,26 +246,51 @@ Eine Änderung an der Oberfläche braucht Bilder. Der Implementierer bekommt ein
 
 ## Dark-Modus
 
-Ein Projekt wird dark, indem sein Profil die Prüfstationen zu Toren macht und den Auto-Merge einschaltet:
+Im Dark-Modus ist dein Teil das Ticket: ein Issue mit dem Label `factory:go`. Alles danach macht die Factory: Sie entscheidet offene Punkte selbst, plant, baut, prüft, repariert angehaltene Pull Requests und merged. Der Schalter **Dark-Modus** auf der Einstellungsseite setzt alle Werte dafür, für ein Projekt oder für alle; im Profil sieht das so aus:
 
 ```yaml
 overrides:
   pipeline:
     modes: { plan_check: gate, review: gate, judge: gate }
+    questions: assume              # keine Fragen an dich, kein Warten auf /approve
   delivery:
     auto_merge: true
+    auto_merge_rules:
+      allow_assumptions: true      # auch Tickets mit eigenen Annahmen der Factory werden gemergt
+      require_judge: false         # ein Richter ohne Szenarien hält nichts an
+      max_changed_lines: null      # keine Größengrenze
+  pr_agent:
+    mode: merge                    # prüft und merged, was die Auslieferung offen ließ
+    fix: all                       # repariert angehaltene Pull Requests, bis gemergt ist
+    needs_human: assume            # entscheidet die Punkte, die ein Review dir überließ, und schreibt die Annahmen auf
+    merge:
+      max_changed_lines: null
 ```
 
-Gemergt wird dann ohne Menschen, aber nur, wenn alle Regeln erfüllt sind (`delivery.auto_merge_rules` in `factory.yaml`):
+Der Schalter steht nur auf **an**, wenn jeder dieser Werte gesetzt ist. Sind es nur einige, zeigt er „teilweise“ und nennt die Werte, die noch Arbeit an dich zurückgeben. Ausschalten setzt jeden Wert auf den Standard aus `factory.yaml` zurück.
 
-- die Checks sind grün, das Review hat freigegeben, der Richter hat bestanden
-- der Richter hatte mindestens 3 Szenarien
-- die Änderung umfasst höchstens 200 Zeilen
+Was auch im Dark-Modus mit Absicht anhält:
+
+- **Sensible Tickets und Projekte ohne CI** (`auto_merge_rules.allow_sensitive`, `allow_without_ci`): Der Schalter lässt sie, wie sie sind, also anfangs aus. Ohne sie würde eine Änderung allein auf die Checks der Factory hin gemergt.
+- **Änderungen unter `.github/` und `.factory/`** (`pr_agent.merge.never_paths`, `limits.protected_paths`): Die merged ein Mensch, damit kein Agent die Regeln lockert, unter denen er arbeitet.
+- **Budgets und Rundenlimits** (`limits.daily_budget_usd`, `pipeline.max_ci_rounds`, `pipeline.max_rework_rounds`, `delivery.max_conflict_rounds`, `pr_agent.max_fix_rounds`): Ist eines verbraucht, hält das Ticket oder der Pull Request für dich an, statt ohne Ende Geld auszugeben.
+- **Was nur du liefern kannst:** ein Secret, ein Zugang, ein Programm oder Gerät außerhalb des Repos.
+- **Das Label `do-not-merge`** an einem Pull Request.
+
+**Punkte, die ein Review dir überlässt** (`pr_agent.needs_human`): Das Review des PR-Agenten führt eine gesenkte Hürde, eine unverträglich geänderte Schnittstelle oder eine neue Abhängigkeit unter `needs_human`. Mit `hold` (Standard) wartet der Pull Request auf dich. Mit `assume` entscheidet sie eine Reparatur-Runde: Sie nimmt die Lesart, die sich später am leichtesten ändern lässt, ändert den Code nur, wo ein Punkt es verlangt, und schreibt jeden Punkt und ihre Annahme in einen Kommentar am Pull Request unter „Annahmen, bitte prüfen“. Das nächste Review erfährt, was entschieden wurde, und meldet dieselben Punkte nicht noch einmal. Das wirkt nur, wo Reparatur-Runden laufen (`pr_agent.fix`).
+
+**Ein Richter als Tor ohne Szenarien:** Sonst hält ein Tor, das kein Urteil abgibt, das Ticket an. Mit `require_judge: false` hält ein Richter, der gelaufen ist und kein Szenario zu prüfen fand, nichts an; ein Richter, der durchfallen lässt oder gar nicht lief, hält weiter an.
+
+Der Merge eines Tickets bei der Auslieferung folgt den Regeln in `delivery.auto_merge_rules`:
+
+- die Checks sind grün, das Review hat freigegeben, und der Richter hat bestanden oder (mit `require_judge: false`) nichts zu prüfen gehabt
+- der Richter hatte mindestens 3 Szenarien, wenn er welche hatte
+- die Änderung umfasst höchstens `max_changed_lines` Zeilen (anfangs 200, im Dark-Modus keine Grenze)
 - das Ticket ist nicht als sensibel markiert
 - die Änderung hat keine geschützten Pfade angefasst
 - der Branch enthält den aktuellen Basis-Branch; hat sich dieser inzwischen bewegt, wird er eingearbeitet und die Checks laufen erneut
 
-Ist eine Regel nicht erfüllt, bleibt der Pull Request offen, und der Kommentar am Issue nennt den Grund. Neue Projekte starten ohne Auto-Merge.
+Ist eine Regel nicht erfüllt, bleibt der Pull Request offen, und der Kommentar am Issue nennt den Grund; im Dark-Modus übernimmt ihn dann der PR-Agent, prüft ihn und merged ihn nach seinen eigenen Regeln. Neue Projekte starten ohne Auto-Merge.
 
 ## Mehr Autonomie
 
@@ -321,7 +346,7 @@ overrides:
 - **Merge-Regeln** (feste Regeln, kein Modell): neuester Stand geprüft und freigegeben, kein `needs_human`, jeder Check grün (oder jeder aus `pr_agent.merge.required_checks`), wobei ein Commit ganz ohne Check nie grün ist, keine offene Diskussion (seine eigenen blockierenden Kommentare erledigt er, sobald ein späteres Review freigibt), kein Label `do-not-merge`, höchstens `max_changed_lines`, nichts unter `never_paths` (`.github/`, `.factory/`), kein Konflikt und `min_age_minutes` seit dem Review. Der Branch einer Person bleibt nach dem Merge stehen; ein so gemergtes Factory-Ticket endet, als hätte deliver es gemergt.
 - **Reparatur-Runden** (`pr_agent.fix`, anfangs aus): Ein Pull Request, den nur noch etwas hält, das ein Agent beheben kann, muss nicht auf dich warten. Mit `fix: factory` oder `fix: all` gehen die Hindernisse an einen Agenten zurück, er pusht einen Commit, der neue Stand wird geprüft, und das wiederholt sich, bis die Regeln erfüllt sind und gemergt ist.
   - *Was zurückgeht:* die blockierenden Befunde des Reviews, rote Checks (mit dem Ende des fehlgeschlagenen Logs), ein Konflikt mit der Basis (die Basis wird eingearbeitet, der Konflikt gelöst) und offene Review-Diskussionen (unter dem Kommentar mit dem Commit beantwortet, dann erledigt).
-  - *Was nie eine Runde startet:* ein Punkt unter `needs_human`, eine Änderung unter `never_paths`, das Label `do-not-merge`, ein Entwurf, die Größengrenze. Solange so etwas den Pull Request hält, würde eine Runde Geld kosten und ihn trotzdem nicht mergen. Laufende Checks und die Wartezeit nach dem Review sind keine Hindernisse; der Agent wartet.
+  - *Was nie eine Runde startet:* ein Punkt unter `needs_human` (außer mit `pr_agent.needs_human: assume`, siehe „Dark-Modus“), eine Änderung unter `never_paths`, das Label `do-not-merge`, ein Entwurf, die Größengrenze. Solange so etwas den Pull Request hält, würde eine Runde Geld kosten und ihn trotzdem nicht mergen. Laufende Checks und die Wartezeit nach dem Review sind keine Hindernisse; der Agent wartet.
   - *Wessen Pull Requests:* `factory` nur die auf einem Branch der Factory: Das Ticket geht zurück zum Implementierer (Phase `rework_pr`), Checks, Review und Richter laufen wie bei jeder Nacharbeit. `all` auch deine und die von Mitarbeitenden in diesem Repo: Die Station `pr_fixer` (`stations/pr-fixer.md`) arbeitet auf dem Branch des Pull Requests und pusht einen Commit dorthin. Nie der Branch eines Forks, nie der eines Bots.
   - *Grenzen:* einmal je Stand, eine Runde ohne Änderung wird also nicht wiederholt; höchstens `max_fix_rounds` je Pull Request (Standard 3, `0`: keine Grenze), danach sagt der Agent das einmal in einem Kommentar, und der Pull Request bleibt für dich. Jede Runde kostet einen Fixer-Lauf (`fix_budget_usd`) und ein Review, beides aus `limits.daily_budget_usd`; ein Lauf des Orchestrators startet zusammen höchstens `max_reviews_per_sweep` Reviews und Reparatur-Runden. Mit `dry_run: true` schreibt der Agent nur „würde reparieren“ ins Log.
   - *Gut zu wissen:* Der Fixer kann `.github/` und `.factory/` nicht ändern. Ein Push mit dem Job-Token startet von selbst keinen Workflow des Projekts; die Factory gibt angehaltene Läufe frei oder startet die Workflows aus `delivery.trigger_workflows` auf dem Branch, wie beim Pull Request eines Tickets. Log und Schublade des Pull Requests zeigen jede Runde (Reparatur angestoßen, repariert, Reparatur ohne Ergebnis, Reparatur aufgegeben).
