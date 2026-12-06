@@ -118,9 +118,9 @@ PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 
 
 def prompt_files(cfg: dict) -> list[str]:
-    """Every prompt file a station reads, plus the part all stations share."""
+    """Every prompt file a station reads, plus the part all stations share and the review's checklist."""
     files = [role[key] for role in cfg["roles"].values() for key in ("prompt", "rework_prompt") if role.get(key)]
-    return list(dict.fromkeys(files + ["stations/_common.md"]))
+    return list(dict.fromkeys(files + ["stations/_common.md", "stations/_review-checklist.md"]))
 
 
 def prompt_problems(cfg: dict) -> list[str]:

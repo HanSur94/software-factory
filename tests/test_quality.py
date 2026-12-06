@@ -1,7 +1,7 @@
 """Quality numbers from the tickets' events (factory/quality.py), and a check that ends at its time limit."""
 import json
 
-from factory import checks, events, overview, quality, report
+from factory import checks, events, overview, quality, report, stations
 from factory.config import ROOT, load_config, problems
 
 from test_evidence import make_ctx
@@ -24,7 +24,7 @@ def test_a_ticket_that_reaches_its_pull_request_untouched_is_a_first_pass():
     assert t["week"] == "2026-W49" and t["causes"] == {}
     assert quality.ticket([ev("intake", "agent", "ok")]) == {
         "week": "2026-W49", "delivered": False, "outcome": "open", "reworks": 0, "first_pass": False, "causes": {},
-        "categories": {}, "check_fails": 0, "check_timeouts": 0}
+        "categories": {}, "check_fails": 0, "check_timeouts": 0, "measures": []}
     assert quality.ticket([])["week"] == "" and quality.week_of("nonsense") == ""
 
 
@@ -165,3 +165,114 @@ def test_the_retry_is_a_documented_default():
     assert cfg["verify"]["retry_timed_out_checks"] == 1 and problems(cfg) == []
     assert problems({**cfg, "verify": {**cfg["verify"], "retry_timed_out_checks": 9}})
     assert "it ended at its time limit twice" in (ROOT / "factory" / "stations.py").read_text()
+
+
+# ---- measures against rework rounds ----------------------------------------------------------------------------------
+
+def station_ctx(tmp_path, **switches):
+    ctx, repo = make_ctx(tmp_path)
+    ctx.cfg = load_config()
+    ctx.cfg["pipeline"] = {**ctx.cfg["pipeline"], "measures": switches}
+    return ctx, repo
+
+
+def prompts(monkeypatch):
+    """Every station run as (role, the prompt it would get, the measures it notes)."""
+    seen = []
+
+    def run_station(ctx, role, template, values, cwd, out, loader, **more):
+        seen.append((more.get("station") or role, stations.render(template, values, ctx.cfg.get("prompts")), more.get("measures") or []))
+        return None, [{}]
+    monkeypatch.setattr(stations, "run_station", run_station)
+    return seen
+
+
+TASK = {"id": "T1", "title": "t", "goal": "g", "acceptance": ["a"], "files": ["x.py"]}
+CHECKLIST = (ROOT / "stations" / "_review-checklist.md").read_text().strip().splitlines()
+
+
+def test_the_implementer_reviews_its_diff_against_the_reviewers_own_list(tmp_path, monkeypatch):
+    seen = prompts(monkeypatch)
+    ctx, repo = station_ctx(tmp_path, self_review=True)
+    ctx.status["rework_rounds"] = 0
+    stations.implement(ctx, repo, TASK)
+    stations.rework(ctx, repo, "review", "a finding", False)
+    stations.review(ctx, repo, {"sensitive": False})
+    (_, first, m1), (_, again, m2), (_, review, m3) = seen
+    assert len(CHECKLIST) == 5
+    for point in CHECKLIST:                                # one list, in the reviewer's prompt and in both of the implementer's
+        assert point in review and "  " + point in first and "  " + point in again
+    assert "review your change the way the reviewer will" in first and "{{" not in first + again + review
+    assert m1 == m2 == ["self_review"] and m3 == []
+
+
+def test_switched_off_the_prompts_are_as_before_and_no_run_notes_a_measure(tmp_path, monkeypatch):
+    seen = prompts(monkeypatch)
+    ctx, repo = station_ctx(tmp_path, self_review=False, observable_criteria=False)
+    ctx.status["rework_rounds"] = 0
+    stations.implement(ctx, repo, TASK)
+    stations.rework(ctx, repo, "review", "a finding", False)
+    stations.plan(ctx, repo, None)
+    stations.plan_check(ctx, repo, {"size": "M"})
+    assert all(m == [] for _, _, m in seen)
+    assert not any("the way the reviewer will" in text or "observed from outside" in text for _, text, _ in seen)
+    assert "nothing beyond it.\n4." in seen[2][1]         # the planner's step ends where it ended before
+
+
+def test_the_planner_is_asked_for_behaviour_one_can_observe_and_the_plan_check_looks_for_it(tmp_path, monkeypatch):
+    seen = prompts(monkeypatch)
+    ctx, repo = station_ctx(tmp_path, observable_criteria=True)
+    stations.plan(ctx, repo, None)
+    stations.plan_check(ctx, repo, {"size": "M"})
+    (_, plan, m1), (_, check, m2) = seen
+    assert "behaviour that can be observed from outside the code" in plan and "names work, not behaviour" in plan
+    assert "A criterion that only names work is blocking" in check
+    assert m1 == m2 == ["observable_criteria"]
+
+
+def test_a_changed_checklist_reaches_both_the_reviewer_and_the_implementer(tmp_path, monkeypatch):
+    seen = prompts(monkeypatch)
+    ctx, repo = station_ctx(tmp_path, self_review=True)
+    ctx.cfg["prompts"] = {"stations/_review-checklist.md": "- Only this point.\n"}
+    stations.implement(ctx, repo, TASK)
+    stations.review(ctx, repo, {"sensitive": False})
+    assert all("Only this point." in text and CHECKLIST[0] not in text for _, text, _ in seen)
+    assert "stations/_review-checklist.md" in __import__("factory.config", fromlist=["x"]).prompt_files(ctx.cfg)
+
+
+def test_one_measure_is_on_by_default_and_the_other_waits():
+    cfg = load_config()
+    assert cfg["pipeline"]["measures"] == {"self_review": True, "observable_criteria": False}
+    assert quality.measures(cfg) == ["self_review"] and quality.measures({}) == [] and problems(cfg) == []
+    assert problems({**cfg, "pipeline": {**cfg["pipeline"], "measures": {"more_luck": True}}})
+    page = (ROOT / "factory" / "settings.html").read_text()
+    assert '["pipeline", "measures", "self_review"]' in page and '["pipeline", "measures", "observable_criteria"]' in page
+
+
+def test_tickets_with_a_measure_are_counted_next_to_those_without():
+    def history(measures, reworked):
+        evs = [ev("implementer", "agent", "ok", **({"measures": measures} if measures else {}))]
+        if reworked:
+            evs += [ev("checks", "verdict", "fail"), REWORK]
+        return evs + [DELIVERED]
+    q = quality.collect({"1": history(None, True), "2": history(None, True), "3": history(None, False),
+                         "4": history(["self_review"], False), "5": history(["self_review", "unknown"], True),
+                         "6": [ev("implementer", "agent", "ok", measures=["self_review"])]})    # no pull request yet
+    assert quality.ticket(history(["self_review", "unknown"], False))["measures"] == ["self_review"]
+    (m,) = q["measures"]                                   # nobody ran with observable_criteria: no line for it
+    assert m["measure"] == "self_review"
+    assert (m["with"]["delivered"], m["with"]["first_pass"], m["with"]["first_pass_rate"], m["with"]["reworks"]) == (2, 1, 0.5, 1)
+    assert (m["without"]["delivered"], m["without"]["first_pass"], m["without"]["first_pass_rate"]) == (3, 1, 0.333)
+    text = quality.render(q)
+    assert "Maßnahmen: Tickets mit und ohne" in text and "Selbst-Review des Implementierers" in text and "·" not in text
+    assert "Maßnahmen" not in quality.render(quality.collect({"1": history(None, True)}))
+    board = (ROOT / "factory" / "board.html").read_text()
+    assert "q.measures" in board and "QMEASURE" in board
+
+
+def test_an_agent_run_notes_the_measures_it_worked_under(tmp_path, monkeypatch):
+    monkeypatch.setenv("FACTORY_FAKE_AGENT", "1")
+    ctx, repo = station_ctx(tmp_path, self_review=True)
+    stations.implement(ctx, repo, TASK)
+    run = [e for e in events.read(ctx.run_dir) if e["kind"] == "agent"][-1]
+    assert run["station"] == "implementer" and run["measures"] == ["self_review"]

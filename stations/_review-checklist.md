@@ -1,0 +1,5 @@
+- Bugs in the changed code: wrong results, unhandled input, broken error paths.
+- Acceptance criteria of the ticket that are not met, or met but not tested.
+- Tests that cannot fail: they assert nothing, or they test the mock.
+- Changes outside the mandate.
+- Existing behaviour that the change breaks.

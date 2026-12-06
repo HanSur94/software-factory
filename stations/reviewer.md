@@ -16,11 +16,7 @@ You review the change on this branch against its ticket and plan. You see it fre
 
 ## What to look for
 
-- Bugs in the changed code: wrong results, unhandled input, broken error paths.
-- Acceptance criteria of the ticket that are not met, or met but not tested.
-- Tests that cannot fail: they assert nothing, or they test the mock.
-- Changes outside the mandate.
-- Existing behaviour that the change breaks.
+{{review_checklist}}
 
 Check before you report. Read the surrounding code, follow the call, and name a concrete input or situation in which the problem shows. A finding without such a case is a guess; leave it out or mark it minor. Do not change any file.
 

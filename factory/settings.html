@@ -182,6 +182,8 @@ function sections() {
     { path: ["pipeline", "parallel_tasks"], label: "Arbeiter gleichzeitig je Ticket", type: "number", min: 1, max: 8, step: 1, help: "Unabhängige Tasks laufen gleichzeitig, jeder in einem eigenen Ordner. 1: alle nacheinander." },
     { path: ["pipeline", "distributed_workers"], label: "Arbeiter auf mehrere Runner verteilen", type: "select", options: ONOFF, help: "An: Eine Welle läuft als ein Job je Task, jeder auf einem eigenen Runner, sobald mindestens zwei Runner frei sein können. Aus: alle Arbeiter im selben Job." },
     { path: ["pipeline", "worker_runners"], label: "Eigene Runner für Arbeiter-Jobs", type: "number", min: 0, max: 64, step: 1, help: "Nur für eigene Runner, wenn die Factory deren Liste nicht lesen darf. 0: unbekannt, die Welle läuft im Arbeits-Job." },
+    { path: ["pipeline", "measures", "self_review"], label: "Selbst-Review des Implementierers", type: "select", options: ONOFF, help: "An: Der Implementierer prüft sein Diff zuletzt gegen die Liste, nach der auch der Reviewer prüft. Die Karte „Qualität“ zeigt Tickets mit und ohne nebeneinander." },
+    { path: ["pipeline", "measures", "observable_criteria"], label: "Kriterien als beobachtbares Verhalten", type: "select", options: ONOFF, help: "An: Der Planer schreibt jedes Kriterium als Verhalten, das man von außen sieht, und die Plan-Prüfung achtet darauf. Schalte immer nur eine Maßnahme neu ein, sonst lässt sich ihre Wirkung nicht trennen." },
     { path: ["pipeline", "split_tickets"], label: "Große Tickets in Teil-Tickets aufteilen", type: "select", options: ONOFF, help: "An: Schätzt der Planer mehr Zeilen als die Grenze darunter, wird jeder Task ein eigenes Ticket mit eigenem Pull Request; Teile mit Abhängigkeiten warten, bis ihre Vorgänger gemergt sind. Aus: Das Ticket wird als ein Pull Request gebaut, wie groß es auch ist." },
     { path: ["pipeline", "split_above_lines"], label: "… ab geschätzt mehr als … geänderten Zeilen", type: "number", min: 1, step: 50 },
     { path: ["pipeline", "max_plan_rounds"], label: "Planungsrunden höchstens", type: "number", min: 1, step: 1 },
@@ -273,6 +275,8 @@ function sections() {
       path: ["prompts", e.roles[name][k]], label: (k === "rework_prompt" ? "Nacharbeit · " : "") + e.roles[name][k], type: "longtext", wide: true })) })),
     { title: "Gemeinsamer Teil aller Stationen", fields: [{ path: ["prompts", "stations/_common.md"], label: "stations/_common.md", type: "longtext", wide: true,
       help: "Steht unter dem Prompt jeder Station." }] },
+    { title: "Prüfliste des Reviews", fields: [{ path: ["prompts", "stations/_review-checklist.md"], label: "stations/_review-checklist.md", type: "longtext", wide: true,
+      help: "Worauf der Reviewer achtet. Mit eingeschaltetem Selbst-Review prüft der Implementierer sein Diff gegen dieselbe Liste." }] },
   ] });
   const caps = Object.keys(e.runtime.capabilities).map(c => [c, c]);
   out.push({ title: "Laufzeit", help: "Auf welchem Runner die Jobs laufen. Ein Job nennt eine Fähigkeit; die Fähigkeit sagt, wo sie läuft. Neue Fähigkeiten legst du unter „Erweitert“ an.", fields: [
