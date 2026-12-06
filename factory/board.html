@@ -1914,7 +1914,8 @@ function backlogDetail(p) {
   else box.append(el("p", "lead", "Zu diesem Lauf ist keine Sitzung erhalten."));
 }
 const ACTION = { started: ["▶", "gestartet", "acc"], restarted: ["↻", "neu angestoßen", "warn"], ci: ["✓", "CI nachgeholt", "ok"],
-                 left: ["!", "bleibt für dich", "bad"], pr_review: ["◎", "PR-Review gestartet", "acc"],
+                 left: ["!", "bleibt für dich", "bad"], saved: ["✓", "Stand nachgetragen", "ok"],
+                 pr_review: ["◎", "PR-Review gestartet", "acc"],
                  pr_merged: ["✓", "PR gemergt", "ok"], pr_held: ["‖", "PR wartet", "warn"] };
 const sinceMin = ts => (Date.now() - Date.parse(ts)) / 60000;
 

@@ -525,7 +525,7 @@ def card(repo: str, number: int, files: dict, issue: dict | None, url_base: str 
     elif aborted:
         column, step = "stopped", "abgebrochen"
         detail = "Von Hand abgebrochen. Neu starten setzt es dort fort, wo es stand."
-    elif status.get("stopped") and not (status.get("phase") == "split" and "Phase `split`" in status["stopped"]):
+    elif status.get("stopped") and status.get("phase") != "split":   # a split ticket is built by its parts
         column, detail = "stopped", status["stopped"]
     elif status.get("waiting"):
         column, detail = "waiting", WAITING.get(status["waiting"]["reason"], status["waiting"]["reason"])
