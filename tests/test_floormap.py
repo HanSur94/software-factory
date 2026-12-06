@@ -224,3 +224,18 @@ def test_the_board_says_when_there_is_no_map_yet(monkeypatch, tmp_path):
     maps = board.Maps("factory-state", tmp_path, lambda: cfg())
     with pytest.raises(FileNotFoundError, match="noch keine Karte"):
         maps.page("o/game")
+
+
+def test_the_board_knows_when_the_base_branch_is_past_the_map(monkeypatch):
+    maps = board.Maps("factory-state", Path("."), lambda: {"map": {"enabled": True}})
+    monkeypatch.setattr(maps, "_project", lambda repo: ("main", True))
+    monkeypatch.setattr(maps, "_meta", lambda repo: {"head": "a" * 40, "built": "2026-12-06T10:00:00Z", "files": 12, "parts": 3})
+    monkeypatch.setattr(maps, "_head", lambda repo, branch: "b" * 40)
+    status = maps.status("o/game")
+    assert status["stale"] and status["enabled"] and status["base_head"] == "b" * 40 and status["files"] == 12
+    monkeypatch.setattr(maps, "_head", lambda repo, branch: "a" * 40)
+    assert not maps.status("o/game")["stale"]
+    monkeypatch.setattr(maps, "_project", lambda repo: ("main", False))   # switched off: nothing is read, nothing started
+    monkeypatch.setattr(maps, "_meta", lambda repo: pytest.fail("not read"))
+    assert maps.status("o/game") == {"enabled": False, "head": "", "tried": "", "base_head": "", "built": "", "error": "",
+                                     "files": None, "parts": None, "stale": False}

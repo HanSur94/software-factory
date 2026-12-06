@@ -93,6 +93,8 @@ class FakeGitHub:
             return ""
         method, path = args[2], args[3]
         body = json.loads(stdin) if stdin else None
+        if "/contents/.github/workflows" in path:   # no workflow folder on the base branch
+            raise SettingsError("gh: Not Found (HTTP 404)")
         if path.endswith("/actions/permissions/workflow"):
             if method == "PUT":
                 self.may_open = body["can_approve_pull_request_reviews"]
