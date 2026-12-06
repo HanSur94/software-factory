@@ -27,6 +27,7 @@
         "rework_judge",
         "rework_ci",
         "rework_human",
+        "rework_pr",
         "rework_base",
         "judge",
         "delivered",
@@ -249,6 +250,13 @@
         "null"
       ],
       "description": "The owner's review that asked for changes: its text and its comments on lines (file, line, text, comment id), for the next rework and for the replies under the comments."
+    },
+    "pr_findings": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "What the PR agent holds the delivered pull request for (pragent.fix), as findings for the next rework (phase rework_pr)."
     },
     "conflict_base": {
       "type": "string",

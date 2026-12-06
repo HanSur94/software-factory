@@ -56,6 +56,18 @@ def run(role: str, values: dict, cwd: Path, out: Path | None) -> None:
         out.write_text("Dry run: no pictures taken.\n")
     elif role == "checks":
         out.write_text("Dry run: no triage.\n")
+    elif role == "pr_fixer":
+        # Resolve an open merge by keeping both sides, and leave a marker so that the round has something to push.
+        import subprocess
+        open_files = subprocess.run(["git", "diff", "--name-only", "--diff-filter=U"], cwd=cwd, capture_output=True, text=True).stdout.split()
+        for name in open_files:
+            path = Path(cwd) / name
+            path.write_text("".join(line for line in path.read_text().splitlines(keepends=True)
+                                    if not line.startswith(("<<<<<<< ", "=======", ">>>>>>> "))))
+        if not open_files:
+            marker = Path(cwd) / "FACTORY_FIX.md"
+            marker.write_text((marker.read_text() if marker.exists() else "# Dry run fix\n") + "\n- fixed\n")
+        out.write_text("Dry run: no model was asked.\n")
     elif role in ("reviewer", "pr_reviewer"):
         out.write_text("---\nschema: review/1\nverdict: approve\nblocking: []\nminor: []\n---\n\nDry run.\n")
     elif role == "scenario_writer":

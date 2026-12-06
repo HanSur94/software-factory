@@ -42,7 +42,7 @@ INFRASTRUCTURE = ("unerwarteter Fehler im Steuerskript", "could not push state",
                   "timed out", "Connection reset", "rate limit", "502", "503", "zu wenig freier Speicher")
 STATE_PUSH = "could not push state"   # BranchState.save: the race for the state branch, lost every time
 STATE_RESTARTS = 5                    # restarts after such a stop; they do not use up max_auto_restarts
-ACTIVE_PHASES = ("intake", "plan", "plan_check", "implement", "checks", "rework_judge", "rework_ci", "rework_human",
+ACTIVE_PHASES = ("intake", "plan", "plan_check", "implement", "checks", "rework_judge", "rework_ci", "rework_human", "rework_pr",
                  "rework_base", "judge")
 
 

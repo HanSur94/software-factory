@@ -436,3 +436,323 @@ def test_a_second_round_keeps_the_first_review_and_logs_its_verdict(product, tmp
     reviews = [e for e in log_of(tmp_path, 7) if e["action"] == "reviewed"]
     assert [e["round"] for e in reviews] == [1, 2] and [e["head"] for e in reviews] == [heads[0][:7], heads[1][:7]]
     assert reviews[0]["verdict"] == "approve" and reviews[0]["blocking"] == 0 and "spent_usd" in reviews[0]
+
+
+# ---- fix rounds (pr_agent.fix): a held pull request's blockers go back until it is merged ----------------
+
+CHANGES = {**APPROVED, "verdict": "changes", "blocking": [{"file": "app.py", "line": 1, "text": "Prints the wrong word."}]}
+
+
+def kinds(**kw):
+    p = kw.pop("p", None) or pr()
+    record = kw.pop("record", None)
+    c = kw.pop("c", None) or conf()
+    found = pragent.blockers(c, p, reviewed(p) if record is None else record, list(kw.pop("files", ("app.py",))),
+                             kw.pop("checks", {"ci": "green"}), kw.pop("threads", 0), time.time())
+    return [b["kind"] for b in found]
+
+
+def test_every_reason_of_the_gate_has_a_kind():
+    p = pr()
+    assert kinds() == []
+    assert kinds(p=p, record=reviewed(p, CHANGES)) == ["review_blocking"]
+    assert kinds(checks={"ci": "red"}) == ["checks_red"] and kinds(threads=1) == ["threads_open"]
+    assert kinds(p=pr(mergeable_state="dirty")) == ["conflict"]
+    assert kinds(checks={"ci": "pending"}) == ["checks_pending"] and kinds(checks={}) == ["checks_pending"]
+    assert kinds(p=p, record=reviewed(p, minutes_ago=1)) == ["min_age"] and kinds(p=pr(sha="b" * 40), record=reviewed(p)) == ["unreviewed"]
+    human = {**APPROVED, "needs_human": [{"text": "A test was deleted."}]}
+    assert kinds(p=p, record=reviewed(p, human)) == ["needs_human"]
+    assert kinds(files=(".github/x.yml",)) == ["never_paths"] and kinds(p=pr(additions=900)) == ["too_large"]
+    assert kinds(p=pr(labels=[{"name": "do-not-merge"}])) == ["hold_label"] and kinds(p=pr(draft=True)) == ["draft"]
+    assert kinds(c=conf(mode="review")) == ["mode"] and kinds(p=pr(state="closed")) == ["closed"]
+    red = pragent.blockers(conf(), p, reviewed(p), ["app.py"], {"ci": "red", "lint": "red", "x": "green"}, 0, time.time())
+    assert red[0]["checks"] == ["ci", "lint"]
+    assert set(pragent.FIXABLE) & set(pragent.WAITING) == set()
+
+
+def plan(c, p=None, record=None, found=("checks_red",)):
+    p = p or pr()
+    return pragent.fix_plan(c, p, reviewed(p) if record is None else record, [{"kind": k, "text": k} for k in found], "me", "factory/")[0]
+
+
+def test_a_fix_round_is_off_by_default_and_follows_whose_pull_request_it_is():
+    assert pragent.settings(load_config())["fix"] == "off" and pragent.settings({"pr_agent": {"fix": False}})["fix"] == "off"
+    assert plan(conf()) == "no"
+    assert plan(conf(fix="all")) == "fix" and plan(conf(fix="factory")) == "no"          # the owner's
+    factory = pr(ref="factory/12-x", login="github-actions[bot]")
+    assert plan(conf(fix="factory"), factory) == "fix" and plan(conf(fix="all"), factory) == "fix"
+    assert plan(conf(fix="all"), pr(login="ann", author_association="COLLABORATOR")) == "fix"
+    assert plan(conf(fix="all"), pr(login="dependabot[bot]")) == "no"                    # never a bot's
+    assert plan(conf(fix="all", authors=["eve"]), pr(login="eve", author_association="NONE")) == "no"
+    assert plan(conf(fix="all", mode="review")) == "no"
+    config.check(deep_merge(load_config(), {"pr_agent": {"fix": "all", "max_fix_rounds": 0, "fix_budget_usd": 1.5}}), "test")
+
+
+def test_a_round_starts_only_when_nothing_holds_the_pull_request_that_a_person_must_lift():
+    c = conf(fix="all")
+    for kind in pragent.FIXABLE:
+        assert plan(c, found=(kind,)) == "fix"
+    assert plan(c, found=("checks_red", "checks_pending", "min_age")) == "fix"             # waiting is no blocker
+    assert plan(c, found=("checks_pending",)) == "no" and plan(c, found=()) == "no"        # nothing to repair
+    for kind in ("needs_human", "never_paths", "too_large", "hold_label", "draft", "mode", "closed"):
+        assert plan(c, found=("checks_red", kind)) == "no"                                # the round would not merge it
+    assert plan(c, found=("checks_red", "unreviewed")) == "no"                             # the review comes first
+
+
+def test_a_head_is_sent_once_and_the_rounds_have_a_limit():
+    c, p = conf(fix="all"), pr()
+    assert plan(c, p, {**reviewed(p), "fix_head": p["head"]["sha"], "fix_rounds": 1}) == "no"
+    assert plan(c, p, {**reviewed(p), "fix_head": "b" * 40, "fix_rounds": 2}) == "fix"
+    assert plan(c, p, {**reviewed(p), "fix_head": "b" * 40, "fix_rounds": 3}) == "gave_up"
+    assert plan(conf(fix="all", max_fix_rounds=0), p, {**reviewed(p), "fix_head": "b" * 40, "fix_rounds": 9}) == "fix"
+
+
+def test_the_findings_name_each_blocker_for_the_fixer():
+    p = pr()
+    take = [{"kind": "review_blocking", "text": ""}, {"kind": "checks_red", "text": "", "checks": ["ci"]},
+            {"kind": "threads_open", "text": ""}, {"kind": "conflict", "text": ""}]
+    text = pragent.findings_text(p, reviewed(p, CHANGES), take, {"CI": "E   assert 1 == 2"},
+                                 [{"file": "app.py", "line": 3, "text": "Why not a constant?"}])
+    assert "`app.py`:1 Prints the wrong word." in text and "- `ci`" in text and "E   assert 1 == 2" in text
+    assert "`app.py`:3 Why not a constant?" in text and "`main`" in text
+
+
+def test_the_sweep_starts_a_fix_run_once_per_head_and_logs_it(tmp_path):
+    p = pr(7)
+    host = Host([p], checks={"ci": "red"})
+    ctx = sweep_ctx(tmp_path, host, fix="all")
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p))
+    decisions = []
+    done = pragent.sweep(ctx, decisions)
+    assert done["fixes"] == [7] and host.dispatched == [{"pr": "7"}]
+    assert [d["action"] for d in decisions] == ["pr_held", "pr_fix"] and "Runde 1 von 3" in decisions[1]["why"]
+    assert [e["action"] for e in log_of(tmp_path, 7)] == ["held", "fix_requested"]
+    assert "wird repariert" in done["open"][0]["note"]
+    again = pragent.sweep(ctx, [])                                          # the run is on its way
+    assert again["fixes"] == [] and host.dispatched == [{"pr": "7"}] and "wird repariert" in again["open"][0]["note"]
+
+
+def test_no_fix_run_without_the_setting_in_a_dry_run_or_past_the_sweeps_allowance(tmp_path):
+    p = pr(7)
+    for name, over, action in (("off", {}, None), ("dry", {"fix": "all", "dry_run": True}, "would_fix"),
+                               ("full", {"fix": "all", "max_reviews_per_sweep": 0}, None)):
+        host = Host([p], checks={"ci": "red"})
+        (tmp_path / name).mkdir()
+        ctx = sweep_ctx(tmp_path / name, host, **over)
+        pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p))
+        pragent.sweep(ctx, [])
+        pragent.sweep(ctx, [])
+        assert host.dispatched == [] and host.merged == []
+        assert [e["action"] for e in log_of(tmp_path / name, 7)] == ["held"] + ([action] if action else [])
+
+
+def test_a_fix_waits_for_the_daily_budget(tmp_path, monkeypatch):
+    p = pr(7)
+    host = Host([p], checks={"ci": "red"})
+    ctx = sweep_ctx(tmp_path, host, fix="all")
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p))
+    monkeypatch.setattr(pragent, "budget_reason", lambda ctx: "das Tagesbudget ist verbraucht")
+    pragent.sweep(ctx, [])
+    assert host.dispatched == [] and [e["action"] for e in log_of(tmp_path, 7)] == ["held", "budget"]
+
+
+def test_after_the_last_round_the_agent_gives_up_once_and_says_so(tmp_path):
+    p = pr(7)
+    host = Host([p], checks={"ci": "red"})
+    ctx = sweep_ctx(tmp_path, host, fix="all", max_fix_rounds=2)
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), {**reviewed(p), "fix_head": "b" * 40, "fix_rounds": 2})
+    pragent.sweep(ctx, [])
+    pragent.sweep(ctx, [])
+    assert host.dispatched == [] and len(host.comments) == 1 and "max_fix_rounds" in host.comments[0][1]
+    assert [e["action"] for e in log_of(tmp_path, 7)] == ["held", "fix_gave_up"]
+
+
+def test_a_factory_pull_request_goes_back_to_its_ticket(tmp_path, monkeypatch):
+    p = pr(30, ref="factory/12-add-x", login="github-actions[bot]")
+    host = Host([p])
+    ctx = sweep_ctx(tmp_path, host, fix="factory")
+    (ctx.store.open(12) / "status.json").write_text(json.dumps({"phase": "delivered"}))
+    pragent.store_record(pragent.pr_dir(ctx.store, 30), reviewed(p, CHANGES))
+    sent = []
+    monkeypatch.setattr(pragent, "_send_ticket_back", lambda c, n, text, r, limit: sent.append((n, text, r, limit)) or "rework")
+    decisions = []
+    assert pragent.sweep(ctx, decisions)["fixes"] == [30] and host.dispatched == []
+    [(ticket, text, round_no, limit)] = sent
+    assert (ticket, round_no, limit) == (12, 1, 3) and "Prints the wrong word." in text
+    record = pragent.load(tmp_path / "state" / "prs" / "30")
+    assert record["fix_rounds"] == 1 and record["fix_head"] == "a" * 40 and "Ticket #12" in record["log"][-1]["why"]
+    assert pragent.sweep(ctx, [])["fixes"] == [] and len(sent) == 1         # the same head is not sent again
+
+
+class FixHost(Host):
+    """A host whose pull request lives in a real repository: a push moves its head, as on GitHub."""
+
+    def __init__(self, repo, pulls, **kw):
+        super().__init__(pulls, **kw)
+        self.git, self.pushed, self.resolved, self.replies = repo, [], [], []
+        self.threads = []
+
+    def push(self, worktree, branch):
+        head = sh(worktree, "git", "rev-parse", "HEAD")
+        sh(self.git, "git", "branch", "-f", branch, head)
+        self.pushed.append((branch, head))
+        for p in self.pulls.values():
+            if p["head"]["ref"] == branch:
+                p["head"]["sha"], p["mergeable_state"] = head, "clean"
+        self.checks = {"ci": "green"}                                       # the fix is green
+
+    def pr_files(self, number):
+        return ["app.py"]
+
+    def open_threads(self, number):
+        return len(self.threads)
+
+    def thread_points(self, number):
+        return list(self.threads)
+
+    def resolve_thread(self, thread_id):
+        self.resolved.append(thread_id)
+        self.threads = [t for t in self.threads if t["id"] != thread_id]
+
+    def reply_review_comment(self, url, comment, body):
+        self.replies.append((comment, body))
+
+
+def feature(product, text="print('hi')\n"):
+    repo = product.repo
+    sh(repo, "git", "checkout", "-qb", "feature")
+    (repo / "app.py").write_text(text)
+    sh(repo, "git", "-c", "user.name=t", "-c", "user.email=t@e", "add", "-A")
+    sh(repo, "git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "app")
+    head = sh(repo, "git", "rev-parse", "HEAD")
+    sh(repo, "git", "checkout", "-q", "main")
+    return head
+
+
+def fix_ctx(product, tmp_path, host, **over):
+    ctx = sweep_ctx(tmp_path, host, fix="all", merge={"min_age_minutes": 0}, **over)
+    ctx.repo, ctx.workdir, ctx.base_ref, ctx.profile = product.repo, product.work, "main", {}
+    product.work.mkdir(parents=True, exist_ok=True)
+    return ctx
+
+
+def test_a_red_check_is_fixed_on_the_branch_reviewed_again_and_merged(product, tmp_path):
+    head = feature(product)
+    p = pr(7, sha=head)
+    host = FixHost(product.repo, [p], checks={"ci": "red"})
+    ctx = fix_ctx(product, tmp_path, host)
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p))
+    assert pragent.run(ctx, 7) == "merged"
+    [(branch, new)] = host.pushed
+    assert branch == "feature" and new != head
+    assert "FACTORY_FIX.md" in sh(product.repo, "git", "show", "--name-only", "--format=", new)
+    record = pragent.load(tmp_path / "state" / "prs" / "7")
+    assert record["fix_rounds"] == 1 and record["fix_head"] == head and record["reviewed_head"] == new and record["merged_head"] == new
+    assert [e["action"] for e in record["log"]] == ["held", "fixed", "reviewed", "merged"]
+    assert record["log"][1]["commit"] == new[:7] and "rote Checks" in record["log"][1]["why"]
+    assert any("Reparatur (Runde 1 von 3)" in body for _, body in host.comments)
+    assert not (product.work / "pr-7").exists()
+
+
+def test_a_conflict_is_resolved_by_merging_the_base_in(product, tmp_path):
+    repo = product.repo
+    (repo / "app.py").write_text("print('base')\n")
+    sh(repo, "git", "-c", "user.name=t", "-c", "user.email=t@e", "add", "-A")
+    sh(repo, "git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "base app")
+    sh(repo, "git", "checkout", "-qb", "feature", "HEAD~1")
+    (repo / "app.py").write_text("print('feature')\n")
+    sh(repo, "git", "-c", "user.name=t", "-c", "user.email=t@e", "add", "-A")
+    sh(repo, "git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "feature app")
+    head = sh(repo, "git", "rev-parse", "HEAD")
+    sh(repo, "git", "checkout", "-q", "main")
+    p = pr(7, sha=head, mergeable_state="dirty")
+    host = FixHost(repo, [p])
+    ctx = fix_ctx(product, tmp_path, host)
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p))
+    assert pragent.run(ctx, 7) == "merged"
+    new = host.pushed[0][1]
+    merged = sh(repo, "git", "show", f"{new}:app.py")
+    assert "base" in merged and "feature" in merged and "<<<<<<<" not in merged
+    assert sh(repo, "git", "merge-base", "--is-ancestor", "main", new) == ""
+    assert "Konflikt gelöst in app.py" in pragent.load(tmp_path / "state" / "prs" / "7")["log"][1]["why"]
+
+
+def test_open_discussions_are_taken_up_answered_and_closed(product, tmp_path):
+    head = feature(product)
+    p = pr(7, sha=head)
+    host = FixHost(product.repo, [p])
+    host.threads = [{"id": "T1", "file": "app.py", "line": 1, "text": "Say hello instead.", "comment": 55}]
+    ctx = fix_ctx(product, tmp_path, host)
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p))
+    assert pragent.run(ctx, 7) == "merged"
+    assert host.resolved == ["T1"] and host.replies[0][0] == 55 and "Aufgenommen in" in host.replies[0][1]
+
+
+def test_the_fixer_cannot_change_paths_that_only_a_person_merges(product, tmp_path, monkeypatch):
+    from factory import fake
+    head = feature(product)
+    real = fake.run
+
+    def meddling(role, values, cwd, out):
+        real(role, values, cwd, out)
+        if role == "pr_fixer":
+            (Path(cwd) / ".github").mkdir(exist_ok=True)
+            (Path(cwd) / ".github" / "ci.yml").write_text("on: push\n")
+            (Path(cwd) / ".factory" / "profile.yaml").write_text("name: other\n")
+    monkeypatch.setattr(fake, "run", meddling)
+    p = pr(7, sha=head)
+    host = FixHost(product.repo, [p], checks={"ci": "red"})
+    ctx = fix_ctx(product, tmp_path, host)
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p))
+    pragent.run(ctx, 7)
+    changed = sh(product.repo, "git", "show", "--name-only", "--format=", host.pushed[0][1]).split()
+    assert changed == ["FACTORY_FIX.md"]
+
+
+def test_a_round_that_changes_nothing_counts_and_is_not_repeated(product, tmp_path, monkeypatch):
+    from factory import fake
+    head = feature(product)
+    monkeypatch.setattr(fake, "run", lambda role, values, cwd, out: out.write_text("Nothing to do.\n"))
+    p = pr(7, sha=head)
+    host = FixHost(product.repo, [p], checks={"ci": "red"})
+    ctx = fix_ctx(product, tmp_path, host)
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p))
+    assert pragent.run(ctx, 7) == "already reviewed" and host.pushed == []
+    record = pragent.load(tmp_path / "state" / "prs" / "7")
+    assert record["fix_rounds"] == 1 and record["log"][-1]["action"] == "fix_failed" and "nichts geändert" in record["log"][-1]["why"]
+    assert pragent.run(ctx, 7) == "already reviewed"
+    assert [e["action"] for e in pragent.load(tmp_path / "state" / "prs" / "7")["log"]].count("fix_failed") == 1
+
+
+def test_a_pull_request_a_person_must_decide_starts_no_fix_round(product, tmp_path):
+    head = feature(product)
+    p = pr(7, sha=head)
+    host = FixHost(product.repo, [p], checks={"ci": "red"})
+    ctx = fix_ctx(product, tmp_path, host)
+    human = {**APPROVED, "needs_human": [{"text": "A test was deleted."}]}
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p, human))
+    assert pragent.run(ctx, 7) == "already reviewed" and host.pushed == [] and host.merged == []
+    assert [e["action"] for e in pragent.load(tmp_path / "state" / "prs" / "7")["log"]] == ["held"]
+
+
+def test_the_ticket_takes_the_agents_findings_to_its_implementer_and_delivers_again(product, monkeypatch):
+    from factory import cli, deliver, fake, hosts
+    assert cli.main(product.args) == 0 and product.status()["phase"] == "delivered"
+    dispatched, seen, real = [], [], fake.run
+    monkeypatch.setattr(hosts.LocalHost, "dispatch", lambda self: dispatched.append(True))
+    tctx = cli.make_ctx(SimpleNamespace(repo=str(product.repo), issue=1, issue_file=str(product.issue), budget=None), local=True)
+    assert deliver.pr_agent_rework(tctx, "### The review found blocking points\n\n- `app.py`:1 Wrong word.", 2, 3) == "rework"
+    st = product.status()
+    assert st["phase"] == "rework_pr" and st["rework_rounds"] == 0 and st["budget_base"] == st["spent_usd"] and dispatched
+    assert "Runde 2 von 3" in (product.run_dir / "comments.md").read_text()
+    assert deliver.pr_agent_rework(tctx, "again", 3, 3) == "ignored"        # the ticket is at work
+
+    def run(role, values, cwd, out):
+        real(role, values, cwd, out)
+        if role == "implementer":
+            seen.append((values.get("source"), str(values.get("findings", "")), str(values.get("source_hint", ""))))
+    monkeypatch.setattr(fake, "run", run)
+    assert cli.main(product.args) == 0                 # the dispatched round: rework, checks, review, judge, deliver
+    st = product.status()
+    assert st["phase"] == "delivered" and st["pr_findings"] is None
+    assert seen[0][0] == "pr_agent" and "Wrong word." in seen[0][1] and "keeps the pull request from being merged" in seen[0][2]

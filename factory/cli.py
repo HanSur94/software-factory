@@ -309,6 +309,7 @@ def cmd_route(args) -> int:
     # and the PR agent, which reviews in the sweep when the project's factory.yml cannot start a review run.
     helpers = [role for role, key in (("cartographer", "map"), ("backlog", "backlog")) if (cfg.get(key) or {}).get("enabled")]
     helpers += ["pr_reviewer"] if pragent.settings(cfg)["mode"] != "off" else []
+    helpers += ["pr_fixer"] if pragent.settings(cfg)["mode"] == "merge" and pragent.settings(cfg)["fix"] != "off" else []
     out["helper_install"] = " ".join(harness.install(cfg, helpers))
     # agent.sandbox: native needs two programs on Linux that GitHub's runners do not bring (factory/sandbox.py).
     out["sandbox_install"] = " ".join(sandbox.LINUX_PACKAGES) if sandbox.mode(cfg) == "native" else ""

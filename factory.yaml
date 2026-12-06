@@ -89,6 +89,19 @@ roles:
     timeout_minutes: 30
     skills: [code-review]
     sensitive_skills: [security-review]
+  pr_fixer:                        # repariert einen angehaltenen Pull Request auf dessen Branch (pr_agent.fix)
+    model: claude-sonnet-5-5
+    effort: medium
+    prompt: stations/pr-fixer.md
+    tools: write
+    budget_usd: 3.00
+    timeout_minutes: 45
+    skills:
+      - superpowers:systematic-debugging
+      - superpowers:verification-before-completion
+    skill_when:
+      superpowers:systematic-debugging: "only when a test, build or check fails and the cause is not obvious at a glance"
+      superpowers:verification-before-completion: "once, right before you report your work as done"
   judge:
     model: claude-opus-5-5
     effort: high
@@ -462,7 +475,15 @@ pr_agent:
   # renovate, …), factory (Pull Requests der Factory, die deliver für dich liegen ließ) oder GitHub-Namen.
   authors: [owner, collaborators, bots, factory]
   budget_usd: 3.00                 # je Review
-  max_reviews_per_sweep: 2         # so viele Reviews startet ein Lauf des Orchestrators höchstens
+  max_reviews_per_sweep: 2         # so viele Reviews und Reparatur-Runden startet ein Lauf des Orchestrators höchstens
+  # Hält den Pull Request nur noch, was ein Agent beheben kann (blockierende Befunde des Reviews, rote Checks,
+  # ein Merge-Konflikt, offene Diskussionen), geht das zurück an einen Agenten, bis der Pull Request gemergt ist.
+  # off: nie. factory: nur Pull Requests der Factory (das Ticket geht zur Nacharbeit). all: auch deine und die
+  # von Mitarbeitenden; der Fixer pusht dann auf deren Branch. Forks und Bots nie. Nur mit mode: merge.
+  # Was nur du aufheben kannst (Punkte „entscheidest du“, never_paths, das Label, die Größe), startet keine Runde.
+  fix: "off"
+  max_fix_rounds: 3                # je Pull Request; danach bleibt er für dich. 0: keine Grenze
+  fix_budget_usd: 3.00             # je Reparatur-Runde
   rules: .factory/review.md
   rules_dir: .factory/review
   hold_label: do-not-merge         # trägt ein Pull Request das Label, merged der Agent ihn nicht

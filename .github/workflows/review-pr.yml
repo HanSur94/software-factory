@@ -1,7 +1,7 @@
 name: factory review-pr
 
 # The PR agent (factory/pragent.py): reviews one pull request against the project's rules and merges it when the
-# review approves and the CI is green. Called from the product repository's factory.yml on pull_request, on a
+# review approves and the CI is green. With pr_agent.fix it also repairs what holds a reviewed pull request. Called from the product repository's factory.yml on pull_request, on a
 # "/factory review" comment of the owner, and on workflow_dispatch with pr (the orchestrator uses that).
 on:
   workflow_call:
@@ -68,9 +68,10 @@ jobs:
   review:
     needs: route
     runs-on: ${{ fromJSON(needs.route.outputs.work_runner) }}
-    timeout-minutes: 60
+    # A review, and with pr_agent.fix a fix round on the pull request's branch and the review of its result.
+    timeout-minutes: 150
     permissions:
-      contents: write        # the state branch, and the merge
+      contents: write        # the state branch, the merge, and the fix round's push to the pull request's branch
       issues: write
       pull-requests: write   # the review, and resolving its own threads
       checks: read

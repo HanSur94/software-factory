@@ -138,7 +138,7 @@ const EFFORT = ["low", "medium", "high", "xhigh", "max"].map(v => [v, v]);
 const ROLE = { intake: "Eingang", planner: "Planer", plan_check: "Plan-Prüfung", implementer: "Implementierer",
                checks: "Checks: Triage der Logs", reviewer: "Review", judge: "Richter", escalation: "Eskalation: Nacharbeit mit stärkerem Modell",
                cartographer: "Kartograf: Grundriss des Projekts", photographer: "Fotograf: Bilder einer Oberflächen-Änderung", scenario_writer: "Szenarien-Schreiber", backlog: "Backlog-Planer",
-               pr_reviewer: "PR-Agent: Review offener Pull Requests" };
+               pr_reviewer: "PR-Agent: Review offener Pull Requests", pr_fixer: "PR-Agent: Reparatur angehaltener Pull Requests" };
 const DARK = [[["pipeline", "modes", "plan_check"], "gate", "advisory"], [["pipeline", "modes", "review"], "gate", "advisory"],
               [["pipeline", "modes", "judge"], "gate", "advisory"], [["delivery", "auto_merge"], true, false]];
 
@@ -233,6 +233,9 @@ function sections() {
     { path: ["pr_agent", "merge", "require_threads_resolved"], label: "Alle Diskussionen müssen erledigt sein", type: "select", options: ONOFF },
     { path: ["pr_agent", "hold_label"], label: "Label zum Anhalten", type: "text" },
     { path: ["pr_agent", "budget_usd"], label: "Budget je Review ($)", type: "number", min: 0, step: 0.5 },
+    { path: ["pr_agent", "fix"], label: "Angehaltene Pull Requests reparieren", type: "select", options: [["off", "nie"], ["factory", "nur Pull Requests der Factory"], ["all", "auch deine und die von Mitarbeitenden"]], help: "Hält den Pull Request nur noch, was ein Agent beheben kann (blockierende Befunde des Reviews, rote Checks, ein Merge-Konflikt, offene Diskussionen), geht das an einen Agenten zurück, bis gemergt ist. Bei deinen Pull Requests pusht der Fixer auf deinen Branch. Forks und Bots nie. Nur mit „prüfen und automatisch mergen“." },
+    { path: ["pr_agent", "max_fix_rounds"], label: "Reparatur-Runden höchstens", type: "number", min: 0, step: 1, help: "Je Pull Request; danach bleibt er für dich. 0: keine Grenze. Jede Runde kostet einen Fixer-Lauf und ein Review." },
+    { path: ["pr_agent", "fix_budget_usd"], label: "Budget je Reparatur-Runde ($)", type: "number", min: 0, step: 0.5 },
   ] });
   out.push({ title: "Backlog-Planer", help: "Hat die Factory nichts zu tun, schlägt ein Agent aus den Design-Dokumenten des Projekts die nächsten Tickets vor.", fields: [
     { path: ["backlog", "enabled"], label: "Backlog-Planer", type: "select", options: ONOFF },
