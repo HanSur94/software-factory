@@ -19,6 +19,8 @@ from .context import Ctx, new_status
 from .hosts import GitHubHost, LocalHost
 from .state import BranchState, LocalState
 
+UNSAVED = orchestrator.STATE_PUSH   # the words the orchestrator knows a stop of the factory's own making by
+
 PROFILE = ".factory/profile.yaml"
 
 
@@ -53,11 +55,43 @@ def make_ctx(args, *, local: bool, with_state: bool = True) -> Ctx:
         return ctx
     ctx.store = LocalState(wd / "state") if local else BranchState(
         repo, cfg["storage"]["branch"], wd, cfg["delivery"]["author"])
+    _STORES.append((ctx, ctx.store))
     ctx.run_dir = ctx.store.open(args.issue)
     if (ctx.run_dir / "status.json").exists():
         ctx.status = contracts.read_json(ctx.run_dir / "status.json", "status")
     ctx.host = LocalHost(Path(args.issue_file), args.issue, ctx.run_dir) if local else GitHubHost(repo, args.issue)
     return ctx
+
+
+_STORES: list = []   # the state stores this process opened: main() settles them when the command ends
+
+
+def _settle() -> int:
+    """A save that lost its race all the way gets one more try now. Returns the exit code that adds: 1 when a
+    ticket's state is neither on the state branch nor on its rescue branch."""
+    code = 0
+    while _STORES:
+        ctx, store = _STORES.pop()
+        try:
+            how = store.settle()
+        except Exception as exc:
+            how = "lost"
+            print(f"[factory] state not settled: {exc}", flush=True)
+        if how == "rescued":
+            print(f"[factory] #{ctx.ticket}: the state is on its rescue branch; the next run of the ticket takes it in",
+                  flush=True)
+        elif how == "lost":
+            code = 1
+            print(f"[factory] #{ctx.ticket}: the work of this run is done, but its state could not be saved "
+                  f"({UNSAVED}). The orchestrator starts the ticket again from the last saved phase.", flush=True)
+            try:
+                ctx.host.comment(f"**Stand nicht gespeichert:** Die Arbeit dieses Laufs ist getan, aber ihr Stand ließ "
+                                 f"sich nicht auf `{ctx.cfg['storage']['branch']}` speichern ({UNSAVED}). Der "
+                                 "Orchestrator startet das Ticket ab der zuletzt gespeicherten Phase neu; das zählt "
+                                 "nicht als automatischer Neustart.")
+            except Exception as exc:
+                print(f"[factory] could not say so on the issue: {exc}", flush=True)
+    return code
 
 
 def _output(**values) -> None:
@@ -333,8 +367,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd in ("work", "judge", "local", "deliver", "ci-result") and threading.current_thread() is threading.main_thread():
         _end_with_the_run()
     try:
-        return args.fn(args)
+        code = args.fn(args)
+        return _settle() or code
     finally:
+        _settle()   # after an error too: the state this run committed must not stay behind
         if args.cmd in ("work", "judge", "deliver", "ci-result", "orchestrate") and os.environ.get("RUNNER_ENVIRONMENT") == "self-hosted":
             _tidy(args.repo)
 

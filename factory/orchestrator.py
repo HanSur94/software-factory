@@ -20,7 +20,9 @@ a schedule in the project's caller workflow and repairs what no event reports:
 - waiting tickets get the slots that are free.
 
 Restarts are counted per ticket (orchestrator.max_auto_restarts); after that a ticket
-stays stopped for the owner.
+stays stopped for the owner. A stop because the state could not be pushed is the factory's own
+contention, not the ticket's: it has a count of its own (STATE_RESTARTS). A ticket whose last run
+left its state on a rescue branch (BranchState.save) gets that state taken in first.
 """
 from __future__ import annotations
 
@@ -36,6 +38,8 @@ from . import events
 # A stop with one of these in its reason was the machinery, not the work: worth one more try.
 INFRASTRUCTURE = ("unerwarteter Fehler im Steuerskript", "could not push state", "GitError", "HostError",
                   "timed out", "Connection reset", "rate limit", "502", "503", "zu wenig freier Speicher")
+STATE_PUSH = "could not push state"   # BranchState.save: the race for the state branch, lost every time
+STATE_RESTARTS = 5                    # restarts after such a stop; they do not use up max_auto_restarts
 ACTIVE_PHASES = ("intake", "plan", "plan_check", "implement", "checks", "rework_judge", "rework_ci", "rework_base",
                  "judge")
 
@@ -200,12 +204,35 @@ def sweep(ctx, ticket_ctx) -> dict:
     decisions: list[dict] = []   # what the sweep did, and why: shown on the board
     room = _room(ctx, len(running))   # slots a conflicted pull request may take in this sweep
     checked = 0
+    taken_over = set()
+    for number in ctx.store.unsaved_tickets():
+        # A run could not push its last state and left it on the ticket's rescue branch. Opening the ticket takes
+        # it in; this sweep's own checkout still shows the older state, so the ticket is judged by the next one.
+        try:
+            ticket_ctx(number)
+        except Exception as exc:
+            print(f"[factory] #{number}: could not take over its unsaved state: {exc}", flush=True)
+            continue
+        taken_over.add(number)
+        decisions.append({"ticket": number, "action": "saved",
+                          "why": "Stand eines Laufs nachgetragen, der ihn nicht speichern konnte"})
     for d in sorted(Path(ctx.store.tickets_dir()).glob("*")):
         if not (d.is_dir() and d.name.isdigit() and (d / "status.json").exists()):
             continue
         number, status = int(d.name), json.loads((d / "status.json").read_text())
-        if number in aborted:
+        if number in aborted or number in taken_over:
             continue   # aborted by hand: no restart, no CI follow-up, no merge
+        if status.get("phase") == "split" and status.get("stopped"):
+            # A split ticket is built by its parts. A stop it still carries (a save that failed right after the
+            # split) only keeps it among the stopped tickets: clear it, there is nothing to start again.
+            t = ticket_ctx(number)
+            t.status["stopped"] = None
+            t.host.labels(add=[L("split")], remove=[L("running"), L("needs_human")])
+            t.save("split ticket: stop cleared, its parts do the work")
+            checked += 1
+            decisions.append({"ticket": number, "action": "saved",
+                              "why": "aufgeteiltes Ticket: der Halt war überholt, die Teil-Tickets arbeiten"})
+            continue
         evs = events.read(d)
         last_ts = evs[-1]["ts"] if evs else None
         checked += 1
@@ -215,22 +242,25 @@ def sweep(ctx, ticket_ctx) -> dict:
         if not just_restarted and (_stuck(status, last_ts, labels, active, stale, L("running")) or
                                    (status.get("stopped") and _infrastructure(status))):
             t = ticket_ctx(number)
-            if t.status.get("auto_restarts", 0) >= limit:
+            # The factory's own contention is not the ticket's fault: it does not use up the ticket's restarts.
+            own = STATE_PUSH in str(t.status.get("stopped") or "")
+            count, most = ("state_restarts", STATE_RESTARTS) if own else ("auto_restarts", limit)
+            if t.status.get(count, 0) >= most:
                 done["left"].append(number)
                 decisions.append({"ticket": number, "action": "left",
-                                  "why": f"hängt, hatte aber schon {limit} automatische Neustarts: bleibt für dich"})
+                                  "why": f"hängt, hatte aber schon {most} automatische Neustarts: bleibt für dich"})
                 continue
-            t.status["auto_restarts"] = t.status.get("auto_restarts", 0) + 1
-            why = "angehalten durch einen Fehler der Maschinerie" if t.status.get("stopped") else \
+            t.status[count] = t.status.get(count, 0) + 1
+            why = "angehalten, weil sein Stand sich nicht speichern ließ" if own else \
+                "angehalten durch einen Fehler der Maschinerie" if t.status.get("stopped") else \
                 f"seit {int(_age_minutes(last_ts))} Minuten ohne Lauf"
-            t.host.comment(f"**Orchestrator:** Das Ticket war {why} und läuft neu an "
-                           f"(automatischer Neustart {t.status['auto_restarts']} von {limit}).")
+            nth = f"Neustart {t.status[count]} von {most}" + (", zählt nicht zu den automatischen Neustarts" if own else "")
+            t.host.comment(f"**Orchestrator:** Das Ticket war {why} und läuft neu an ({'automatischer ' if not own else ''}{nth}).")
             t.emit("pipeline", "pipeline", outcome="auto_restart", detail=why)
             t.save("restarted by the orchestrator")
             t.host.dispatch(number)
             done["restarted"].append(number)
-            decisions.append({"ticket": number, "action": "restarted",
-                              "why": f"{why} (Neustart {t.status['auto_restarts']} von {limit})"})
+            decisions.append({"ticket": number, "action": "restarted", "why": f"{why} ({nth})"})
 
         elif status.get("phase") == "delivered" and str(status.get("pr") or "").startswith("http"):
             pr = host.pull_request(status["pr"]) or {}
