@@ -70,8 +70,7 @@ def paused(ctx) -> str | None:
     if not found:
         return None
     which = ", ".join(f"#{n}" for n in found[:5])
-    return (f"Auto-Merge ist pausiert: der Merge von {which} hat den Basis-Branch rot gemacht und wurde "
-            f"zurückgenommen. Das Label `{label}` dort entfernen setzt Auto-Merge fort")
+    return ctx.t("gh.revert.paused", which=which, label=label)
 
 
 # ---- the sweep -----------------------------------------------------------------------
@@ -177,9 +176,8 @@ def took_back(t, sha: str, base: str, parents: list[str]) -> str:
 
     label = L("reverted") if "reverted" in cfg["human"]["labels"] else None
     st["phase"] = "reverted"
-    st["stopped"] = f"Der Merge hat {base} rot gemacht (`{check}`)" + (
-        " und wurde zurückgenommen" if merged else ": der Revert wartet als Pull Request" if revert_pr
-        else ", ließ sich aber nicht automatisch zurücknehmen")
+    outcome = "merged" if merged else "waiting" if revert_pr else "failed"
+    st["stopped"] = t.t("gh.revert.stopped." + outcome, base=base, check=check)
     st["ci_findings"] = (f"This change was merged into `{base}`, and the project's CI check `{check}` failed there "
                          f"({run_url or 'no run known'}), so the merge was reverted. The end of the log of its failed "
                          f"steps:\n\n```\n{log or '(no log available)'}\n```")
@@ -188,17 +186,13 @@ def took_back(t, sha: str, base: str, parents: list[str]) -> str:
     if hasattr(host, "reopen_issue"):
         host.reopen_issue()
     host.labels(add=[x for x in (label, L("needs_human")) if x], remove=[L("done"), L("review"), L("running")])
-    how = (f"Der Revert ist gemergt: {revert_pr}" if merged else
-           f"Der Revert wartet als Pull Request: {revert_pr}" if revert_pr else
-           f"Der Merge ließ sich nicht automatisch zurücknehmen ({problem}). Bitte `{sha[:7]}` von Hand zurücknehmen.")
-    again = (f"Das Label `{L('go')}` schickt das Ticket mit diesem Log zur Nacharbeit; der alte Branch ist wieder da."
-             if restored else "Für einen neuen Versuch bitte ein neues Ticket anlegen oder den Stand von Hand nachbessern.")
-    resume = (f"Solange dieses Issue das Label `{label}` trägt, merged die Factory in diesem Projekt nichts mehr "
-              f"von selbst. Label entfernen (oder das Ticket neu starten) setzt Auto-Merge fort." if label else "")
+    how = t.t("gh.revert.how." + outcome, pr=revert_pr, problem=problem, sha=sha[:7])
+    again = t.t("gh.revert.again.restored", go=L("go")) if restored else t.t("gh.revert.again.new")
+    resume = t.t("gh.revert.resume", label=label) if label else ""
     st["stopped_at"] = host.comment(
-        f"**Merge zurückgenommen:** Nach dem automatischen Merge ({st.get('pr') or sha[:7]}) ist der Check `{check}` "
-        f"auf `{base}` rot{': ' + run_url if run_url else ''}.\n\n{how}\n\n{resume}\n\n{again}"
-        + (f"\n\nDas Ende des Logs:\n\n```\n{log[-6000:]}\n```" if log else ""))
+        t.t("gh.revert.comment", pr=st.get("pr") or sha[:7], check=check, base=base, run=": " + run_url if run_url else "",
+            how=how, resume=resume, again=again)
+        + (t.t("gh.revert.log", log=log[-6000:]) if log else ""))
     t.emit("ci", "verdict", outcome="fail", detail=f"{check} auf {base} {run_url}".strip())
     t.emit("pipeline", "pipeline", outcome="reverted", detail=(revert_pr or problem or sha[:7])[:300])
     t.save("merge reverted")
@@ -229,15 +223,14 @@ def _revert(t, sha: str, base: str, parents: list[str], check: str, run_url: str
         message = (f"Revert: {st.get('pr') or sha[:7]}\n\nThe check `{check}` failed on {base} after this merge"
                    f"{' (' + run_url + ')' if run_url else ''}.\n\nTicket: #{t.ticket}")
         if not gitops.revert(wt, sha, author, message, mainline=len(parents) > 1):
-            return None, False, "der Revert hat einen Konflikt mit neueren Commits"
+            return None, False, t.t("gh.revert.conflict")
         untouched = gitops.git(wt, "rev-parse", "HEAD~1") == sha   # nothing landed on the base since the merge
         host.push(wt, branch)
     finally:
         gitops.git(repo, "worktree", "remove", "--force", str(wt), check=False)
-    body = (f"Nimmt den automatischen Merge von #{t.ticket} zurück ({st.get('pr') or sha[:7]}).\n\n"
-            f"Nach dem Merge ist der Check `{check}` auf `{base}` rot{': ' + run_url if run_url else ''}.\n\n"
-            "Erstellt von der Software Factory.")
-    url = host.open_pr(branch, base, f"Revert: Ticket #{t.ticket} hat {base} rot gemacht", body)
+    body = t.t("gh.revert.pr.body", ticket=t.ticket, pr=st.get("pr") or sha[:7], check=check, base=base,
+               run=": " + run_url if run_url else "")
+    url = host.open_pr(branch, base, t.t("gh.revert.pr.title", ticket=t.ticket, base=base), body)
     if not (cfg["delivery"].get("auto_merge") and getattr(host, "can_merge", False)):
         return url, False, ""
     if untouched:
@@ -304,7 +297,7 @@ def _queued(ticket_ctx, number: int, status: dict, done: dict, decisions: list) 
         # Out of the queue without a merge: its checks failed there, or someone took it out. Not put back in a
         # loop: it stays for the owner.
         t.status["merge_queued"] = None
-        deliver._hold(t, ["die Merge-Queue hat den Pull Request ohne Merge zurückgegeben"], waiting=False)
+        deliver._hold(t, [t.t("gh.hold.queue_returned")], waiting=False)
         t.save("back from the merge queue")
         decisions.append({"ticket": number, "action": "left",
                           "why": "die Merge-Queue hat den Pull Request zurückgegeben: bleibt für dich"})

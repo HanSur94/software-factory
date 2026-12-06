@@ -15,10 +15,13 @@ from __future__ import annotations
 
 import re
 
+from . import i18n
 from .hosts import HostError
 
-PARENT = re.compile(r"^Teil von #(\d+)", re.M)
-NEEDS = re.compile(r"^Hängt ab von: (.+)$", re.M)
+# A part says in its text which ticket it belongs to and which parts it waits for. Read back in every language:
+# the parts of a ticket keep the language they were written in.
+PARENT = re.compile(r"^(?:%s)(\d+)" % "|".join(re.escape(t.replace("{parent}", "")) for t in i18n.every("gh.split.part_of")), re.M)
+NEEDS = re.compile(r"^(?:%s)(.+)$" % "|".join(re.escape(t.replace("{issues}", "")) for t in i18n.every("gh.split.needs")), re.M)
 
 
 def estimated_lines(plan: dict) -> int:
@@ -50,13 +53,12 @@ def split(ctx, plan: dict, issue: dict) -> list[int]:
     for task in plan["tasks"]:   # the planner lists a task after the tasks it depends on
         needs = [numbers[d] for d in task.get("depends_on") or [] if d in numbers]
         body = "\n".join([
-            f"Teil von #{parent}", "",
-            f"**Ziel:** {task['goal']}", "",
-            "**Abnahmekriterien**", *[f"- {a}" for a in task["acceptance"]],
-            *(["", "**Dateien:** " + ", ".join(f"`{f}`" for f in task["files"])] if task.get("files") else []),
-            *(["", "Hängt ab von: " + ", ".join(f"#{n}" for n in needs)] if needs else []),
-            "", f"Aus dem Plan von #{parent} ({task['id']}, geschätzt {task.get('estimated_lines', '?')} Zeilen). "
-                "Angelegt von der Software Factory.",
+            ctx.t("gh.split.part_of", parent=parent), "",
+            ctx.t("gh.split.goal", goal=task["goal"]), "",
+            ctx.t("gh.pr.acceptance"), *[f"- {a}" for a in task["acceptance"]],
+            *(["", ctx.t("gh.split.files", files=", ".join(f"`{f}`" for f in task["files"]))] if task.get("files") else []),
+            *(["", ctx.t("gh.split.needs", issues=", ".join(f"#{n}" for n in needs))] if needs else []),
+            "", ctx.t("gh.split.origin", parent=parent, task=task["id"], lines=task.get("estimated_lines", "?")),
         ])
         labels = [L("part")] + ([L("blocked")] if needs else [])
         numbers[task["id"]] = host.create_issue(f"{issue['title']} · {task['id']}: {task['title']}", body, labels)
@@ -65,12 +67,10 @@ def split(ctx, plan: dict, issue: dict) -> list[int]:
     for number in ready:
         _start(ctx, number)
     parts = "\n".join(f"- #{numbers[t['id']]} {t['id']}: {t['title']}"
-                      + (" (wartet auf " + ", ".join(f"#{numbers[d]}" for d in t.get('depends_on') or [] if d in numbers) + ")"
+                      + (ctx.t("gh.split.waits", issues=", ".join(f"#{numbers[d]}" for d in t.get("depends_on") or [] if d in numbers))
                          if t.get("depends_on") else "")
                       for t in plan["tasks"])
-    host.comment(f"**Aufgeteilt:** Der Plan schätzt {estimated_lines(plan)} geänderte Zeilen, mehr als "
-                 f"{ctx.cfg['pipeline']['split_above_lines']}. Jeder Task wird ein eigenes Ticket mit eigenem "
-                 f"Pull Request:\n\n{parts}\n\nDieses Issue schließt die Factory, sobald alle Teile erledigt sind.")
+    host.comment(ctx.t("gh.split.done", lines=estimated_lines(plan), limit=ctx.cfg["pipeline"]["split_above_lines"], parts=parts))
     host.labels(add=[L("split")], remove=[L("running")])
     ctx.emit("pipeline", "pipeline", outcome="split", detail=", ".join(f"#{n}" for n in numbers.values()))
     return list(numbers.values())
@@ -99,7 +99,7 @@ def release(ctx, merged_body: str) -> None:
     host, L, parent = ctx.host, ctx.label, int(match.group(1))
     for waiting in host.open_issues(L("blocked")):
         other = host.issue_info(waiting["number"])
-        if f"Teil von #{parent}" not in other["body"]:
+        if not ((m := PARENT.search(other["body"] or "")) and int(m.group(1)) == parent):
             continue
         needs = NEEDS.search(other["body"])
         numbers = [int(n) for n in re.findall(r"#(\d+)", needs.group(1))] if needs else []

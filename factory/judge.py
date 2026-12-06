@@ -8,22 +8,22 @@ import shutil
 import time
 from pathlib import Path
 
-from . import checks, contracts, events, evidence, gitops, stations
+from . import checks, contracts, events, evidence, gitops, i18n, stations
 from .context import Ctx
 from .stations import BudgetExceeded, StationError
 
-WITHHELD = "Fehlerbild zurückgehalten: Es enthielt Text aus dem Szenario."
+WITHHELD = i18n.t(i18n.DEFAULT, "gh.judge.withheld")
 
 
-def safe_symptom(symptom: str, scenario_text: str, window: int = 40) -> str:
+def safe_symptom(symptom: str, scenario_text: str, window: int = 40, lang: str = i18n.DEFAULT) -> str:
     """A failure picture must not carry the scenario back to the implementer."""
     flat = " ".join((symptom or "").split())[:500]
     if not flat:
-        return "ohne Beschreibung"
+        return i18n.t(lang, "gh.judge.no_description")
     haystack = " ".join(scenario_text.split()).lower()
     needle = flat.lower()
     if len(needle) >= window and any(needle[i:i + window] in haystack for i in range(len(needle) - window + 1)):
-        return WITHHELD
+        return i18n.t(lang, "gh.judge.withheld")
     return flat
 
 
@@ -179,11 +179,10 @@ def _judge(ctx: Ctx, product: Path, scenarios: Path | None, out: Path, seen: dic
         except (StationError, BudgetExceeded, contracts.ContractError):
             files = []
         if files:
-            verdict["notes"] = ("Szenarien aus dem Issue erzeugt: ein eigener Agent schrieb sie, ohne Code und Plan "
-                                "zu sehen; der Implementierer kennt sie nicht.")
+            verdict["notes"] = ctx.t("gh.judge.generated")
     seen.update(files=files, scenarios=scenarios)
     if not files:
-        verdict["notes"] = "Keine Szenarien gefunden; der Richter hat nicht geurteilt."
+        verdict["notes"] = ctx.t("gh.judge.no_scenarios")
         return _finish(ctx, verdict, out)
 
     manifest = [{"id": "S" + hashlib.sha1(str(p.relative_to(scenarios)).encode()).hexdigest()[:8], "path": str(p)}
@@ -194,14 +193,14 @@ def _judge(ctx: Ctx, product: Path, scenarios: Path | None, out: Path, seen: dic
     setup = checks.run_setup(ctx, product, private / "setup")
     if setup is not None and not setup.ok:
         verdict.update(satisfaction=0.0, passed=False,
-                       failures=[{"id": "setup", "symptom": "Das Setup-Kommando des Projekts schlägt auf diesem Stand fehl."}])
+                       failures=[{"id": "setup", "symptom": ctx.t("gh.judge.setup_failed")}])
         return _finish(ctx, verdict, out)
 
     evidence.for_judge(ctx, product, private, seen.get("evidence_from"))
     try:
         result = stations.judge(ctx, product, private / "manifest.json", private / "judge-result.json", scenarios)
     except (StationError, BudgetExceeded):
-        verdict["notes"] = "Der Richter konnte nicht urteilen; Einzelheiten stehen nur im Richter-Job."
+        verdict["notes"] = ctx.t("gh.judge.could_not")
         return _finish(ctx, verdict, out)
 
     by_id = {r["id"]: r for r in result["results"]}
@@ -210,9 +209,9 @@ def _judge(ctx: Ctx, product: Path, scenarios: Path | None, out: Path, seen: dic
         if r and r["satisfied"]:
             verdict["scenarios_passed"] += 1
         else:
-            symptom = r.get("symptom", "") if r else "Szenario wurde nicht geprüft."
+            symptom = r.get("symptom", "") if r else ctx.t("gh.judge.unchecked")
             verdict["failures"].append({"id": entry["id"],
-                                        "symptom": safe_symptom(symptom, Path(entry["path"]).read_text())})
+                                        "symptom": safe_symptom(symptom, Path(entry["path"]).read_text(), lang=ctx.lang)})
     verdict["satisfaction"] = round(verdict["scenarios_passed"] / len(manifest), 4)
     verdict["passed"] = verdict["satisfaction"] >= threshold
     return _finish(ctx, verdict, out)

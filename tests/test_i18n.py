@@ -12,7 +12,11 @@ from factory import board, i18n, machine
 
 FACTORY = Path(i18n.__file__).parent
 TRANSLATED = ["machine.html"]                       # pages with <html data-i18n>: they show no text of their own
-READERS = ["machine.html", "theme.js", "machine.py", "board.html"]   # every file that names a key
+READERS = ["machine.html", "theme.js", "machine.py", "board.html",   # every file that names a key
+           # what the factory writes on issues and pull requests (area `gh`), in the project's language (ui.language)
+           "pipeline.py", "deliver.py", "summary.py", "split.py", "orchestrator.py", "aftermerge.py", "judge.py",
+           "prreview.py", "hosts.py", "backlog.py", "checks.py", "evidence.py", "floormap.py", "cli.py",
+           "distributed.py", "mergelock.py"]
 KEY = re.compile(r"""["'`]((?:%s)\.[\w.-]*)["'`]""" % "|".join(sorted({k.split(".")[0] for k in i18n.catalog("de")})))
 
 
@@ -100,7 +104,9 @@ def test_the_board_sends_the_texts_in_front_of_theme_js():
     sent = board.static("/theme.js").decode()
     assert sent.startswith("window.SF_I18N = {")
     first = sent.splitlines()[0]
-    assert json.loads(first[len("window.SF_I18N = "):-1]) == {lang: i18n.catalog(lang) for lang in i18n.LANGS}
+    sent_texts = json.loads(first[len("window.SF_I18N = "):-1])
+    assert sent_texts == {lang: {k: v for k, v in i18n.catalog(lang).items() if not k.startswith("gh.")} for lang in i18n.LANGS}
+    assert "nav.board" in sent_texts["en"] and len(sent_texts["de"]) < len(i18n.catalog("de"))   # a page gets its own texts only
     assert sent.endswith((FACTORY / "theme.js").read_text())
     assert board.static("/theme.css") == (FACTORY / "theme.css").read_bytes()
 

@@ -517,10 +517,9 @@ class Meter:
                 "peak_gb": round(self.peak_mem / 2**30, 2), "heavy_peak": self.peak_heavy}
 
 
-def describe(res: dict) -> str:
+def describe(res: dict, lang: str = i18n.DEFAULT) -> str:
     cpu = float(res.get("cpu_min") or 0)
-    parts = [f"{de(cpu, 0 if cpu >= 10 else 1)} CPU-min" if cpu else "",
-             f"Spitze {de(float(res['peak_gb']))} GB Speicher" if res.get("peak_gb") else "",
-             f"bis {res['heavy_peak']} schwere Prozesse gleichzeitig" if res.get("heavy_peak", 0) > 1 else
-             ("1 schwerer Prozess" if res.get("heavy_peak") == 1 else "")]
+    parts = [i18n.t(lang, "gh.machine.cpu", n=i18n.number(lang, cpu, 0 if cpu >= 10 else 1)) if cpu else "",
+             i18n.t(lang, "gh.machine.peak", gb=i18n.number(lang, float(res["peak_gb"]), 1)) if res.get("peak_gb") else "",
+             i18n.tn(lang, "gh.machine.heavy", res["heavy_peak"]) if res.get("heavy_peak", 0) >= 1 else ""]
     return ", ".join(p for p in parts if p)

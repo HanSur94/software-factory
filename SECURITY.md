@@ -1,18 +1,20 @@
-# Sicherheit
+# Security
 
-Die Software Factory lässt Agents Code in fremden Repos schreiben. Lücken, durch die ein Agent, ein Issue oder ein Pull Request an Tokens, Secrets oder fremde Runner kommt, nehmen wir ernst.
+The Software Factory lets agents write code in other people's repositories. We take gaps seriously through which an agent, an issue or a pull request gets at tokens, secrets or someone else's runners.
 
-## Eine Lücke melden
+Deutsch: [SECURITY.de.md](SECURITY.de.md)
 
-Bitte **kein öffentliches Issue**. Melde sie privat über [Report a vulnerability](https://github.com/HanSur94/software-factory/security/advisories/new) auf GitHub. Beschreibe, wie man sie auslöst und was jemand damit erreichen kann. Wir antworten so bald wie möglich und sagen dir, wie es weitergeht.
+## Reporting a vulnerability
 
-## Was im Rahmen ist
+Please open **no public issue**. Report it privately with [Report a vulnerability](https://github.com/HanSur94/software-factory/security/advisories/new) on GitHub. Say how to trigger it and what someone can do with it. We answer as soon as we can and tell you what happens next.
 
-- Agents oder Checks, die an `GITHUB_TOKEN`, Claude-Zugang oder andere Secrets kommen
-- Wege, auf denen ein Issue oder Pull Request Code auf einem selbst gehosteten Runner ausführt, ohne dass der Besitzer zustimmt
-- Änderungen an `.github/` oder `.factory/`, die trotz Sperre durchkommen
-- Szenario-Text des Richters, der beim Implementierer ankommt
+## What is in scope
 
-## Hinweis für Betreiber
+- Agents or checks that get at `GITHUB_TOKEN`, the Claude access or other secrets
+- Ways in which an issue or a pull request runs code on a self-hosted runner without the owner agreeing
+- Changes to `.github/` or `.factory/` that get through in spite of the lock
+- Scenario text of the judge that reaches the implementer
 
-Selbst gehostete Runner gehören nur an private Repos oder an Repos, deren Workflows keine Pull Requests aus Forks ausführen. Die Factory selbst prüft ihre Tests auf GitHubs eigenen Runnern.
+## Note for operators
+
+Self-hosted runners belong only on private repositories, or on repositories whose workflows run no pull requests from forks. The factory itself runs its tests on GitHub's own runners.

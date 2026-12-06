@@ -32,7 +32,7 @@ import subprocess
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 
-from . import events, gitops, warm
+from . import events, gitops, i18n, warm
 from .config import ROOT
 from .context import Ctx
 
@@ -429,8 +429,8 @@ def pr_section(ctx: Ctx) -> list[str]:
     repo = getattr(ctx.host, "repo", None)
     if not items and record.get("missing"):
         files = ", ".join(f"`{f}`" for f in record["missing"][:6]) + (" …" if len(record["missing"]) > 6 else "")
-        return ["", f"**Belege:** keine Bilder, obwohl die Änderung die Oberfläche berührt ({files})."
-                + (f" Grund: {record['why']}" if record.get("why") else "") + " Bitte selbst anschauen.", ""]
+        return ["", ctx.t("gh.evidence.none", files=files)
+                + (ctx.t("gh.evidence.why", why=record["why"]) if record.get("why") else "") + ctx.t("gh.evidence.look"), ""]
     if not items:
         return []
     branch = ctx.cfg["storage"]["branch"]
@@ -441,7 +441,7 @@ def pr_section(ctx: Ctx) -> list[str]:
         url = f"https://github.com/{repo}/blob/{branch}/tickets/{ctx.ticket}/evidence/{i['file']}?raw=true"
         return f'<img src="{url}" alt="{i["title"]}" width="420">'
 
-    lines, done = ["", f"**Belege** ({len(items)} Bilder, auch im Board)", ""], set()
+    lines, done = ["", ctx.t("gh.evidence.title", n=len(items)), ""], set()
     pairs = [i for i in items if i.get("pair")]
     for i in pairs:
         if i["pair"] in done:
@@ -450,15 +450,17 @@ def pr_section(ctx: Ctx) -> list[str]:
         after = next((x for x in pairs if x["pair"] == i["pair"] and x["side"] == "after"), None)
         if before and after:
             done.add(i["pair"])
-            lines += [f"| {i['title']}: vorher | nachher |", "|---|---|", f"| {img(before)} | {img(after)} |", ""]
+            lines += [ctx.t("gh.evidence.pair", title=i["title"]), "|---|---|", f"| {img(before)} | {img(after)} |", ""]
     for i in items:
         if i.get("pair") not in done:
-            lines += [f"{describe_de(i)}", "", img(i), ""]
+            lines += [caption(i, ctx.lang), "", img(i), ""]
     return lines
 
 
-def describe_de(item: dict) -> str:
-    source = {"agent": "vom Implementierer", "repo": f"im Repo geändert (`{item.get('path', '')}`)",
-              "capture": "vom Aufnahme-Befehl"}.get(item.get("source"), "")
-    side = {"before": "vorher", "after": "nachher"}.get(item.get("side") or "", "")
-    return f"*{item['title']}*" + (f" · {side}" if side else "") + (f" · {source}" if source else "")
+def caption(item: dict, lang: str) -> str:
+    """One picture's line: its title, whether it is the state before or after, and where it comes from."""
+    source = (i18n.t(lang, "gh.evidence.source." + item["source"], path=item.get("path", ""))
+              if item.get("source") in ("agent", "repo", "capture") else "")
+    side = i18n.t(lang, "gh.evidence.side." + item["side"]) if item.get("side") in ("before", "after") else ""
+    sep = i18n.t(lang, "gh.evidence.sep")
+    return f"*{item['title']}*" + (f"{sep}{side}" if side else "") + (f"{sep}{source}" if source else "")

@@ -61,6 +61,7 @@ def make_ctx(args, *, local: bool, with_state: bool = True) -> Ctx:
     if (ctx.run_dir / "status.json").exists():
         ctx.status = contracts.read_json(ctx.run_dir / "status.json", "status")
     ctx.host = LocalHost(Path(args.issue_file), args.issue, ctx.run_dir) if local else GitHubHost(repo, args.issue)
+    ctx.host.lang = ctx.lang   # the few texts a host writes itself
     return ctx
 
 
@@ -86,10 +87,7 @@ def _settle() -> int:
             print(f"[factory] #{ctx.ticket}: the work of this run is done, but its state could not be saved "
                   f"({UNSAVED}). The orchestrator starts the ticket again from the last saved phase.", flush=True)
             try:
-                ctx.host.comment(f"**Stand nicht gespeichert:** Die Arbeit dieses Laufs ist getan, aber ihr Stand ließ "
-                                 f"sich nicht auf `{ctx.cfg['storage']['branch']}` speichern ({UNSAVED}). Der "
-                                 "Orchestrator startet das Ticket ab der zuletzt gespeicherten Phase neu; das zählt "
-                                 "nicht als automatischer Neustart.")
+                ctx.host.comment(ctx.t("gh.unsaved", branch=ctx.cfg["storage"]["branch"], why=UNSAVED))
             except Exception as exc:
                 print(f"[factory] could not say so on the issue: {exc}", flush=True)
     return code

@@ -653,6 +653,17 @@
         }
       }
     },
+    "ui": {
+      "type": "object",
+      "properties": {
+        "language": {
+          "enum": [
+            "de",
+            "en"
+          ]
+        }
+      }
+    },
     "board": {
       "type": "object",
       "properties": {

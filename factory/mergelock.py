@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import events
+from . import events, i18n
 from .gitops import _run, git, git_net, git_net_try
 
 PREFIX = "refs/factory/merge-lock/"
@@ -164,7 +164,7 @@ def acquire(ctx, base: str, wait_minutes: float | None = None) -> tuple[Lock | N
         if lock is not None:
             return lock, ""
         if time.time() >= deadline:
-            return None, f"Ticket #{holder.get('ticket', '?')} merged gerade in {base}: ein Merge nach dem anderen"
+            return None, i18n.t(i18n.lang_of(ctx.cfg), "gh.hold.lock", ticket=holder.get("ticket", "?"), base=base)
         if not said:
             said = True
             print(f"[factory] waiting for the merge lock of {base}, held by ticket #{holder.get('ticket', '?')}", flush=True)

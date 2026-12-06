@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from . import events
+from . import events, i18n
 from .gitops import git_net
 
 MARK = "<!-- software-factory -->"  # tells factory comments from the owner's
@@ -19,13 +19,15 @@ MARK = "<!-- software-factory -->"  # tells factory comments from the owner's
 # nobody approve or request changes on a pull request they opened, and the factory opens its pull requests with the
 # job token. A review posted with this token counts: "Changes requested" blocks, "Approved" meets a branch protection.
 REVIEW_TOKEN = "FACTORY_REVIEW_TOKEN"
-COMMENT_ONLY = ("_Nur Kommentar: Die Factory kann ihren eigenen Pull Request nicht freigeben oder blockieren. Mit einer "
-                "zweiten Identität (Secret `FACTORY_REVIEW_TOKEN`) zählt ihr Review._")
+COMMENT_ONLY = i18n.t(i18n.DEFAULT, "gh.review.comment_only")
+BLOCKING = tuple(text.split("{text}")[0] for text in i18n.every("gh.review.blocking"))   # how the factory's own findings start
 
 
-def comment_only(body: str) -> str:
+def comment_only(body: str, lang: str = i18n.DEFAULT) -> str:
     """The review's text with the note that it is only a comment, once."""
-    return body if COMMENT_ONLY in body else f"{body}\n\n{COMMENT_ONLY}"
+    if any(note in body for note in i18n.every("gh.review.comment_only")):
+        return body
+    return f"{body}\n\n{i18n.t(lang, 'gh.review.comment_only')}"
 
 
 def review_identity() -> bool:
@@ -39,6 +41,7 @@ class HostError(RuntimeError):
 
 class GitHubHost:
     remote = True
+    lang = i18n.DEFAULT   # set by the run that uses the host (cli.make_ctx)
 
     def __init__(self, repo_dir: Path, ticket: int):
         self.ticket = ticket
@@ -150,7 +153,7 @@ class GitHubHost:
             if review["event"] == "COMMENT":
                 raise
         # The verdict stays in the text; the note says why GitHub shows it as a plain comment.
-        self._api("POST", f"pulls/{number}/reviews", {**review, "event": "COMMENT", "body": comment_only(review["body"])})
+        self._api("POST", f"pulls/{number}/reviews", {**review, "event": "COMMENT", "body": comment_only(review["body"], self.lang)})
         return "COMMENT"
 
     can_merge = True
@@ -272,13 +275,13 @@ class GitHubHost:
         """Put the pull request into the merge queue of its base. None on success, otherwise GitHub's reason."""
         pr = self._api("GET", f"pulls/{url.rstrip('/').rsplit('/', 1)[-1]}", check=False) or {}
         if not pr.get("node_id"):
-            return "der Pull Request ist nicht lesbar"
+            return i18n.t(self.lang, "gh.hold.pr_unreadable")
         mutation = "mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{id}}}"
         found = self._graphql(mutation, id=pr["node_id"])
         if (((found.get("data") or {}).get("enqueuePullRequest") or {}).get("mergeQueueEntry") or {}).get("id"):
             return None
         errors = "; ".join(str(e.get("message") or "") for e in found.get("errors") or [])
-        return (errors or "keine Antwort von GitHub")[:300]
+        return (errors or i18n.t(self.lang, "gh.hold.no_answer"))[:300]
 
     def pr_state(self, url: str) -> dict | None:
         """Whether a pull request is merged, and whether it waits in the merge queue. None when GitHub says nothing."""
@@ -456,7 +459,7 @@ class GitHubHost:
         done = 0
         for t in self._threads(number):
             first = ((t.get("comments") or {}).get("nodes") or [{}])[0].get("body") or ""
-            if not t.get("isResolved") and first.startswith("**Blockierend:**"):
+            if not t.get("isResolved") and first.startswith(BLOCKING):
                 mutation = "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}"
                 if self._gh("api", "graphql", "-f", f"query={mutation}", "-f", f"id={t['id']}", check=False):
                     done += 1
@@ -472,6 +475,7 @@ class LocalHost:
     remote = False
     can_merge = False
     owner = "local"
+    lang = i18n.DEFAULT   # set by the run that uses the host (cli.make_ctx)
 
     def __init__(self, issue_file: Path, ticket: int, run_dir: Path):
         self.ticket, self.run_dir = ticket, Path(run_dir)
@@ -532,7 +536,7 @@ class LocalHost:
 
     def open_pr(self, branch: str, base: str, title: str, body: str) -> str:
         (self.run_dir / "pr.md").write_text(f"# {title}\n\n{body}\n")
-        return f"lokaler Branch {branch} (Beschreibung: {self.run_dir / 'pr.md'})"
+        return i18n.t(self.lang, "gh.local.pr", branch=branch, path=self.run_dir / "pr.md")
 
     def close_issue(self) -> None:
         pass

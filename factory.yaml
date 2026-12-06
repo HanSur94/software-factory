@@ -261,6 +261,12 @@ human:
     reverted: "factory:reverted"   # sein Merge hat die Basis rot gemacht und wurde zurückgenommen; solange ein
                                    # offenes Issue es trägt, merged die Factory nichts von selbst
 
+# ---- Sprache -----------------------------------------------------------------
+ui:
+  language: de                     # de | en: alles, was die Factory in Issues und Pull Requests schreibt (Rückfragen,
+                                   # Plan-Freigabe, PR-Text, Abschlussbericht). Die Seiten des Boards haben ihren
+                                   # eigenen Schalter; Befehle (/approve) und Labels sind in jeder Sprache gleich.
+
 # ---- Auslieferung ------------------------------------------------------------
 delivery:
   mode: pull-request

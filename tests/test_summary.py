@@ -2,7 +2,7 @@
 import json
 from types import SimpleNamespace
 
-from conftest import sh
+from conftest import sh, speaking
 from factory import cli, deliver, hosts, summary
 
 
@@ -69,9 +69,9 @@ def test_a_closed_pull_request_gets_no_report(product):
 
 
 def test_the_report_links_the_logs_on_github_and_stays_short_enough():
-    ctx = SimpleNamespace(run_dir=None, status={"pr": "https://github.com/o/r/pull/9", "notes": ["x" * 70000]},
-                          cfg={"storage": {"branch": "factory-state"}, "pipeline": {"modes": {}}}, ticket=4,
-                          host=SimpleNamespace(repo="o/r"), mode=lambda s: "gate")
+    ctx = speaking(SimpleNamespace(run_dir=None, status={"pr": "https://github.com/o/r/pull/9", "notes": ["x" * 70000]},
+                                   cfg={"storage": {"branch": "factory-state"}, "pipeline": {"modes": {}}}, ticket=4,
+                                   host=SimpleNamespace(repo="o/r"), mode=lambda s: "gate"))
     import tempfile
     from pathlib import Path
     with tempfile.TemporaryDirectory() as d:

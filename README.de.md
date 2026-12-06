@@ -17,7 +17,7 @@ Ein GitHub-Issue mit dem Label `factory:go` wird hier zu einem geprüften Pull R
   <a href="https://hansur94.github.io/software-factory/"><img src="docs/assets/belt-de.svg" alt="Das Fließband: Ein Ticket fällt ein, Roboterarme stempeln, planen, schweißen und siegeln es, und es verlässt das Band als Pull Request" width="100%"></a>
 </p>
 
-<p align="center"><b><a href="https://hansur94.github.io/software-factory/">Projektseite</a></b> · <a href="#schnellstart">Schnellstart</a> · <a href="#board">Board</a> · <a href="CONTRIBUTING.md">Mitmachen</a></p>
+<p align="center"><b><a href="https://hansur94.github.io/software-factory/">Projektseite</a></b> · <a href="#schnellstart">Schnellstart</a> · <a href="#board">Board</a> · <a href="CONTRIBUTING.de.md">Mitmachen</a></p>
 
 > 🇬🇧 **English:** [README.md](README.md)
 
@@ -502,7 +502,7 @@ Noch offen gegenüber der Spezifikation:
 - Ein automatischer Merge durch den Job-Token löst keine weiteren Workflows aus und wird nicht als menschliches Urteil gezählt.
 - Der Richter spielt Szenarien über die Kommandozeile durch. Für Spiele (Messwerte, zerlegte Screenshots) fehlt die Umsetzung.
 - Pull Requests, die der Job-Token öffnet, lösen keine anderen Workflows aus. Ein Projekt mit Pflicht-Checks auf Pull Requests braucht dafür einen eigenen Token.
-- Englisch spricht bisher nur die Rechner-Seite (Schalter oben rechts, neben Hell und Dunkel). Board, Einstellungen und die Kommentare der Factory sind auf Deutsch. Die Texte der übersetzten Seite stehen in `factory/i18n/`, eine Datei je Sprache.
+- Board und Einstellungen gibt es nur auf Deutsch. Englisch sprechen die Rechner-Seite (Schalter oben rechts, neben Hell und Dunkel) und alles, was die Factory in Issues und Pull Requests schreibt (`ui.language: de | en`, je Projekt in dessen Overrides). Befehle (`/approve`) und Labels sind in beiden Sprachen gleich. Die Texte stehen in `factory/i18n/`, eine Datei je Sprache. Was ein Agent schreibt (Rückfragen, Befunde, die Zusammenfassung des Plans), steht in der Sprache des Issues.
 
 ## Lizenz
 
