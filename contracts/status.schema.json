@@ -26,6 +26,7 @@
         "checks",
         "rework_judge",
         "rework_ci",
+        "rework_human",
         "rework_base",
         "judge",
         "delivered",
@@ -188,6 +189,18 @@
       "type": "integer",
       "minimum": 0,
       "description": "How often the project's CI on the pull request sent the ticket back."
+    },
+    "human_rounds": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How often the owner's review on the pull request (Request changes) sent the ticket back."
+    },
+    "human_findings": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "The owner's review that asked for changes: its text and its comments on lines (file, line, text, comment id), for the next rework and for the replies under the comments."
     },
     "conflict_base": {
       "type": "string",

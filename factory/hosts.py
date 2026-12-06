@@ -306,6 +306,24 @@ class GitHubHost:
                        check=False)
         return [f for f in (out or "").splitlines() if f]
 
+    def review(self, url: str, review_id: int | str) -> dict | None:
+        """One submitted review on a pull request, with the comments it left on lines. None when it cannot be read."""
+        number = url.rstrip("/").rsplit("/", 1)[-1]
+        raw = self._api("GET", f"pulls/{number}/reviews/{review_id}", check=False)
+        if not isinstance(raw, dict) or not raw.get("id"):
+            return None
+        comments = self._api("GET", f"pulls/{number}/reviews/{review_id}/comments?per_page=100", check=False)
+        return {"id": raw["id"], "state": str(raw.get("state") or "").lower(), "body": raw.get("body") or "",
+                "author": (raw.get("user") or {}).get("login") or "", "commit": raw.get("commit_id"),
+                "url": raw.get("html_url") or url,
+                "comments": [{"id": c["id"], "file": c.get("path") or "", "line": c.get("line") or c.get("original_line"),
+                              "text": c.get("body") or ""} for c in (comments if isinstance(comments, list) else [])]}
+
+    def reply_review_comment(self, url: str, comment_id: int, body: str) -> None:
+        """Answer under a comment a review left on a line."""
+        number = url.rstrip("/").rsplit("/", 1)[-1]
+        self._api("POST", f"pulls/{number}/comments/{comment_id}/replies", {"body": body + "\n\n" + MARK})
+
     def _threads(self, number: int) -> list[dict]:
         owner, name = self.repo.split("/")
         query = ("query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){"
@@ -417,6 +435,13 @@ class LocalHost:
 
     def pull_request(self, url: str) -> dict | None:
         return None   # a local run has a branch, not a pull request
+
+    def review(self, url: str, review_id: int | str) -> dict | None:
+        return None   # and nobody reviews it on GitHub
+
+    def reply_review_comment(self, url: str, comment_id: int, body: str) -> None:
+        with open(self.run_dir / "review-replies.jsonl", "a") as fh:
+            fh.write(json.dumps({"comment": comment_id, "body": body}, ensure_ascii=False) + "\n")
 
     def update_branch(self, url: str, head: str) -> str | None:
         with open(self.run_dir / "updated-branches.jsonl", "a") as fh:

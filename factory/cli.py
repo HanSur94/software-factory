@@ -192,6 +192,19 @@ def cmd_human_outcome(args) -> int:
     return 0
 
 
+def cmd_human_review(args) -> int:
+    """The owner submitted a review on a pull request; on a factory branch it can send the ticket back."""
+    match = re.match(re.escape(load_config()["delivery"]["branch_prefix"]) + r"(\d+)-", args.branch)
+    if not match:
+        print(f"[factory] {args.branch} is not a factory branch", flush=True)
+        _output(status="ignored")
+        return 0
+    args.issue = int(match.group(1))
+    ctx = make_ctx(args, local=False)
+    _output(status=delivery.human_review(ctx, args.review))
+    return 0
+
+
 def cmd_ci_result(args) -> int:
     """A workflow of the project finished on a branch; on a factory branch that is the CI of its pull request."""
     match = re.match(re.escape(load_config()["delivery"]["branch_prefix"]) + r"(\d+)-", args.branch)
@@ -309,6 +322,11 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("branch", "workflow", "conclusion", "run-id", "sha"):
         env = os.environ.get("FACTORY_CI_" + name.upper().replace("-", "_"))
         p.add_argument(f"--{name}", default=env or ("" if name == "sha" else None), required=env is None and name != "sha")
+    # A branch name is chosen by whoever pushed it, so it arrives as a variable, not through a shell line.
+    p = add("human-review", cmd_human_review, issue=False)
+    for name, variable in (("branch", "FACTORY_HUMAN_REVIEW_BRANCH"), ("review", "FACTORY_HUMAN_REVIEW_ID")):
+        env = os.environ.get(variable)
+        p.add_argument(f"--{name}", default=env, required=env is None)
     add("orchestrate", cmd_orchestrate, issue=False)
     add("pr-review", cmd_pr_review, issue=False).add_argument("--pr", type=int, required=True)
     add("route", cmd_route, issue=False)
@@ -325,7 +343,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("file")
 
     args = ap.parse_args(argv)
-    if args.cmd in ("work", "judge", "local", "deliver", "ci-result") and threading.current_thread() is threading.main_thread():
+    if args.cmd in ("work", "judge", "local", "deliver", "ci-result", "human-review") and threading.current_thread() is threading.main_thread():
         _end_with_the_run()
     try:
         return args.fn(args)

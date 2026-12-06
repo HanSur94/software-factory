@@ -36,8 +36,8 @@ from . import events
 # A stop with one of these in its reason was the machinery, not the work: worth one more try.
 INFRASTRUCTURE = ("unerwarteter Fehler im Steuerskript", "could not push state", "GitError", "HostError",
                   "timed out", "Connection reset", "rate limit", "502", "503", "zu wenig freier Speicher")
-ACTIVE_PHASES = ("intake", "plan", "plan_check", "implement", "checks", "rework_judge", "rework_ci", "rework_base",
-                 "judge")
+ACTIVE_PHASES = ("intake", "plan", "plan_check", "implement", "checks", "rework_judge", "rework_ci", "rework_human",
+                 "rework_base", "judge")
 
 
 def _now() -> datetime:

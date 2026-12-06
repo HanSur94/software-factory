@@ -58,7 +58,7 @@ def test_wrong_input_is_refused_before_anything_is_changed():
 def test_workflow_names_the_base_branch_only_when_it_is_not_the_default():
     assert "base: develop" not in connect.build_workflow("main", "main").replace("# base: develop", "").replace("#   base: develop", "")
     other = connect.build_workflow("develop", "master")
-    assert other.count("      base: develop\n") == 5 and "# base: develop" not in other and "#   base: develop" not in other
+    assert other.count("      base: develop\n") == 6 and "# base: develop" not in other and "#   base: develop" not in other
     assert yaml.safe_load(other)["jobs"]["orchestrate"]["with"] == {"base": "develop"}
     assert "workflow_run" not in yaml.safe_load(other)[True]   # no CI named: the trigger stays commented out
     ci = yaml.safe_load(connect.build_workflow("develop", "master", ["lint", "e2e suite"]))
