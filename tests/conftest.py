@@ -36,6 +36,21 @@ def sh(cwd, *args):
     return subprocess.run(args, cwd=cwd, text=True, capture_output=True, check=True).stdout.strip()
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "packs: the test fetches skill packs itself, from repositories it brings along")
+
+
+@pytest.fixture(autouse=True)
+def no_packs_from_the_network(request, monkeypatch):
+    """A ticket in a test runs without skill packs. Fetching them is one clone from GitHub per pack for every ticket
+    a test runs: the tests must not need the network, and most of their time went there. The tests of the fetch
+    itself carry the marker `packs` and bring their own repositories."""
+    if request.node.get_closest_marker("packs"):
+        return
+    from factory import plugins
+    monkeypatch.setattr(plugins, "fetch", lambda cfg, workdir: [])
+
+
 @pytest.fixture(autouse=True)
 def defaults_only(monkeypatch, tmp_path):
     """Tests check the documented defaults, whatever the settings page has changed on this machine.

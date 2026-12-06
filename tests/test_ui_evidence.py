@@ -4,11 +4,15 @@ import json
 import subprocess
 import sys
 
+import pytest
+
 from factory import board, evidence, plugins, stations
 from factory.config import ROOT, load_config
 from factory.harness.claude import allowed_tools
 
 from test_evidence import git, make_ctx, png
+
+pytestmark = pytest.mark.packs   # two of these tests fetch, from repositories of their own
 
 
 def commit(repo, files: dict) -> None:

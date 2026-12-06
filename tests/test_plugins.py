@@ -6,6 +6,8 @@ import pytest
 from conftest import own_sleep, sh
 from factory import cli, plugins
 
+pytestmark = pytest.mark.packs   # these tests fetch, from a repository of their own
+
 
 @pytest.fixture
 def pack(tmp_path, monkeypatch):
