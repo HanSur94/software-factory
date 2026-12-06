@@ -1,9 +1,13 @@
-// Look of every board page, in two parts that the browser keeps:
+// Look and language of every board page, in three parts that the browser keeps:
 //  - the mode: auto (follows the system), light or dark. The switch in the app bar sets it.
 //  - the theme: the house look or Nachtschicht. Chosen on the settings page; every theme has a light and a dark side.
+//  - the language: German or English. The switch next to the mode sets it; without a choice the browser's language
+//    decides. The texts are in factory/i18n/<language>.json; the board puts them in front of this script
+//    (window.SF_I18N, factory/i18n.py). A page that is translated says so with <html data-i18n>; every other page
+//    stays German and shows no language switch.
 // Loaded in <head> without defer, so the saved choice is applied before the page paints.
 (() => {
-  const MODE = "sf-theme", STYLE = "sf-style";
+  const MODE = "sf-theme", STYLE = "sf-style", LANG = "sf-lang";
   const MODES = ["auto", "light", "dark"];
   const STYLES = { standard: "Standard", night: "Nachtschicht" };
   const get = (k, fallback) => { try { return localStorage.getItem(k) || fallback; } catch (e) { return fallback; } };
@@ -36,26 +40,87 @@
     light: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="2.75"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.06 1.06M11.54 11.54l1.06 1.06M3.4 12.6l1.06-1.06M11.54 4.46l1.06-1.06"/></svg>',
     dark: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M13.5 9.6A5.75 5.75 0 0 1 6.4 2.5a5.75 5.75 0 1 0 7.1 7.1Z"/></svg>',
   };
-  const NAME = { auto: "Auto", light: "Hell", dark: "Dunkel" };
-  const TITLE = { auto: "Wie das System", light: "Helle Variante des Themes", dark: "Dunkle Variante des Themes" };
-  const mark = () => document.querySelectorAll(".themes button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.t === mode())));
+
+  // ---- language ----
+  const LANGS = { de: "Deutsch", en: "English" };   // each in its own language, so the names need no translation
+  const TEXTS = window.SF_I18N || {};
+  const translated = document.documentElement.hasAttribute("data-i18n");
+  const browser = () => String(navigator.language || "");
+  const lang = () => {
+    if (!translated) return "de";
+    const l = get(LANG, "");
+    return l in LANGS ? l : /^de\b/i.test(browser()) ? "de" : "en";
+  };
+  // How numbers and times are written: the reader's own English where the browser has one.
+  const locale = () => lang() === "de" ? "de-DE" : /^en\b/i.test(browser()) ? browser() : "en-US";
+  const has = key => key in (TEXTS[lang()] || {});
+  // {name} is put in as it is, {gb:1} is a number with one decimal place. A key without a text comes back as the key.
+  const t = (key, values) => {
+    const text = (TEXTS[lang()] || {})[key];
+    if (text == null) return key;
+    return text.replace(/\{(\w+)(?::(\d))?\}/g, (all, name, digits) => {
+      const v = (values || {})[name];
+      if (v == null) return all;
+      if (digits == null) return String(v);
+      return Number(v).toLocaleString(locale(), { minimumFractionDigits: +digits, maximumFractionDigits: +digits, useGrouping: false });
+    });
+  };
+  // A text that counts: <key>.one for exactly one, <key>.other for every other number.
+  const tn = (key, n, values) => t(key + (n === 1 ? ".one" : ".other"), { n, ...values });
+  // Static markup: data-i18n="key" is the element's text, data-i18n-attr="title:key;aria-label:key" its attributes.
+  const texts = root => {
+    document.documentElement.lang = lang();
+    const within = root || document;
+    within.querySelectorAll("[data-i18n]").forEach(e => { if (e.dataset.i18n) e.textContent = t(e.dataset.i18n); });
+    within.querySelectorAll("[data-i18n-attr]").forEach(e => e.dataset.i18nAttr.split(";").forEach(pair => {
+      const [attr, key] = pair.split(":").map(x => x.trim());
+      if (attr && key) e.setAttribute(attr, t(key));
+    }));
+  };
+
+  const mark = () => {
+    document.querySelectorAll(".themes button[data-t]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.t === mode())));
+    document.querySelectorAll(".themes button[data-lang]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.lang === lang())));
+  };
+  // The switches' own texts, in the language of the page.
+  const label = () => {
+    document.querySelectorAll(".themes[data-group]").forEach(g => g.setAttribute("aria-label", t(g.dataset.group)));
+    document.querySelectorAll(".themes button[data-t]").forEach(b => {
+      b.title = t("theme." + b.dataset.t + ".title"); b.querySelector("span").textContent = t("theme." + b.dataset.t);
+    });
+  };
+  const speak = () => { texts(); label(); mark(); dispatchEvent(new CustomEvent("sf-lang")); };   // a page draws its own texts again on sf-lang
+  const setLang = l => { if (l in LANGS) { put(LANG, l); speak(); } };
 
   function mount() {
     const bar = document.querySelector(".appbar");
     if (!bar || bar.querySelector(".themes")) return;
-    const box = document.createElement("div"); box.className = "themes"; box.setAttribute("role", "group"); box.setAttribute("aria-label", "Hell oder dunkel");
-    for (const t of MODES) {
-      const b = document.createElement("button"); b.type = "button"; b.dataset.t = t; b.title = TITLE[t];
-      b.innerHTML = ICON[t] + "<span>" + NAME[t] + "</span>";
-      b.onclick = () => { put(MODE, t); apply(); mark(); };
+    const group = name => { const g = document.createElement("div"); g.className = "themes"; g.setAttribute("role", "group"); g.dataset.group = name; return g; };
+    const box = group("theme.group");
+    for (const m of MODES) {
+      const b = document.createElement("button"); b.type = "button"; b.dataset.t = m;
+      b.innerHTML = ICON[m] + "<span></span>";
+      b.onclick = () => { put(MODE, m); apply(); mark(); };
       box.append(b);
     }
-    bar.append(box); mark();
+    bar.append(box);
+    if (translated) {
+      const langs = group("lang.group");
+      for (const l in LANGS) {
+        const b = document.createElement("button"); b.type = "button"; b.dataset.lang = l; b.lang = l; b.title = LANGS[l];
+        b.textContent = l.toUpperCase(); b.onclick = () => setLang(l);
+        langs.append(b);
+      }
+      bar.append(langs);
+    }
+    texts(); label(); mark();
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount); else mount();
-  // Another tab changed mode or theme: follow it.
-  addEventListener("storage", e => { if (e.key === MODE || e.key === STYLE) { apply(); mark(); } });
+  // Another tab changed mode, theme or language: follow it.
+  addEventListener("storage", e => { if (e.key === MODE || e.key === STYLE) { apply(); mark(); } else if (e.key === LANG) speak(); });
 
   // For the settings page: read and set the theme.
   window.sfTheme = { styles: STYLES, style, setStyle: s => { if (s in STYLES) { put(STYLE, s); apply(); } } };
+  // For every page: its texts.
+  window.sfI18n = { t, tn, has, lang, locale, langs: LANGS, set: setLang, apply: texts };
 })();

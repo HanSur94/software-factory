@@ -21,7 +21,7 @@ Danke, dass du die Software Factory besser machen willst. Fragen, Fehler und Ide
 - **Das Steuerskript entscheidet, nicht ein Agent:** Reihenfolge, Runden, Budgets und Parallelität bleiben im Python-Code (`factory/pipeline.py`), damit sie vorhersagbar und testbar sind.
 - **Tests zu jeder Änderung:** Neues Verhalten bekommt einen Test unter `tests/`. Die Tests nutzen einen falschen `gh` und falsche Agents, nie echte Modelle.
 - **Sicherheit zuerst:** Agents bekommen keine Tokens, und Änderungen an `.github/` und `.factory/` werden verworfen. Ein Beitrag, der diese Grenzen lockert, braucht eine gute Begründung.
-- **Texte:** Board und README sind auf Deutsch, Code-Kommentare auf Englisch. Kurze, klare Sätze.
+- **Texte:** Board und README sind auf Deutsch, Code-Kommentare auf Englisch. Kurze, klare Sätze. Eine übersetzte Seite (`<html data-i18n>`) hat keinen eigenen Text: jeder ihrer Texte steht unter demselben Schlüssel in `factory/i18n/de.json` und `factory/i18n/en.json`, und `tests/test_i18n.py` prüft das.
 
 ## Lizenz
 

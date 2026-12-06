@@ -19,7 +19,7 @@ A GitHub issue with the label `factory:go` becomes a reviewed pull request here:
 
 <p align="center"><b><a href="https://hansur94.github.io/software-factory/?lang=en">Project page</a></b> · <a href="#quick-start">Quick start</a> · <a href="#board">Board</a> · <a href="CONTRIBUTING.md">Contributing</a> · <a href="README.de.md">Deutsch</a></p>
 
-> **Language:** The board, the settings page and the comments the factory writes on issues are in German. The station prompts are in English. This README names the German labels where you need them to find a button. `CONTRIBUTING.md` and `SECURITY.md` are in German too.
+> **Language:** The board, the settings page and the comments the factory writes on issues are in German. The machine page has a language switch for German and English; the other pages follow. The station prompts are in English. This README names the German labels where you need them to find a button. `CONTRIBUTING.md` and `SECURITY.md` are in German too.
 
 ## One real ticket
 
@@ -376,7 +376,7 @@ Still open:
 - An automatic merge by the job token triggers no further workflows and is not counted as a human verdict.
 - The judge plays scenarios through the command line. For games (measurements, sliced screenshots) there is no implementation yet.
 - Pull requests opened by the job token trigger no other workflows. A project with required checks on pull requests needs its own token for that.
-- The board, the settings page and the factory's comments on issues are in German only.
+- The board, the settings page and the factory's comments on issues are in German only. The machine page speaks German and English; its texts are in `factory/i18n/`, one file per language.
 
 ## License
 
