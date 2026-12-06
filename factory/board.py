@@ -49,9 +49,10 @@ WAITING = {"intake_questions": "Rückfrage zum Issue", "plan_questions": "Rückf
            "plan_approval": "Plan wartet auf /approve"}
 
 QUERY = """
-query($owner: String!, $name: String!, $tree: String!, $sweeps: String!, $backlog: String!) {
+query($owner: String!, $name: String!, $tree: String!, $sweeps: String!, $backlog: String!, $prs: String!) {
   repository(owner: $owner, name: $name) {
     object(expression: $tree) { ... on Tree { entries { name oid } } }
+    prs: object(expression: $prs) { ... on Tree { entries { name object { ... on Tree { entries { name oid } } } } } }
     sweeps: object(expression: $sweeps) { ... on Tree { entries { name object { ... on Blob { text } } } } }
     backlog: object(expression: $backlog) { ... on Tree { entries { name } } }
     issues(first: 100, states: OPEN, labels: ["factory:go", "factory:running", "factory:waiting", "factory:needs-human", "factory:review", "factory:queued", "factory:part", "factory:proposed"]) {
@@ -755,6 +756,121 @@ def open_prs(sweeps: list[dict]) -> list[dict]:
     return []
 
 
+# ---- the PR agent (factory/pragent.py): its records under prs/N on the state branch -------------------
+# Each pull request's pr.json carries the agent's log of it. The board reads only pr.json of every folder, by
+# its git id, and keeps what it read: a pr.json that did not change is not asked for again.
+_PR_JSON: dict[str, dict] = {}   # git id of a pr.json -> its content
+PR_LOG_DAYS, PR_LOG_KEEP = 7, 100
+_NO_PR_INPUT: set[str] = set()   # projects whose factory.yml refused the input pr: no review from the board
+
+
+def pr_json_ids(tree: dict | None) -> dict[int, str]:
+    """number -> git id of its pr.json, from the listing of prs/ on the state branch."""
+    out = {}
+    for entry in (tree or {}).get("entries") or []:
+        files = ((entry.get("object") or {}).get("entries")) or []
+        oid = next((f.get("oid") for f in files if f.get("name") == "pr.json"), None)
+        if entry.get("name", "").isdigit() and oid and re.fullmatch(r"[0-9a-f]{40,64}", oid):
+            out[int(entry["name"])] = oid
+    return out
+
+
+def pr_records(repo: str, ids: dict[int, str]) -> dict[int, dict]:
+    """The pr.json of each pull request (number -> record); only those the board has not read yet are loaded."""
+    missing = sorted({oid for oid in ids.values() if oid not in _PR_JSON})
+    owner, name = repo.split("/", 1)
+    for i in range(0, len(missing), 50):
+        chunk = missing[i:i + 50]
+        body = "\n".join(f'p{k}: object(oid: "{oid}") {{ ... on Blob {{ text }} }}' for k, oid in enumerate(chunk))
+        proc = gh("api", "graphql", "-f", f'query=query {{ repository(owner: "{owner}", name: "{name}") {{ {body} }} }}')
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr.strip()[-300:] or "gh api failed")
+        data = json.loads(proc.stdout)["data"]["repository"]
+        for k, oid in enumerate(chunk):
+            record = _json((data.get(f"p{k}") or {}).get("text"))
+            _PR_JSON[oid] = record if isinstance(record, dict) else {}
+    return {n: _PR_JSON.get(oid) or {} for n, oid in ids.items()}
+
+
+def pr_agent(records: dict[int, dict], sweeps: list[dict], now: float | None = None) -> dict:
+    """What the PR agent did, for its strip and drawer: its mode, its log over every pull request (newest
+    first), today's counts and cost. sweeps: the orchestrator's records, newest first; they say the mode."""
+    now = time.time() if now is None else now
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - PR_LOG_DAYS * 86400))
+    today = time.strftime("%Y-%m-%d", time.gmtime(now))
+    log = []
+    for number, record in records.items():
+        for entry in record.get("log") or earlier_log(record):
+            if isinstance(entry, dict) and str(entry.get("ts") or "") >= since:
+                log.append({**entry, "pr": number, "title": record.get("title") or "", "url": record.get("url")})
+    log.sort(key=lambda e: e["ts"], reverse=True)
+    mine = [e for e in log if e["ts"].startswith(today)]
+    count = lambda action: sum(e.get("action") == action for e in mine)
+    return {"mode": next((s["pr_mode"] for s in sweeps if s.get("pr_mode")), None),
+            "log": log[:PR_LOG_KEEP], "last": log[0]["ts"] if log else None, "known": len(records),
+            "today": {"reviews": count("reviewed"), "merged": count("merged"), "held": count("held"),
+                      "spent_usd": round(sum(float(e.get("spent_usd") or 0) for e in mine), 2)}}
+
+
+def earlier_log(record: dict) -> list[dict]:
+    """A record from before the agent kept a log: what its fields still say, as log entries."""
+    review, head = record.get("review") or {}, (record.get("reviewed_head") or "")[:7]
+    out = []
+    if record.get("requested_at") and record.get("requested_head"):
+        out.append({"ts": record["requested_at"], "action": "requested", "head": record["requested_head"][:7],
+                    "why": "Review angefordert", "run_url": None})
+    if record.get("reviewed_at"):
+        out.append({"ts": record["reviewed_at"], "action": "reviewed", "head": head, "run_url": None,
+                    "why": f"Runde {record.get('rounds') or 1}: {review.get('verdict') or '?'}, "
+                           f"{len(review.get('blocking') or [])} blockierend, {len(review.get('needs_human') or [])} für dich",
+                    "verdict": review.get("verdict"), "round": record.get("rounds") or 1})
+    if record.get("merged_at"):
+        out.append({"ts": record["merged_at"], "action": "merged", "head": (record.get("merged_head") or "")[:7],
+                    "why": "gemergt", "run_url": None})
+    return sorted(out, key=lambda e: e["ts"])
+
+
+def pr_drawer(files: dict, dirs: dict) -> dict:
+    """One pull request as the PR agent sees it (/api/pr): its record, every round's review (newest first), the
+    reviewer's sessions."""
+    record = _json(files.get("pr.json")) or {}
+    heads = {e.get("round"): e for e in record.get("log") or [] if isinstance(e, dict) and e.get("action") == "reviewed"}
+    texts = {int(m.group(1)): t for n, t in (dirs.get("reviews") or {}).items() if (m := re.fullmatch(r"r(\d+)\.md", n))}
+    if files.get("review.md"):
+        texts[int(record.get("rounds") or len(texts) + 1)] = files["review.md"]
+    rounds = []
+    for n in sorted(texts, reverse=True):
+        found = _front_matter(texts[n])
+        found = found if isinstance(found, dict) else {}
+        summary = texts[n].split("---", 2)[2].strip() if texts[n].startswith("---") and texts[n].count("---") >= 2 else texts[n]
+        seen = heads.get(n) or {}
+        rounds.append({"round": n, "head": seen.get("head") or "", "ts": seen.get("ts"), "spent_usd": seen.get("spent_usd"),
+                       "run_url": seen.get("run_url"), "verdict": found.get("verdict") or seen.get("verdict") or "",
+                       "blocking": found.get("blocking") or [], "needs_human": found.get("needs_human") or [],
+                       "minor": found.get("minor") or [], "summary": summary[:20000]})
+    return {"record": record, "rounds": rounds, "runs": agent_runs(files, dirs, ("pr_reviewer",))}
+
+
+def start_review(repo: str, number: int, head: str | None, record: dict) -> dict:
+    """Start the project's factory.yml with input pr=N: the PR agent reviews that pull request now."""
+    if repo in _NO_PR_INPUT:
+        return {"error": "Die factory.yml des Projekts kennt die Eingabe pr noch nicht."}
+    if project_paused(repo):
+        return {"error": "Das Projekt ist angehalten; „Fortsetzen“ über dem Fließband schaltet es wieder ein."}
+    if head and record.get("reviewed_head") == head:
+        return {"error": f"Der Stand {head[:7]} ist schon geprüft; ein neues Review gibt es mit dem nächsten Push."}
+    asked = record.get("requested_at") or ""
+    if head and record.get("requested_head") == head and asked >= time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 45 * 60)):
+        return {"error": f"Das Review von {head[:7]} ist schon angefordert; es erscheint, sobald sein Lauf fertig ist."}
+    proc = gh("workflow", "run", keepalive.WORKFLOW, "--repo", repo, "-f", f"pr={number}", retry="unsent")
+    if proc.returncode != 0:
+        if "nexpected input" in proc.stderr:
+            _NO_PR_INPUT.add(repo)
+            return {"error": "Die factory.yml des Projekts kennt die Eingabe pr noch nicht."}
+        return {"error": proc.stderr.strip()[-300:] or "gh workflow run failed"}
+    return {"ok": True, "message": f"Das Review von PR #{number} ist angestoßen; sein Lauf erscheint in etwa einer Minute."}
+
+
 def ci_station(card: dict, ci: dict | None) -> dict:
     """The project's CI as the last station of a ticket: what GitHub ran on its pull request."""
     station = {"id": "ci", "title": "CI des Projekts", "runs": [], "cost": 0.0, "seconds": 0.0, "checks": [], "summary": ""}
@@ -827,12 +943,19 @@ def github_cards(repo: str, branch: str, extra: dict | None = None) -> list[dict
     owner, name = repo.split("/", 1)
     proc = gh("api", "graphql", "-f", f"query={QUERY}", "-F", f"owner={owner}", "-F", f"name={name}",
               "-F", f"tree={branch}:tickets", "-F", f"sweeps={branch}:orchestrator/sweeps",
-              "-F", f"backlog={branch}:orchestrator/backlog")
+              "-F", f"backlog={branch}:orchestrator/backlog", "-F", f"prs={branch}:prs")
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip()[-300:] or "gh api failed")
     data = json.loads(proc.stdout)["data"]["repository"]
     if extra is not None:
         extra["orchestrator"] = orchestration(data.get("sweeps"))
+        try:
+            records = pr_records(repo, pr_json_ids(data.get("prs")))
+        except Exception as exc:   # the board still shows the tickets when the PR agent's records cannot be read
+            print(f"[board] {repo}: PR records: {exc}", flush=True)
+            records = {}
+        extra["orchestrator"]["pr_agent"] = {**pr_agent(records, extra["orchestrator"]["sweeps"]),
+                                             "can_review": repo not in _NO_PR_INPUT}
         extra["orchestrator"]["backlog_runs"] = sorted((e["name"] for e in (data.get("backlog") or {}).get("entries") or []),
                                                        reverse=True)
     issues = {i["number"]: {"title": i["title"], "url": i["url"], "labels": [n["name"] for n in i["labels"]["nodes"]]}
@@ -1084,8 +1207,9 @@ def board(repos: list[str], local: list[str], branch: str, pending: dict | None 
             p["paused"] = project_paused(p["repo"])
             # What the newest sweep found out; a project the orchestrator has not looked at yet says nothing.
             p["no_ci"] = without_ci((orchestrators.get(p["repo"]) or {}).get("sweeps") or [])
-            p["orchestrator"] = {**(orchestrators.get(p["repo"]) or {"sweeps": [], "backlog_runs": []}),
-                                 "kicked": seen.get("kicked") or None, "can_kick": not seen.get("unsupported"),
+            found = dict(orchestrators.get(p["repo"]) or {"sweeps": [], "backlog_runs": []})
+            p["pr_agent"] = found.pop("pr_agent", None) or {**pr_agent({}, found["sweeps"]), "can_review": p["repo"] not in _NO_PR_INPUT}
+            p["orchestrator"] = {**found, "kicked": seen.get("kicked") or None, "can_kick": not seen.get("unsupported"),
                                  "every_minutes": keepalive.MINUTES}
             p["stale"] = p["repo"] in stale
             p["prs"] = open_prs(p["orchestrator"]["sweeps"])
@@ -1565,6 +1689,19 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
                     self.send_error(404)
                 except Exception as exc:
                     self._send(json.dumps({"error": str(exc)[:300]}).encode(), "application/json")
+            elif url.path == "/api/pr":   # one pull request of the PR agent: its reviews and the reviewer's sessions
+                query = parse_qs(url.query)
+                try:
+                    kind, _, repo = query["source"][0].partition(":")
+                    number = query["number"][0]
+                    if kind != "gh" or repo not in repos or not number.isdigit():
+                        raise KeyError(number)
+                    files, dirs = github_state_files(repo, branch, f"prs/{int(number)}")
+                    self._send(json.dumps(pr_drawer(files, dirs)).encode(), "application/json")
+                except (KeyError, IndexError):
+                    self.send_error(404)
+                except Exception as exc:
+                    self._send(json.dumps({"error": str(exc)[:300]}).encode(), "application/json")
             elif url.path == "/api/settings":
                 self._json(lambda: settings.state(repos))
             elif url.path == "/api/settings/project":
@@ -1683,6 +1820,21 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
                     snap.stale()
                     return {"ok": True, "message": "Der Orchestrator ist angestoßen; sein Lauf erscheint in etwa einer Minute."}
                 self._json(run_now)
+            elif url.path == "/api/pr-review":
+                def review_now():
+                    kind, _, repo = str(body.get("source") or "").partition(":")
+                    number = str(body.get("number") or "")
+                    if kind != "gh" or repo not in repos or not number.isdigit():
+                        return {"error": "Nur Pull Requests von Projekten auf GitHub bekommen ein Review."}
+                    pr = _gh_json("api", f"repos/{repo}/pulls/{int(number)}") or {}
+                    if pr.get("state") != "open":
+                        return {"error": f"PR #{number} ist nicht mehr offen."}
+                    files, _ = github_state_files(repo, branch, f"prs/{int(number)}")
+                    result = start_review(repo, int(number), (pr.get("head") or {}).get("sha"), _json(files.get("pr.json")) or {})
+                    if result.get("ok"):
+                        snap.stale()
+                    return result
+                self._json(review_now)
             elif url.path == "/api/restart":
                 def again():
                     kind, _, repo = str(body.get("source") or "").partition(":")

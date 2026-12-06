@@ -344,3 +344,95 @@ def test_a_review_is_posted_kept_and_followed_by_the_merge(product, tmp_path):
     assert (Path(ctx.store.tickets_dir()).parent / "prs" / "7" / "rules.md").exists()
     assert not (product.work / "pr-7").exists()                            # the worktree is gone again
     assert pragent.run(ctx, 7) == "already reviewed"                       # merged pull request stays merged
+
+
+# ---- the agent's own log (pr.json "log"), which the board shows ------------------------------
+
+def log_of(tmp_path, number):
+    return pragent.load(tmp_path / "state" / "prs" / str(number)).get("log") or []
+
+
+def test_a_requested_review_is_logged_with_how_it_started_and_the_run(tmp_path, monkeypatch):
+    for k, v in {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": "99"}.items():
+        monkeypatch.setenv(k, v)
+    pragent.sweep(sweep_ctx(tmp_path, Host([pr(7)])), [])
+    [entry] = log_of(tmp_path, 7)
+    assert entry["action"] == "requested" and entry["head"] == "aaaaaaa" and "Review-Lauf gestartet" in entry["why"]
+    assert entry["run_url"] == f"https://github.com/{REPO}/actions/runs/99" and entry["ts"]
+
+
+def test_an_inline_review_logs_the_request_before_the_verdict(tmp_path):
+    host = Host([pr(7)], dispatch_error="Unexpected inputs provided: pr")
+    ctx = sweep_ctx(tmp_path, host)
+
+    def review_now(n):   # what review() writes, without an agent
+        d = pragent.pr_dir(ctx.store, n)
+        pragent.store_record(d, pragent.note(pragent.load(d), "reviewed", "a" * 40, "Runde 1: approve", verdict="approve"))
+    pragent.sweep(ctx, [], review_now=review_now)
+    assert [e["action"] for e in log_of(tmp_path, 7)] == ["requested", "reviewed"]
+
+
+def test_merges_holds_and_dry_runs_are_logged_once_each(tmp_path):
+    p = pr(7)
+    host = Host([p], checks={"ci": "red"})
+    ctx = sweep_ctx(tmp_path, host)
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p))
+    pragent.sweep(ctx, [])
+    pragent.sweep(ctx, [])                                                  # same reason: no second entry
+    host.checks = {"ci": "green"}
+    pragent.sweep(ctx, [])
+    log = log_of(tmp_path, 7)
+    assert [e["action"] for e in log] == ["held", "merged"] and "rote Checks" in log[0]["why"]
+    assert "gemergt" in log[1]["why"] and log[1]["head"] == "aaaaaaa"
+
+    dry = tmp_path / "dry"
+    dry.mkdir()
+    ctx = sweep_ctx(dry, Host([p]), dry_run=True)
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p))
+    pragent.sweep(ctx, [])
+    pragent.sweep(ctx, [])
+    assert [e["action"] for e in log_of(dry, 7)] == ["would_merge"]
+
+
+def test_a_review_waiting_for_the_budget_is_logged_once_per_head(tmp_path, monkeypatch):
+    monkeypatch.setattr(pragent, "budget_reason", lambda ctx: "das Tagesbudget ist verbraucht")
+    ctx = sweep_ctx(tmp_path, Host([pr(7), pr(8, sha="c" * 40)]))
+    pragent.sweep(ctx, [])
+    pragent.sweep(ctx, [])
+    assert [e["action"] for e in log_of(tmp_path, 7)] == ["budget"] and [e["action"] for e in log_of(tmp_path, 8)] == ["budget"]
+    ctx.host.pulls[7] = pr(7, sha="b" * 40)                                 # a new head waits again
+    pragent.sweep(ctx, [])
+    assert [e["head"] for e in log_of(tmp_path, 7)] == ["aaaaaaa", "bbbbbbb"]
+    assert pragent.run(ctx, 8) == "budget" and len(log_of(tmp_path, 8)) == 1
+
+
+def test_the_log_keeps_the_newest_entries():
+    record = {}
+    for i in range(pragent.LOG_KEEP + 5):
+        pragent.note(record, "held", "a" * 40, f"reason {i}")
+    assert len(record["log"]) == pragent.LOG_KEEP and record["log"][-1]["why"] == f"reason {pragent.LOG_KEEP + 4}"
+
+
+def test_a_second_round_keeps_the_first_review_and_logs_its_verdict(product, tmp_path):
+    repo = product.repo
+    sh(repo, "git", "checkout", "-qb", "feature")
+    heads = []
+    for text in ("print('hi')\n", "print('hello')\n"):
+        (repo / "app.py").write_text(text)
+        sh(repo, "git", "-c", "user.name=t", "-c", "user.email=t@e", "add", "-A")
+        sh(repo, "git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "app")
+        heads.append(sh(repo, "git", "rev-parse", "HEAD"))
+    sh(repo, "git", "checkout", "-q", "main")
+    host = Host([pr(7, sha=heads[0])])
+    ctx = sweep_ctx(tmp_path, host, mode="review")
+    ctx.repo, ctx.workdir, ctx.base_ref, ctx.profile = repo, product.work, "main", {}
+    product.work.mkdir(parents=True, exist_ok=True)
+    assert pragent.run(ctx, 7) == "reviewed"
+    folder = tmp_path / "state" / "prs" / "7"
+    first = (folder / "review.md").read_text()
+    host.pulls[7] = pr(7, sha=heads[1])
+    assert pragent.run(ctx, 7) == "reviewed"
+    assert (folder / "reviews" / "r1.md").read_text() == first
+    reviews = [e for e in log_of(tmp_path, 7) if e["action"] == "reviewed"]
+    assert [e["round"] for e in reviews] == [1, 2] and [e["head"] for e in reviews] == [heads[0][:7], heads[1][:7]]
+    assert reviews[0]["verdict"] == "approve" and reviews[0]["blocking"] == 0 and "spent_usd" in reviews[0]

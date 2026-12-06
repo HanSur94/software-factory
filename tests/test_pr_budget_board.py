@@ -110,5 +110,16 @@ def test_the_sweep_record_carries_the_cards_and_the_board_takes_the_newest(tmp_p
 def test_the_board_page_draws_them_without_stations():
     page = (ROOT / "factory" / "board.html").read_text()
     assert "function prCards(prs)" in page and "here.prs" in page and "Pull Requests beim PR-Agenten" in page
-    section = page[page.index("function prCards(prs)"):page.index("function orchHealth(o)")]
+    section = page[page.index("function prCards(prs)"):page.index("// ---- the PR agent: a strip")]
     assert "·" not in section and "innerHTML" not in section
+
+
+def test_the_pr_agent_has_a_strip_under_the_orchestrator_and_drawers_of_its_own():
+    page = (ROOT / "factory" / "board.html").read_text()
+    for name in ("function prAgentStrip(p)", "function prAgentPanel(p)", "function prPanel(p, n)", "function prDetail(p)"):
+        assert name in page
+    draw = page[page.index("function draw(columns)"):page.index("// The finished list.")]
+    assert draw.index("orchStrip(here)") < draw.index("prAgentStrip(here)")      # under the orchestrator's strip
+    assert "prCards(here.prs)" not in draw                                       # the cards are in its drawer now
+    agent = page[page.index("// ---- the PR agent: a strip"):page.index("function orchHealth(o)")]
+    assert "innerHTML" not in agent and "/api/pr?source=" in agent and "/api/pr-review" in agent

@@ -187,7 +187,7 @@ def cmd_orchestrate(args) -> int:
     started_at = time.time()
     done = orchestrator.sweep(ctx, lambda n: make_ctx(SimpleNamespace(repo=args.repo, issue=n, budget=None), local=False))
     _output(**{k: ",".join(str(x) for x in done[k]) for k in ("restarted", "ci", "conflicts", "started", "left")})
-    helpers = {}
+    helpers = {"pr_mode": pragent.settings(ctx.cfg)["mode"]}   # the board shows the PR agent as on or off
     if pragent.settings(ctx.cfg)["mode"] != "off":
         try:   # every open pull request: a review for each new head, a merge for each that passes
             prs = pragent.sweep(ctx, done["decisions"], review_now=lambda n: pragent.run(ctx, n))
