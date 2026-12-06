@@ -1324,6 +1324,13 @@ STATIC = {"/theme.css": "text/css; charset=utf-8", "/theme.js": "text/javascript
           "/views.css": "text/css; charset=utf-8", "/views.js": "text/javascript; charset=utf-8"}   # the line views of the board
 
 
+def static(path: str) -> bytes:
+    """One of the pages' shared files. theme.js starts with the texts of every language (factory/i18n.py)."""
+    from . import i18n
+    body = (ROOT / "factory" / path[1:]).read_bytes()
+    return i18n.script().encode() + body if path == "/theme.js" else body
+
+
 # What only the open ticket's drawer reads. The board sends it for one ticket at a time (/api/card):
 # for every ticket at once it is most of the answer, and the page asks for that answer every few seconds.
 DRAWER_ONLY = ("activity", "timeline", "review", "acceptance", "mandate", "tasks", "failures", "notes", "run_urls")
@@ -1571,7 +1578,7 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
             elif url.path in ("/", "/index.html") or url.path.startswith("/p/"):   # overview and one board per project
                 self._send(page(), "text/html; charset=utf-8")
             elif url.path in STATIC:
-                self._send((ROOT / "factory" / url.path[1:]).read_bytes(), STATIC[url.path])
+                self._send(static(url.path), STATIC[url.path])
             elif url.path == "/settings":
                 html = (ROOT / "factory" / "settings.html").read_text().replace("__TOKEN__", token)
                 self._send(html.encode(), "text/html; charset=utf-8")

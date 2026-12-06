@@ -502,6 +502,7 @@ Noch offen gegenüber der Spezifikation:
 - Ein automatischer Merge durch den Job-Token löst keine weiteren Workflows aus und wird nicht als menschliches Urteil gezählt.
 - Der Richter spielt Szenarien über die Kommandozeile durch. Für Spiele (Messwerte, zerlegte Screenshots) fehlt die Umsetzung.
 - Pull Requests, die der Job-Token öffnet, lösen keine anderen Workflows aus. Ein Projekt mit Pflicht-Checks auf Pull Requests braucht dafür einen eigenen Token.
+- Englisch spricht bisher nur die Rechner-Seite (Schalter oben rechts, neben Hell und Dunkel). Board, Einstellungen und die Kommentare der Factory sind auf Deutsch. Die Texte der übersetzten Seite stehen in `factory/i18n/`, eine Datei je Sprache.
 
 ## Lizenz
 

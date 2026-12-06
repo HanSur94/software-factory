@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" data-i18n>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Software Factory · Rechner</title>
+<title>Software Factory</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap">
@@ -118,44 +118,47 @@
 <body>
 <header class="appbar">
   <div class="brand"><span class="logo">SF</span><span class="word">SOFTWARE_FACTORY</span></div>
-  <nav class="tabs"><a href="/">Board</a><a href="/machine" aria-current="page">Rechner</a><a href="/settings">Einstellungen</a></nav>
+  <nav class="tabs"><a href="/" data-i18n="nav.board"></a><a href="/machine" aria-current="page" data-i18n="nav.machine"></a><a href="/settings" data-i18n="nav.settings"></a></nav>
   <div class="spacer"></div>
-  <div class="status" id="meta">lädt …</div>
+  <div class="status" id="meta" data-i18n="machine.loading"></div>
 </header>
 <main>
   <div class="head">
     <div>
-      <h1>Rechner</h1>
-      <p>Was dieser Rechner für die Factory leistet und welcher Runner wie viel davon braucht. Speicher heißt hier, was das System einem Prozess anrechnet, wie in der Aktivitätsanzeige.</p>
+      <h1 data-i18n="machine.h1"></h1>
+      <p data-i18n="machine.intro"></p>
     </div>
-    <div class="live"><span id="tick">–</span><button type="button" class="btn" id="pause" aria-pressed="false">Anhalten</button></div>
+    <div class="live"><span id="tick">–</span><button type="button" class="btn" id="pause" aria-pressed="false"></button></div>
   </div>
   <div id="alerts" role="status" aria-live="polite"></div>
   <div class="tiles" id="tiles"></div>
   <section class="box" aria-labelledby="h-runners">
-    <h2 id="h-runners">Runner <span class="n" id="n-runners"></span></h2>
-    <p class="explain">Je Runner der Job, den er gerade fährt, und alles, was dieser Job gestartet hat. CPU-Last in Prozent des ganzen Rechners, Platte laut du (geklonte Ordner zählen doppelt). Zeile öffnen für die größten Prozesse.</p>
-    <div class="cols" aria-hidden="true"><span>Runner · Job</span><span>CPU-Last</span><span>Speicher</span><span style="text-align:right">Platte</span><span>60 min CPU</span></div>
+    <h2 id="h-runners"><span data-i18n="machine.runners.title"></span> <span class="n" id="n-runners"></span></h2>
+    <p class="explain" data-i18n="machine.runners.explain"></p>
+    <div class="cols" aria-hidden="true"><span data-i18n="machine.col.runner"></span><span data-i18n="machine.cpu"></span><span data-i18n="machine.mem"></span><span style="text-align:right" data-i18n="machine.disk"></span><span data-i18n="machine.col.spark"></span></div>
     <div id="runners"></div>
   </section>
   <section class="box" aria-labelledby="h-orphans">
-    <h2 id="h-orphans">Verwaiste Prozesse <span class="n" id="n-orphans"></span></h2>
-    <p class="explain">Schwere Prozesse und Agents im Ordner eines Runners, die zu keinem laufenden Job mehr gehören, etwa ein Editor oder eine Engine, deren Skript schon endete. Sie halten Speicher fest.</p>
+    <h2 id="h-orphans"><span data-i18n="machine.orphans.title"></span> <span class="n" id="n-orphans"></span></h2>
+    <p class="explain" data-i18n="machine.orphans.explain"></p>
     <div class="list" id="orphans"></div>
   </section>
   <section class="box" aria-labelledby="h-history">
-    <h2 id="h-history">Letzte Stunde</h2>
+    <h2 id="h-history" data-i18n="machine.history.title"></h2>
     <p class="explain" id="history-text"></p>
     <div class="charts" id="charts"></div>
   </section>
 </main>
 <script>
 const TOKEN = "__TOKEN__";
+// Every text of this page is in factory/i18n/<language>.json; theme.js has them (window.sfI18n).
+const I18N = window.sfI18n, txt = I18N.t, txtn = I18N.tn;
+I18N.apply(); document.title = txt("machine.title");
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const de = (x, d = 1) => Number(x).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
-const gb = b => de((b || 0) / 1e9, (b || 0) >= 1e10 ? 0 : 1) + " GB";       // disk: decimal, as Finder counts
-const mgb = b => de((b || 0) / 2 ** 30, (b || 0) >= 10 * 2 ** 30 ? 0 : 1) + " GB";   // memory: binary, as macOS counts RAM
-const cores = pct => de((pct || 0) / 100, 1);
+const num = (x, d = 1) => Number(x).toLocaleString(I18N.locale(), { minimumFractionDigits: d, maximumFractionDigits: d });
+const gb = b => num((b || 0) / 1e9, (b || 0) >= 1e10 ? 0 : 1) + " GB";       // disk: decimal, as Finder counts
+const mgb = b => num((b || 0) / 2 ** 30, (b || 0) >= 10 * 2 ** 30 ? 0 : 1) + " GB";   // memory: binary, as macOS counts RAM
+const cores = pct => num((pct || 0) / 100, 1);
 // CPU load as a share of the whole machine: 100 % = every core busy.
 let CORES = 1;
 const cpuPct = pct => Math.round((pct || 0) / CORES) + " %";
@@ -167,6 +170,8 @@ const ICON = {
   ok: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 let data = null, paused = false, open = new Set(), timer = null;
+// What a runner's job is, in words: the server names the kind, the page has the word for it.
+const kind = job => I18N.has("machine.kind." + (job.kind || "project")) ? txt("machine.kind." + (job.kind || "project")) : job.label;
 
 function tone(ratio, warn, bad) { return ratio >= bad ? "bad" : ratio >= warn ? "warn" : ""; }
 
@@ -193,7 +198,7 @@ function spark(values, cls, max, color, history, name, fmt) {
 
 // One tooltip for every plot: a line at the pointer, the time and each series' value there.
 const tip = (() => { const t = document.createElement("div"); t.className = "ptip"; t.setAttribute("role", "status"); t.hidden = true; document.body.append(t); return t; })();
-const gb1 = v => de(v, 1) + " GB";
+const gb1 = v => num(v, 1) + " GB";
 function hover(svg, history, series, width) {
   if (!history || history.length < 2) return;
   const cursor = document.createElementNS(SVGNS, "line"); cursor.setAttribute("y1", 0); cursor.setAttribute("y2", 1000);
@@ -202,7 +207,7 @@ function hover(svg, history, series, width) {
     const r = svg.getBoundingClientRect(), f = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width));
     const i = Math.round(f * (history.length - 1)), x = i / (history.length - 1) * width;
     cursor.setAttribute("x1", x); cursor.setAttribute("x2", x); cursor.style.display = "";
-    tip.replaceChildren(el("b", null, new Date(history[i].t * 1000).toLocaleTimeString("de-DE")));
+    tip.replaceChildren(el("b", null, new Date(history[i].t * 1000).toLocaleTimeString(I18N.locale())));
     for (const s of series) {
       const v = s.values[i]; if (v == null) continue;
       const row = el("span", "row"); row.style.setProperty("--c", s.color);
@@ -239,7 +244,7 @@ function chart(title, series, max, threshold, summary, history) {
   box.append(svg); hover(svg, history, series, 300);
   const legend = el("div", "legend");
   for (const s of series) { const l = el("span", s.dash ? "dash" : null, s.name); l.style.setProperty("--c", s.color); legend.append(l); }
-  if (threshold != null) { const l = el("span", "dash", "Warnschwelle"); l.style.setProperty("--c", "var(--bad)"); legend.append(l); }
+  if (threshold != null) { const l = el("span", "dash", txt("machine.legend.threshold")); l.style.setProperty("--c", "var(--bad)"); legend.append(l); }
   box.append(legend);
   return box;
 }
@@ -256,22 +261,22 @@ function renderTiles(d) {
   const n = d.now, h = d.history, m = n.mem || {}, c = n.cores;
   const tiles = document.getElementById("tiles"); tiles.replaceChildren();
   const busy = (n.cpu_used || 0) / 100;
-  tiles.append(tile("CPU-Last", Math.round(busy / c * 100) + " %", "", "", "",
+  tiles.append(tile(txt("machine.cpu"), Math.round(busy / c * 100) + " %", "", "", "",
     h.map(x => Math.min(100, (x.cpu || 0) / c)), 100, "var(--accent)", h, v => Math.round(v) + " %"));
   const swap = (m.swap || 0) / 2 ** 30;
-  tiles.append(tile("Speicher", mgb(m.used), "von " + mgb(m.total),
-    swap >= 0.5 ? `voll: ${de(swap, 1)} GB auf die Platte ausgelagert, das bremst` : "passt in den Arbeitsspeicher", swap >= 4 ? "bad" : swap >= 0.5 ? "warn" : "",
+  tiles.append(tile(txt("machine.mem"), mgb(m.used), txt("machine.of", { total: mgb(m.total) }),
+    swap >= 0.5 ? txt("machine.tile.mem.swap", { gb: swap }) : txt("machine.tile.mem.ok"), swap >= 4 ? "bad" : swap >= 0.5 ? "warn" : "",
     h.map(x => (x.mem + x.swap) / 2 ** 30), Math.max((m.total || 1) / 2 ** 30 * 1.5, ...h.map(x => (x.mem + x.swap) / 2 ** 30)), "var(--violet)", h));
   const free = ((n.disk || {}).free || 0) / 1e9;
-  tiles.append(tile("Platte frei", gb((n.disk || {}).free), "von " + gb((n.disk || {}).total),
-    free < 10 ? "Knapp: Tickets können warten" : free < 20 ? "Wird knapp" : "genug Platz", free < 10 ? "bad" : free < 20 ? "warn" : ""));
+  tiles.append(tile(txt("machine.tile.disk"), gb((n.disk || {}).free), txt("machine.of", { total: gb((n.disk || {}).total) }),
+    txt(free < 10 ? "machine.tile.disk.bad" : free < 20 ? "machine.tile.disk.warn" : "machine.tile.disk.ok"), free < 10 ? "bad" : free < 20 ? "warn" : ""));
 }
 
 function renderRunners(d) {
   const box = document.getElementById("runners"); box.replaceChildren();
   const total = d.now.mem.total || 1, capacity = d.now.cores * 100; CORES = d.now.cores || 1;
-  document.getElementById("n-runners").textContent = `${d.runners.filter(r => r.busy).length} von ${d.runners.length} beschäftigt`;
-  if (!d.runners.length) { box.append(el("p", "empty", "Auf diesem Rechner läuft kein selbst gehosteter GitHub-Runner.")); return; }
+  document.getElementById("n-runners").textContent = txt("machine.runners.busy", { busy: d.runners.filter(r => r.busy).length, total: d.runners.length });
+  if (!d.runners.length) { box.append(el("p", "empty", txt("machine.runners.none"))); return; }
   for (const r of d.runners) {
     const row = el("details", "runner"); row.open = open.has(r.name);
     row.addEventListener("toggle", () => { row.open ? open.add(r.name) : open.delete(r.name); });
@@ -281,23 +286,24 @@ function renderRunners(d) {
     const job = el("span", "job");
     if (r.job) {
       if (r.job.ticket && r.job.path) { const a = el("a", null, "#" + r.job.ticket); a.href = r.job.path; job.append(a, " "); }
-      job.append(r.job.step || r.job.label, ` · ${Math.round(r.job.minutes)} min`);
-      job.title = (r.job.title || "") + (r.job.title ? " · " : "") + r.job.label;
-    } else job.append("frei");
+      job.append(r.job.step || kind(r.job), ", " + txt("machine.minutes", { min: Math.round(r.job.minutes) }));
+      job.title = [r.job.title, kind(r.job)].filter(Boolean).join(", ");
+    } else job.append(txt("machine.job.free"));
     who.append(job); s.append(who);
     const cpu = el("div", "meter"); const cpuTone = tone(r.cpu / capacity, 0.35, 0.6);
     cpu.append(el("span", "v" + (cpuTone ? " " + cpuTone : ""), cpuPct(r.cpu)), bar(r.cpu / capacity, cpuTone)); s.append(cpu);
     const mem = el("div", "meter"); const memTone = tone(r.mem / total, 0.25, 0.4);
     mem.append(el("span", "v" + (memTone ? " " + memTone : ""), mgb(r.mem)), bar(r.mem / total, memTone)); s.append(mem);
     s.append(el("span", "num", r.disk ? gb(r.disk.bytes) : "–"));
-    const sc = el("div", "spark-cell"); sc.append(spark(d.history.map(x => (x.r[r.name] || [0])[0] / d.now.cores), "rspark", 100, "var(--accent)", d.history, "CPU-Last", v => Math.round(v) + " %")); s.append(sc);
-    s.setAttribute("aria-label", `${r.name}: ${r.job ? (r.job.ticket ? "Ticket " + r.job.ticket + ", " : "") + (r.job.step || r.job.label) : "frei"}, CPU-Last ${cpuPct(r.cpu)}, Speicher ${mgb(r.mem)}`);
+    const sc = el("div", "spark-cell"); sc.append(spark(d.history.map(x => (x.r[r.name] || [0])[0] / d.now.cores), "rspark", 100, "var(--accent)", d.history, txt("machine.cpu"), v => Math.round(v) + " %")); s.append(sc);
+    s.setAttribute("aria-label", txt("machine.runner.aria", { name: r.name, cpu: cpuPct(r.cpu), mem: mgb(r.mem),
+      job: r.job ? (r.job.ticket ? txt("machine.ticket", { n: r.job.ticket }) + ", " : "") + (r.job.step || kind(r.job)) : txt("machine.job.free") }));
     row.append(s);
     const det = el("div", "detail");
-    const t = el("table"); const head = el("tr"); ["Prozess", "PID", "CPU", "Speicher"].forEach((x, i) => head.append(el("th", i > 1 ? "r" : null, x))); t.append(head);
+    const t = el("table"); const head = el("tr"); [txt("machine.process"), "PID", "CPU", txt("machine.mem")].forEach((x, i) => head.append(el("th", i > 1 ? "r" : null, x))); t.append(head);
     for (const p of r.top) { const tr = el("tr"); tr.append(el("td", null, p.name), el("td", null, String(p.pid)), el("td", "r", cpuPct(p.cpu)), el("td", "r", mgb(p.mem))); t.append(tr); }
     det.append(t);
-    det.append(el("div", "meta", `${r.procs} Prozesse` + (r.loose ? `, davon ${r.loose} außerhalb des Jobs` : "") + ` · ${r.full}` + (r.repo ? ` · ${r.repo}` : "") + ` · ${r.folder}`));
+    det.append(el("div", "meta", [txtn("machine.procs", r.procs), r.loose ? txt("machine.procs.loose", { n: r.loose }) : "", r.full, r.repo, r.folder].filter(Boolean).join(", ")));
     row.append(det); box.append(row);
   }
   const o = d.now.outside;
@@ -305,13 +311,13 @@ function renderRunners(d) {
     const row = el("details", "runner"); row.open = open.has("_outside");
     row.addEventListener("toggle", () => { row.open ? open.add("_outside") : open.delete("_outside"); });
     const s = el("summary");
-    const who = el("div", "who"); const name = el("b"); name.append(el("span", "led"), "außerhalb"); who.append(name, el("span", "job", "System, Apps, Board"));
+    const who = el("div", "who"); const name = el("b"); name.append(el("span", "led"), txt("machine.outside")); who.append(name, el("span", "job", txt("machine.outside.what")));
     const cpu = el("div", "meter"); cpu.append(el("span", "v", cpuPct(o.cpu)), bar(o.cpu / capacity, "")); 
     s.append(who, cpu, el("span"), el("span"), el("span"));
-    s.setAttribute("aria-label", `Außerhalb der Runner: CPU-Last ${cpuPct(o.cpu)}`);
+    s.setAttribute("aria-label", txt("machine.outside.aria", { cpu: cpuPct(o.cpu) }));
     row.append(s);
     const det = el("div", "detail"); const t = el("table"); const head = el("tr");
-    ["Prozess", "PID", "CPU", "Speicher"].forEach((x, i) => head.append(el("th", i > 1 ? "r" : null, x))); t.append(head);
+    [txt("machine.process"), "PID", "CPU", txt("machine.mem")].forEach((x, i) => head.append(el("th", i > 1 ? "r" : null, x))); t.append(head);
     for (const p of o.top) { const tr = el("tr"); tr.append(el("td", null, p.name), el("td", null, String(p.pid)), el("td", "r", cpuPct(p.cpu)), el("td", "r", mgb(p.mem))); t.append(tr); }
     det.append(t); row.append(det); box.append(row);
   }
@@ -320,15 +326,15 @@ function renderRunners(d) {
 function renderOrphans(d) {
   const box = document.getElementById("orphans"); box.replaceChildren();
   const list = d.now.orphans || [];
-  document.getElementById("n-orphans").textContent = list.length ? String(list.length) : "keine";
-  if (!list.length) { box.append(el("p", "empty", "Keine. Jeder schwere Prozess gehört zu einem laufenden Job.")); return; }
+  document.getElementById("n-orphans").textContent = list.length ? String(list.length) : txt("machine.orphans.count.none");
+  if (!list.length) { box.append(el("p", "empty", txt("machine.orphans.none"))); return; }
   for (const o of list) {
     const it = el("div", "item"); const w = el("div", "what");
-    w.append(el("b", null, `${o.name} · ${o.runner}`));
-    w.append(el("div", "meta", `PID ${o.pid} · ${mgb(o.mem)} · läuft seit ${o.minutes} min` + (o.runner_busy ? " · der Runner fährt schon einen neuen Job" : " · der Runner ist frei")));
+    w.append(el("b", null, txt("machine.orphan.head", { name: o.name, runner: o.runner })));
+    w.append(el("div", "meta", txt("machine.orphan.meta", { pid: o.pid, mem: mgb(o.mem), min: o.minutes }) + ", " + txt(o.runner_busy ? "machine.orphan.busy" : "machine.orphan.idle")));
     w.append(el("div", "meta", o.cmd));
-    const btn = el("button", "btn kill", "Beenden"); btn.type = "button";
-    btn.setAttribute("aria-label", `${o.name} auf ${o.runner} beenden (PID ${o.pid})`);
+    const btn = el("button", "btn kill", txt("machine.kill")); btn.type = "button";
+    btn.setAttribute("aria-label", txt("machine.kill.aria", { name: o.name, runner: o.runner, pid: o.pid }));
     btn.onclick = () => askKill(o, btn);
     it.append(w, btn); box.append(it);
   }
@@ -345,21 +351,21 @@ function askKill(o, trigger) {
     document.body.append(dlg);
   }
   dlg._trigger = trigger; dlg.replaceChildren();
-  const h = el("h2", null, `${o.name} beenden?`); h.id = "kill-title";
-  const p = el("p", null, `PID ${o.pid} auf ${o.runner}, mit allem, was er gestartet hat. Er gehört zu keinem laufenden Job mehr; was er gerade schreibt, geht verloren. Das lässt sich nicht rückgängig machen.`); p.id = "kill-what";
+  const h = el("h2", null, txt("machine.kill.title", { name: o.name })); h.id = "kill-title";
+  const p = el("p", null, txt("machine.kill.what", { pid: o.pid, runner: o.runner })); p.id = "kill-what";
   const note = el("p", "note");
-  const keep = el("button", "btn", "Weiterlaufen lassen"); keep.type = "button"; keep.onclick = () => dlg.close();
-  const stop = el("button", "btn stop", "Beenden"); stop.type = "button";
+  const keep = el("button", "btn", txt("machine.kill.keep")); keep.type = "button"; keep.onclick = () => dlg.close();
+  const stop = el("button", "btn stop", txt("machine.kill")); stop.type = "button";
   stop.onclick = async () => {
-    dlg.dataset.busy = "1"; stop.disabled = keep.disabled = true; stop.textContent = "Beendet …"; note.className = "note"; note.textContent = "";
+    dlg.dataset.busy = "1"; stop.disabled = keep.disabled = true; stop.textContent = txt("machine.kill.busy"); note.className = "note"; note.textContent = "";
     try {
       const r = await fetch("/api/machine/kill", { method: "POST", headers: { "Content-Type": "application/json", "X-Factory-Token": TOKEN }, body: JSON.stringify({ pid: o.pid }) });
       const out = await r.json();
-      if (out.error) throw new Error(out.error);
+      if (out.error) throw new Error(out.key ? txt(out.key) : out.error);   // the server names its reason by key
       delete dlg.dataset.busy; dlg.close(); load();
     } catch (e) {
-      delete dlg.dataset.busy; stop.disabled = keep.disabled = false; stop.textContent = "Beenden";
-      note.className = "note bad"; note.textContent = e.message || "Das hat nicht geklappt.";
+      delete dlg.dataset.busy; stop.disabled = keep.disabled = false; stop.textContent = txt("machine.kill");
+      note.className = "note bad"; note.textContent = e.message || txt("machine.kill.failed");
     }
   };
   const row = el("div", "buttons"); row.append(keep, stop);
@@ -372,32 +378,32 @@ function renderHistory(d) {
   const loads = h.map(x => x.load / c), peak = Math.max(0, ...loads);
   const over = loads.filter(v => v >= d.warn_load).length;
   document.getElementById("history-text").textContent = h.length > 1
-    ? `Die letzten ${minutes} min. Mit der Maus über eine Grafik fahren für die Werte zu jedem Zeitpunkt.`
-    : "Der Verlauf füllt sich, solange das Board läuft.";
+    ? txt("machine.history.text", { min: minutes })
+    : txt("machine.history.empty");
   if (h.length < 2) return;
   const busy = h.map(x => Math.min(100, (x.cpu || 0) / c));
-  box.append(chart("CPU-Last (%)", [{ name: "CPU-Last", values: busy, color: "var(--accent)", fmt: v => Math.round(v) + " %" }],
-    100, null, `CPU-Last höchstens ${Math.round(Math.max(...busy))} %`, h));
+  box.append(chart(txt("machine.chart.cpu"), [{ name: txt("machine.cpu"), values: busy, color: "var(--accent)", fmt: v => Math.round(v) + " %" }],
+    100, null, txt("machine.chart.cpu.sum", { pct: Math.round(Math.max(...busy)) }), h));
   const total = (d.now.mem.total || 1) / 2 ** 30;
-  box.append(chart("Speicher (GB)", [{ name: "belegt", values: h.map(x => x.mem / 2 ** 30), color: "var(--violet)" },
-    { name: "auf Platte ausgelagert", values: h.map(x => x.swap / 2 ** 30), color: "var(--warn)", dash: true }],
-    Math.max(total, ...h.map(x => x.swap / 2 ** 30)) * 1.05, null, `Speicher belegt bis ${de(Math.max(...h.map(x => x.mem / 2 ** 30)), 1)} GB von ${de(total, 0)}`, h));
+  box.append(chart(txt("machine.chart.mem"), [{ name: txt("machine.series.used"), values: h.map(x => x.mem / 2 ** 30), color: "var(--violet)" },
+    { name: txt("machine.series.swap"), values: h.map(x => x.swap / 2 ** 30), color: "var(--warn)", dash: true }],
+    Math.max(total, ...h.map(x => x.swap / 2 ** 30)) * 1.05, null, txt("machine.chart.mem.sum", { peak: Math.max(...h.map(x => x.mem / 2 ** 30)), total }), h));
   const names = Object.keys(h[h.length - 1].r || {});
   const colors = ["var(--accent)", "var(--violet)", "var(--ok)", "var(--warn)", "var(--indigo)", "var(--text-2)"];
-  box.append(chart("Speicher je Runner (GB)", names.map((n, i) => ({ name: n, values: h.map(x => ((x.r[n] || [0, 0])[1]) / 2 ** 30), color: colors[i % colors.length] })),
-    Math.max(1, ...h.flatMap(x => Object.values(x.r).map(v => v[1] / 2 ** 30))) * 1.1, null, "Speicher je Runner", h));
+  box.append(chart(txt("machine.chart.runners"), names.map((n, i) => ({ name: n, values: h.map(x => ((x.r[n] || [0, 0])[1]) / 2 ** 30), color: colors[i % colors.length] })),
+    Math.max(1, ...h.flatMap(x => Object.values(x.r).map(v => v[1] / 2 ** 30))) * 1.1, null, txt("machine.chart.runners.sum"), h));
 }
 
 function render(d) {
   data = d;
   const alerts = document.getElementById("alerts"); alerts.replaceChildren();
-  const list = d.alerts.length ? d.alerts : [{ tone: "ok", text: "Alles im grünen Bereich." }];
-  for (const a of list) { const x = el("div", "alert " + a.tone); x.innerHTML = ICON[a.tone] || ICON.info; x.append(el("span", null, a.text)); alerts.append(x); }
+  const list = d.alerts.length ? d.alerts : [{ tone: "ok", key: "machine.alert.ok" }];
+  for (const a of list) { const x = el("div", "alert " + a.tone); x.innerHTML = ICON[a.tone] || ICON.info; x.append(el("span", null, a.key ? txt(a.key, a.values) : a.text)); alerts.append(x); }   // the server names an alert by key
   renderTiles(d); renderRunners(d); renderOrphans(d); renderHistory(d);
   const meta = document.getElementById("meta"); meta.replaceChildren();
   const busy = d.runners.filter(r => r.busy).length;
-  const l = el("span"); l.append(el("span", "led " + (d.alerts.some(a => a.tone === "bad") ? "bad" : busy ? "run" : "ok")), " ", el("b", null, `${busy}/${d.runners.length}`), " Runner aktiv"); meta.append(l);
-  document.getElementById("tick").textContent = "Stand " + new Date(d.now.t * 1000).toLocaleTimeString("de-DE");
+  const l = el("span"); l.append(el("span", "led " + (d.alerts.some(a => a.tone === "bad") ? "bad" : busy ? "run" : "ok")), " ", el("b", null, `${busy}/${d.runners.length}`), " " + txt("machine.meta.active")); meta.append(l);
+  document.getElementById("tick").textContent = txt("machine.tick", { time: new Date(d.now.t * 1000).toLocaleTimeString(I18N.locale()) });
 }
 
 async function load() {
@@ -409,17 +415,20 @@ async function load() {
   } catch (e) {
     // Usually the board is restarting (after an update) or stopped: say so, keep the last numbers, try again.
     const down = e instanceof TypeError;   // fetch could not reach the board at all
-    const since = data ? ` Die Zahlen unten sind von ${new Date(data.now.t * 1000).toLocaleTimeString("de-DE")}.` : "";
-    const text = down ? "Das Board ist gerade nicht erreichbar, vielleicht startet es neu. Neuer Versuch läuft von selbst." + since
-                      : "Der Rechner ließ sich gerade nicht lesen (" + (e.message || e) + "). Neuer Versuch läuft von selbst." + since;
+    const since = data ? " " + txt("machine.since", { time: new Date(data.now.t * 1000).toLocaleTimeString(I18N.locale()) }) : "";
+    const text = (down ? txt("machine.down") : txt("machine.unreadable", { why: e.message || e })) + since;
     document.getElementById("alerts").replaceChildren(Object.assign(el("div", "alert warn"), { textContent: text }));
   }
 }
 function schedule() { clearInterval(timer); if (!paused) timer = setInterval(() => { if (!document.hidden) load(); }, Math.max(3000, ((data && data.sample_s) || 10) * 1000)); }
+const pauseText = () => { document.getElementById("pause").textContent = txt(paused ? "machine.resume" : "machine.pause"); };
+pauseText();
 document.getElementById("pause").onclick = e => {
-  paused = !paused; e.currentTarget.textContent = paused ? "Weiter" : "Anhalten"; e.currentTarget.setAttribute("aria-pressed", String(paused));
+  paused = !paused; pauseText(); e.currentTarget.setAttribute("aria-pressed", String(paused));
   if (!paused) load(); schedule();
 };
+// The language switch (theme.js) changed the language: what this script drew is drawn again.
+addEventListener("sf-lang", () => { document.title = txt("machine.title"); pauseText(); if (data) render(data); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden && !paused) load(); });
 load().then(schedule);
 </script>

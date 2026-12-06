@@ -27,10 +27,14 @@ import time
 from collections import deque
 from pathlib import Path
 
+from . import i18n
+
 JOB = re.compile(r"-m factory ([a-z][\w-]*)(?:.*?--issue[ =](\d+))?")
 CLAUDE = re.compile(r"(?:^|/)claude(?:\s|$)")
-KINDS = {"work": "Arbeit", "judge": "Richter", "deliver": "Auslieferung", "orchestrate": "Orchestrator",
-         "ci-result": "CI-Ergebnis", "human-outcome": "Entscheidung"}
+# The factory's own jobs. The page has a word for each in its language (machine.kind.<kind>); the German one
+# is the label everything else reads.
+KINDS = {kind: i18n.t("de", f"machine.kind.{kind}")
+         for kind in ("work", "judge", "deliver", "orchestrate", "ci-result", "human-outcome")}
 
 
 # ---- settings --------------------------------------------------------------------------------------------------
@@ -219,7 +223,7 @@ def snapshot(cfg: dict, prev: dict | None = None, rows: list[dict] | None = None
                 if m:
                     job = {"kind": m[1], "label": KINDS.get(m[1], m[1]), "ticket": int(m[2]) if m[2] else None}
                     break
-            job = {**(job or {"kind": "", "label": "Workflow des Projekts", "ticket": None}), "minutes": round(by[worker]["age_s"] / 60, 1)}
+            job = {**(job or {"kind": "", "label": i18n.t("de", "machine.kind.project"), "ticket": None}), "minutes": round(by[worker]["age_s"] / 60, 1)}
         runners.append({"name": short[infos[pid]["name"]], "full": infos[pid]["name"], "repo": infos[pid]["repo"],
                         "folder": str(folder), "busy": bool(worker), "job": job, "pids": pids})
     # Processes that left their runner's tree (an editor whose script ended) still belong to it by their folder.
@@ -285,31 +289,34 @@ def de(x: float, digits: int = 1) -> str:
 
 
 def alerts(sample: dict, cfg: dict) -> list[dict]:
-    """What needs a look, worst first. Every alert says it in words: color alone carries nothing."""
+    """What needs a look, worst first. Every alert says it in words: color alone carries nothing.
+
+    An alert is a key with its values (factory/i18n), so the page says it in its own language; `text` is the
+    German sentence, for everything that is not the page."""
     s, out = settings(cfg), []
+
+    def say(tone: str, key: str, **values) -> None:
+        out.append({"tone": tone, "key": key, "values": values, "text": i18n.t("de", key, **values)})
     cores, load = sample["cores"], (sample.get("load") or [0])[0]
     if load / cores >= s["warn_load"]:
         busy = sample.get("cpu_used", 0) / 100
         if busy >= cores * 0.85:
-            out.append({"tone": "bad", "text": f"Rechner überlastet: CPU-Last {round(busy / cores * 100)} %, "
-                                               f"{round(load)} Prozesse wollen gleichzeitig rechnen"})
+            say("bad", "machine.alert.overload", pct=round(busy / cores * 100), load=round(load))
         else:   # many waiting, few computing: they wait for memory (swap) or the disk, not for a core
-            out.append({"tone": "bad", "text": f"Rechner ausgebremst: {round(load)} Prozesse stauen sich vor {cores} Kernen. "
-                                               "Die meisten warten auf Arbeitsspeicher oder Platte, nicht auf die CPU."})
+            say("bad", "machine.alert.stalled", load=round(load), cores=cores)
     swap = (sample.get("mem") or {}).get("swap", 0) / 2**30
     if swap >= s["warn_swap_gb"]:
-        out.append({"tone": "bad", "text": f"Arbeitsspeicher voll: {de(swap)} GB liegen auf der Platte statt im RAM. "
-                                           "Das macht alle Runner langsam; weniger Runner gleichzeitig würden helfen."})
+        say("bad", "machine.alert.swap", gb=round(swap, 1))
     board = cfg.get("board") or {}
     free = (sample.get("disk") or {}).get("free", 0) / 1e9
     need = float((cfg.get("limits") or {}).get("min_free_disk_gb") or 0)
     if sample.get("disk") and need and free < need:
-        out.append({"tone": "bad", "text": f"Nur {free:.0f} GB frei: Tickets warten, bis {need:g} GB frei sind"})
+        say("bad", "machine.alert.disk.wait", free=round(free), need=int(need) if need == int(need) else need)
     elif sample.get("disk") and free < float(board.get("min_free_disk_gb") or 15):
-        out.append({"tone": "warn", "text": f"Nur {free:.0f} GB frei auf der Platte"})
+        say("warn", "machine.alert.disk.low", free=round(free))
     if sample["orphans"]:
         n = len(sample["orphans"])
-        out.append({"tone": "warn", "text": f"{n} verwaiste{'r' if n == 1 else ''} Prozess{'e' if n > 1 else ''} ohne Job"})
+        say("warn", "machine.alert.orphans." + ("one" if n == 1 else "other"), n=n)
     return out
 
 
@@ -451,7 +458,7 @@ class Monitor:
         got = self.sample(self.cfg_of(), self.last)
         match = next((o for o in got["orphans"] if o["pid"] == pid), None)
         if not match:
-            return {"error": "Der Prozess ist kein verwaister Prozess mehr (schon beendet oder wieder einem Job zugeordnet)."}
+            return {"error": i18n.t("de", "machine.kill.gone"), "key": "machine.kill.gone"}
         n = kill_tree(pid)
         self.tick()
         return {"ok": True, "killed": n, "name": match["name"]}
