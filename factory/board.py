@@ -25,7 +25,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 import yaml
 
-from . import cleanup, config, connect, floormap, flowlog, keepalive, machine, overview, projectci, runners, settings, usage, watch
+from . import boardversion, cleanup, config, connect, floormap, flowlog, keepalive, machine, overview, projectci, runners, settings, usage, watch
 from . import judge as judging
 from .config import ROOT
 
@@ -1287,7 +1287,8 @@ def resume_project(repo: str) -> dict:
         else ". Der Orchestrator kommt mit seinem nächsten geplanten Lauf.")}
 
 
-STATIC = {"/theme.css": "text/css; charset=utf-8", "/theme.js": "text/javascript; charset=utf-8",   # shared by both pages
+STATIC = {"/theme.css": "text/css; charset=utf-8", "/theme.js": "text/javascript; charset=utf-8",   # shared by all pages
+          "/version.js": "text/javascript; charset=utf-8",   # the app bar's note when the board runs old code
           "/views.css": "text/css; charset=utf-8", "/views.js": "text/javascript; charset=utf-8"}   # the line views of the board
 
 
@@ -1429,6 +1430,7 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
     # machine: the token is only readable by a page served from here, and the Host check stops DNS rebinding.
     token = _page_token()
     hosts = allowed_hosts(port, conf.get("hosts"))
+    version = boardversion.Version().start()   # the board's own commit, and how far the remote's main is ahead
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -1563,6 +1565,8 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
                 self._send(html.encode(), "text/html; charset=utf-8")
             elif url.path == "/api/live":
                 self._json(monitor.tickets)
+            elif url.path == "/api/version":
+                self._json(version.state)
             elif url.path in ("/api/project/pause", "/api/project/resume"):
                 def switch():
                     kind, _, repo = str(body.get("source") or "").partition(":")
@@ -1619,6 +1623,13 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
                     snap.stale()
                     return result
                 self._json(unlink)
+            elif url.path == "/api/update":   # fast-forward the board's checkout and restart on it
+                def update():
+                    try:
+                        return version.update()
+                    except boardversion.UpdateError as exc:
+                        return {"error": str(exc), "version": version.state(fresh=True)}
+                self._json(update)
             elif url.path == "/api/orchestrate":
                 def run_now():
                     kind, _, repo = str(body.get("source") or "").partition(":")

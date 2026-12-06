@@ -300,6 +300,17 @@ A small Kanban board shows all tickets by their state: intake, planning, impleme
 python3 -m factory board
 ```
 
+As a service that starts at login and comes back after a crash (macOS): `setup/install-board-service.sh`.
+
+**Keeping the board current.** Tickets always run with the factory's newest code (`run-ticket.yml@main`); the board runs the code it was started with. So it knows its own commit and looks at `origin/main` every five minutes. When it is behind, the bar of every page says so: "Board läuft auf `e702b46`, `main` ist 3 Commits weiter". "Aktualisieren und neu starten" takes the new code (`git merge --ff-only origin/main`) and restarts the board; the page reloads once it answers again. Only a clean checkout of `main` is touched. On another branch, with uncommitted changes or with commits of its own, the board names the reason and changes nothing.
+
+So run the board from its own clean clone of `main`, not from the checkout you develop the factory in:
+
+```bash
+git clone https://github.com/HanSur94/software-factory.git ~/software-factory-board
+~/software-factory-board/setup/install-board-service.sh
+```
+
 <p align="center"><img src="docs/assets/board-kanban-dark.webp" alt="The board with key figures, the tickets that need you and the production line as a Kanban" width="100%"></p>
 
 <table>
