@@ -221,6 +221,23 @@ overrides:
 
   Plätze und Geld begrenzen `limits.max_parallel_tickets` und `limits.daily_budget_usd` (Ausgaben aller Tickets eines UTC-Tages). Ein Ticket ohne Platz wartet mit dem Label `factory:queued`; jeder Lauf, der endet, startet das älteste wartende selbst, der Zeitplan ist nur das Netz darunter.
 
+## PR-Agent
+
+Ein unabhängiger Reviewer für jeden offenen Pull Request eines Projekts, auch für die, die nicht von der Factory kommen: deine, die von Mitarbeitenden, von Dependabot und Pull Requests der Factory, die deliver für dich liegen ließ. Er prüft jeden neuen Stand und merged im Modus `merge` den Pull Request, sobald das Review freigibt und die CI grün ist. Eingeschaltet je Projekt (Einstellungsseite, Abschnitt „PR-Agent“, oder im Profil):
+
+```yaml
+overrides:
+  pr_agent:
+    mode: merge          # off | review | merge
+    dry_run: false       # true: sagt nur „würde mergen“
+    authors: [owner, collaborators, bots, factory]
+```
+
+- **Regeln** liest er vom Basis-Branch, nie aus dem Pull Request; ein Pull Request kann die Regeln, nach denen er geprüft wird, also nicht lockern: `.factory/review.md`, je Bereich `.factory/review/*.md` mit `paths:` im Kopf, dazu `CLAUDE.md` und `AGENTS.md` der Wurzel und jedes geänderten Ordners.
+- **Review** (`stations/pr-reviewer.md`): ein frischer Agent, der nur liest, auf dem neuesten Commit. Ein blockierender Befund braucht die genaue Zeile, den zitierten Code, eine konkrete Eingabe, die ihn erreicht, und einen Blick auf Aufrufer und Schutzprüfungen; Stil und „was wäre wenn“ blockieren nie. Gesenkte Hürden (Tests gelöscht oder übersprungen, Grenzwerte gelockert, CI-Schritte entfernt) kommen unter `needs_human`: Das Review darf freigeben, gemergt wird aber nicht ohne dich. Er erscheint als GitHub-Review mit Kommentaren an den Zeilen, als Freigabe, wo GitHub es erlaubt. Mit `FACTORY_REVIEW_TOKEN` (Token einer zweiten Identität als Repository-Secret) zählen seine Freigaben und Änderungswünsche für den Branch-Schutz.
+- **Merge-Regeln** (feste Regeln, kein Modell): neuester Stand geprüft und freigegeben, kein `needs_human`, jeder Check grün (oder jeder aus `pr_agent.merge.required_checks`), wobei ein Commit ganz ohne Check nie grün ist, keine offene Diskussion (seine eigenen blockierenden Kommentare erledigt er, sobald ein späteres Review freigibt), kein Label `do-not-merge`, höchstens `max_changed_lines`, nichts unter `never_paths` (`.github/`, `.factory/`), kein Konflikt und `min_age_minutes` seit dem Review. Der Branch einer Person bleibt nach dem Merge stehen; ein so gemergtes Factory-Ticket endet, als hätte deliver es gemergt.
+- **Auslöser:** `factory.yml` des Projekts startet `review-pr.yml` bei jedem Push auf einen Pull Request aus demselben Repo und beim Kommentar `/factory review` des Besitzers. Der Orchestrator fordert für jeden noch nicht geprüften Stand ein Review an (höchstens `max_reviews_per_sweep` je Lauf; Läufe von Dependabot bekommen keine Secrets und kommen deshalb immer so) und merged, was die Regeln erfüllt, sobald die CI grün ist. Hat das `factory.yml` eines Projekts noch keine Eingabe `pr`, prüft der Orchestrator im eigenen Lauf. Zustand: `prs/N/` auf dem State-Branch; die Entscheidungen stehen im Orchestrator-Bereich des Boards.
+
 ## Ein Projekt anbinden
 
 Am einfachsten über die Web-Oberfläche: im Board oben rechts „+ Projekt verbinden" (oder `http://127.0.0.1:8787/settings#verbinden`).

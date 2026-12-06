@@ -2,3 +2,7 @@
 # Enthält nur, was von factory.yaml abweicht. Gilt für alle Projekte; ein Projekt
 # kann einzelne Werte in seinem Profil überschreiben. Was nur diesen Rechner betrifft
 # (die Projekte des Boards, die Maschinenüberwachung), steht in settings.local.yaml.
+
+# Der PR-Agent prüft und merged in allen Projekten (Wunsch des Besitzers, 2026-12-06).
+pr_agent:
+  mode: merge

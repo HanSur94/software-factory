@@ -198,6 +198,7 @@ def test_route_reads_capabilities(product, capsys):
     assert cli.main(["route", "--repo", str(product.repo)]) == 0
     out = capsys.readouterr().out
     assert 'work_runner=["ubuntu-latest"]' in out and "work_sandboxed=1" in out
+    assert "helper_install=@anthropic-ai/claude-code@" in out   # the sweep's cartographer needs the CLI too
     assert "work_install=@anthropic-ai/claude-code@" in out and "judge_install=@anthropic-ai/claude-code@" in out
 
 

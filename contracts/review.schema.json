@@ -3,23 +3,62 @@
   "title": "review/1",
   "description": "YAML front matter of review.md, written by the reviewer. The Markdown body is free text for the human.",
   "type": "object",
-  "required": ["schema", "verdict", "blocking", "minor"],
+  "required": [
+    "schema",
+    "verdict",
+    "blocking",
+    "minor"
+  ],
   "additionalProperties": false,
   "properties": {
-    "schema": { "const": "review/1" },
-    "verdict": { "enum": ["approve", "changes"] },
-    "blocking": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
-    "minor": { "type": "array", "items": { "$ref": "#/$defs/finding" } }
+    "schema": {
+      "const": "review/1"
+    },
+    "verdict": {
+      "enum": [
+        "approve",
+        "changes"
+      ]
+    },
+    "blocking": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "minor": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    },
+    "needs_human": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      },
+      "description": "Points only a person may decide (weakened tests or gates, a public contract changed). The PR agent never merges while one is open."
+    }
   },
   "$defs": {
     "finding": {
       "type": "object",
-      "required": ["text"],
+      "required": [
+        "text"
+      ],
       "additionalProperties": false,
       "properties": {
-        "file": { "type": "string" },
-        "line": { "type": "integer", "minimum": 1 },
-        "text": { "type": "string", "minLength": 1 }
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     }
   }

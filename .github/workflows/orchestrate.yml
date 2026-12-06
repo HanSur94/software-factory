@@ -13,11 +13,14 @@ on:
       base:
         type: string
         default: ''
-    # Only the backlog planner (backlog.enabled) calls a model in this workflow.
+    # The backlog planner, the cartographer and the PR agent (when it reviews in the sweep) call a model here.
     secrets:
       ANTHROPIC_API_KEY:
         required: false
       CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      # The PR agent's second identity (review-pr.yml); used when the sweep reviews a pull request itself.
+      FACTORY_REVIEW_TOKEN:
         required: false
 
 permissions: {}
@@ -52,6 +55,19 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           python-version: '3.12'
+      # The cartographer (map.enabled), the backlog planner (backlog.enabled) and the PR agent (when it reviews
+      # in the sweep) are agents. A GitHub-hosted runner has no agent CLI; without it the map is never drawn.
+      - id: route
+        if: runner.environment == 'github-hosted'
+        uses: HanSur94/software-factory@main
+        with:
+          command: route --repo .
+      - name: Agent CLIs
+        if: runner.environment == 'github-hosted' && steps.route.outputs.helper_install != ''
+        shell: bash
+        env:
+          PACKAGES: ${{ steps.route.outputs.helper_install }}
+        run: npm install --global --silent $PACKAGES
       - uses: HanSur94/software-factory@main
         with:
           command: orchestrate --repo .
@@ -61,3 +77,4 @@ jobs:
           FACTORY_CALLER_WORKFLOW: ${{ github.workflow_ref }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}
