@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import sh  # noqa: F401 - the product fixture
+from conftest import own_sleep, sh  # noqa: F401 - the product fixture
 from test_autonomy import comments, overrides, ticket_ctx
 
 from factory import aftermerge, board, cli, deliver, hosts, mergelock, orchestrator, pipeline
@@ -158,7 +158,7 @@ def test_a_ticket_waits_for_the_other_merge_and_is_tested_on_its_result(product,
             commit(product.repo, "other.md", "from ticket 2\n", "ticket 2")
             order.append("ticket 2 merged")
             mergelock.release(other, lock)
-    monkeypatch.setattr(mergelock.time, "sleep", the_other_ticket_merges)
+    own_sleep(monkeypatch, mergelock, the_other_ticket_merges)
     real = hosts.LocalHost.merge_pr
     monkeypatch.setattr(hosts.LocalHost, "merge_pr", lambda self, *a: order.append("ticket 1 merged") or real(self, *a))
 

@@ -18,6 +18,20 @@ agent_commands: [python3]
 """
 
 
+def own_sleep(monkeypatch, module, sleep):
+    """Replace time.sleep for this one module. time.sleep itself must stay as it is: subprocess waits for a command
+    that has a time limit by sleeping through it, in the calling thread, the more often the slower the machine. A
+    test that counted calls of the real time.sleep counted those too and failed on GitHub's runner only."""
+    import time
+
+    class Clock:
+        def __getattr__(self, name):
+            return getattr(time, name)
+    clock = Clock()
+    clock.sleep = sleep
+    monkeypatch.setattr(module, "time", clock)
+
+
 def sh(cwd, *args):
     return subprocess.run(args, cwd=cwd, text=True, capture_output=True, check=True).stdout.strip()
 

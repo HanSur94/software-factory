@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from conftest import sh
+from conftest import own_sleep, sh
 from factory import cli, plugins
 
 
@@ -24,7 +24,7 @@ def pack(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     waits = []
-    monkeypatch.setattr(plugins.time, "sleep", waits.append)
+    own_sleep(monkeypatch, plugins, waits.append)
 
     class Pack:
         pass

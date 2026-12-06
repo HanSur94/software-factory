@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from conftest import own_sleep
 from factory import board
 
 REPO = "acme/widget"
@@ -16,7 +17,7 @@ class Gh:
     def __init__(self, monkeypatch, *answers):
         self.answers, self.calls, self.waits = list(answers), [], []
         monkeypatch.setattr(board.subprocess, "run", self.run)
-        monkeypatch.setattr(board.time, "sleep", self.waits.append)
+        own_sleep(monkeypatch, board, self.waits.append)
 
     def run(self, argv, **kw):
         self.calls.append(argv)

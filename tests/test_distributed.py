@@ -21,6 +21,13 @@ from factory.state import BranchState
 from test_workers import use
 
 
+@pytest.fixture(autouse=True)
+def not_on_a_runner(monkeypatch):
+    """A test says itself where a job runs. On GitHub's own runner the real runner's name would get into the texts."""
+    for name in ("GITHUB_ACTIONS", "RUNNER_NAME", "RUNNER_ENVIRONMENT", "GITHUB_JOB"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def job(product):
     """A fresh job: nothing in memory, only the ticket's state."""
     return cli.make_ctx(Namespace(repo=str(product.repo), issue=1, issue_file=str(product.issue), budget=None), local=True)
