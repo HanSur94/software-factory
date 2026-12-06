@@ -14,12 +14,15 @@ ALWAYS_ALLOWED = ["Agent", "Task", "Skill", "TodoWrite"]
 FILE_TOOLS = ("Read", "Edit", "Write", "MultiEdit", "NotebookEdit")
 
 
-def shell_commands(tools: str, agent_commands: list[str]) -> list[str]:
-    return list(READ_ONLY_COMMANDS) + (list(agent_commands) if tools in ("write", "run") else [])
+def shell_commands(tools: str, agent_commands: list[str], extra_commands: list[str] = ()) -> list[str]:
+    """Project commands only for roles that may run them; the factory's helpers (a screenshot, a skill's search
+    script) for every role that was given them."""
+    return (list(READ_ONLY_COMMANDS) + (list(agent_commands) if tools in ("write", "run") else [])
+            + [c for c in extra_commands if c])
 
 
-def allowed_tools(tools: str, agent_commands: list[str], extra: list[str] = ()) -> list[str]:
-    return list(ALWAYS_ALLOWED) + [f"Bash({c}:*)" for c in [*shell_commands(tools, agent_commands), *extra]]
+def allowed_tools(tools: str, agent_commands: list[str], extra: list[str] = (), extra_commands: list[str] = ()) -> list[str]:
+    return list(ALWAYS_ALLOWED) + [f"Bash({c}:*)" for c in [*shell_commands(tools, agent_commands, extra_commands), *extra]]
 
 
 def rtk_settings(hook: str) -> str:
@@ -142,7 +145,7 @@ class Claude(Harness):
     command = "claude"
     package = "@anthropic-ai/claude-code"
     capabilities = frozenset({"budget_cap", "fallback_model", "effort", "tool_allowlist", "plugins", "skill_tool",
-                              "slash_commands", "cost", "subscription", "shell_hook"})
+                              "slash_commands", "cost", "subscription", "shell_hook", "mcp"})
     capabilities = capabilities | {"sandbox"}
     auth_env = frozenset({"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"})
     env_keep = frozenset({"CLAUDE_CONFIG_DIR"})
@@ -159,6 +162,8 @@ class Claude(Harness):
             cmd += ["--fallback-model", req.fallback]
         if s.get("setting_sources"):
             cmd += ["--setting-sources", s["setting_sources"]]
+        if req.mcp_config:   # only the role's servers; --strict-mcp-config keeps every other one out
+            cmd += ["--mcp-config", str(req.mcp_config)]
         if s.get("strict_mcp", True):
             cmd += ["--strict-mcp-config"]
         if run_settings(req):
@@ -171,11 +176,18 @@ class Claude(Harness):
             cmd += ["--permission-mode", "bypassPermissions"]
         else:
             cmd += ["--permission-mode", "acceptEdits", "--allowedTools",
-                    *allowed_tools(req.tools, req.agent_commands, req.rtk_allowed)]
+                    *allowed_tools(req.tools, req.agent_commands, req.rtk_allowed, req.extra_commands)]
+        if req.mcp_config:
+            # Without a sandbox --allowedTools is the last option above and takes these names too. With one, every
+            # tool is allowed, so the ones the role may not call are named as forbidden; that holds in both cases.
+            if not req.sandboxed:
+                cmd += req.mcp_allowed
+            if req.mcp_denied:
+                cmd += ["--disallowedTools", *req.mcp_denied]
         return cmd
 
     def shell_prefixes(self, req: Request) -> list[str]:
-        return shell_commands(req.tools, req.agent_commands)
+        return shell_commands(req.tools, req.agent_commands, req.extra_commands)
 
     def reader(self, cwd: Path | str = "") -> Stream:
         return Stream(cwd)

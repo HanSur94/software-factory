@@ -21,6 +21,7 @@ outputs:
   agent_version: { description: Version of the default agent CLI, value: "${{ steps.run.outputs.agent_version }}" }
   work_install: { description: npm packages the work job installs (agent CLIs), value: "${{ steps.run.outputs.work_install }}" }
   judge_install: { description: npm packages the judge job installs (agent CLIs), value: "${{ steps.run.outputs.judge_install }}" }
+  helper_install: { description: npm packages the orchestrator's sweep installs (cartographer and backlog planner), value: "${{ steps.run.outputs.helper_install }}" }
 
 runs:
   using: composite

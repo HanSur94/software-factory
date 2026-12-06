@@ -8,10 +8,15 @@ from __future__ import annotations
 
 import re
 
-from . import contracts
+from . import contracts, hosts
 from .context import Ctx
 
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+# How GitHub shows the review, in the words of the board's event list.
+POSTED_AS = {"APPROVE": "als Freigabe", "REQUEST_CHANGES": "als Änderungswunsch",
+             "COMMENT": "nur als Kommentar (ohne zweite Identität zählt das Review nicht)"}
 
 
 def diff_lines(patch: str | None) -> set[int]:
@@ -79,9 +84,14 @@ def post(ctx: Ctx, url: str) -> str:
     if st.get("review_posted") == head:
         return "already posted"
     review, summary = contracts.read_frontmatter(path, "review")
-    body = payload(review, summary, patches, head, st.get("round", 1))
+    # With a second identity an approving review is an approval. Without one GitHub takes only a comment from the
+    # author of the pull request, and the review says so instead of asking for what GitHub refuses.
+    second = hosts.review_identity()
+    body = payload(review, summary, patches, head, st.get("round", 1), approve=second)
+    if not second and body["event"] == "COMMENT":
+        body["body"] = hosts.comment_only(body["body"])
     event = host.post_review(url, body)
     st["review_posted"] = head
     ctx.emit("pipeline", "pipeline", outcome="review_posted",   # not station review: that is the reviewer's verdict
-             detail=f"{len(body['comments'])} an Zeilen, {event}")
+             detail=f"{len(body['comments'])} an Zeilen, {POSTED_AS.get(event, event)}")
     return "posted"

@@ -162,6 +162,31 @@ Dieselben Werte lassen sich in den Dateien ändern. Die häufigsten Handgriffe:
 
 Budget, Satisfaction-Schwelle und die Regel für das Scharfschalten sind Beispielwerte.
 
+### MCP-Server für einzelne Rollen
+
+Agents laufen ohne MCP-Server (`agent.strict_mcp`). Manche Werkzeuge gibt es nur als solchen, etwa Design-Dateien, die sich nur über ihre App lesen lassen. So ein Server lässt sich einzelnen Rollen geben. Alles daran ist freiwillig, und kein Ticket braucht es, um fertig zu werden.
+
+```yaml
+mcp:
+  pencil:
+    enabled: false                 # ein Projekt schaltet ihn ein: Einstellungsseite oder overrides im Profil
+    command: /Applications/Pen.app/Contents/Resources/app.asar.unpacked/out/mcp-server-darwin-arm64
+    args: ["--app", "desktop", "--agent", "claudeCodeCLI"]
+    tools: read                    # read: nur Werkzeuge, die nichts ändern; write: alle, für Rollen, die schreiben dürfen
+roles:
+  implementer:
+    mcp: [pencil, open_design]
+  reviewer:
+    mcp: [pencil]
+```
+
+- **Nur die Server der Rolle:** Ein Lauf bekommt eine Konfigurationsdatei mit den Servern, die seine Rolle nennt und die eingeschaltet sind. Andere Rollen sehen sie nicht, und Server, die auf dem Rechner eingerichtet sind, bleiben draußen.
+- **Nur die Werkzeuge, die die Rolle aufrufen darf:** Eine Rolle, die nur liest (Review), bekommt die Werkzeuge, die nichts ändern, egal was der Server erlaubt. Welche das sind, sagt der Server selbst (`readOnlyHint`); bei einem Server, der das nicht tut, nennst du sie unter `read_tools`.
+- **Ein Server, der ausfällt, bleibt weg:** Vor einem Lauf wird der Server kurz gestartet und nach seinen Werkzeugen gefragt. Fehlt das Programm auf dem Runner, startet es nicht oder antwortet es nicht, läuft der Lauf ohne ihn. Agent-Ereignis und Board sagen, welche Server ein Lauf hatte, welche wegblieben und warum, und welche Werkzeuge er aufgerufen hat.
+- **Wofür der Server da ist,** steht im Prompt der Rollen, die ihn haben (`note`).
+
+Zwei Server sind vorbereitet und ausgeschaltet: Pencil (`.pen`-Design-Dateien) und Open Design. Der Server von Pencil gehört zur Desktop-App: Er läuft auf einem Runner, auf dem die App installiert ist (dein eigener Mac), nicht auf einem GitHub-Runner. Der Server von Open Design (`od mcp`) braucht dessen laufenden Daemon; auf macOS ist `od` oft `/usr/bin/od`, trag dann den vollen Pfad ein, den die App zeigt. Design-Dateien, die der Runner lesen soll, gehören ins Repository des Projekts (zum Beispiel `design/*.pen`), und das Ticket nennt die Datei.
+
 ### Harnesses
 
 Eine Station braucht vom Agent nur: Prompt in einem Ordner ausführen, Ergebnis und Kosten melden. Was ein CLI dafür aufruft und ausgibt, steht in einem Adapter unter `factory/harness/`. Ein Adapter baut den Aufruf (`argv`), liest die Ausgabe Zeile für Zeile in neutrale Ereignisse (`text`, `tool`, `result`) und sagt in `capabilities`, was das CLI selbst kann: Budget-Grenze, Ersatzmodell, Effort, Befehls-Freigaben, Plugins, Skill-Tool, Kostenangabe. Zeitlimit, bereinigte Umgebung, Sitzungsprotokoll und Verträge bleiben in `agent.py` und gelten für jeden Adapter gleich.
@@ -171,6 +196,18 @@ Auf GitHub installiert jeder Job die CLIs der Harnesses, in denen seine Statione
 Ein Harness ohne Befehls-Freigaben läuft nur auf einem Sandbox-Runner (`FACTORY_SANDBOXED=1`); sonst hält die Station mit einer Meldung an. Welche Secrets ein Projekt braucht, ergibt sich aus den Harnesses, in denen seine Stationen laufen.
 
 Ein neuer Harness ist ein Modul neben `claude.py` und eine Zeile in `factory/harness/__init__.py`.
+
+### Skill-Pakete und Arbeit an Oberflächen
+
+Ein Skill-Paket ist ein Git-Repository, festgelegt auf einen Commit (`plugins.<name>.repo`, `ref`). Eine Station lädt nur die Pakete, deren Skills sie nennt (`roles.<rolle>.skills`, als `paket:skill`), und `roles.<rolle>.skill_when` sagt, wann der Agent einen Skill liest, denn jeder gelesene Skill kostet Kontext.
+
+- **Ein Paket in einem Ordner eines größeren Repositorys:** `path: plugins/frontend-design`. Nur dieser Ordner wird ausgecheckt und geladen.
+- **Ein Paket mit eigenen Skripten:** `commands`, mit `{dir}` für den Ordner des Pakets. Ein Lauf, der das Paket lädt und schreiben darf, darf sie starten; eine Rolle, die nur liest, arbeitet mit den Texten des Skills.
+- **Ein Paket, das ausgeschaltet ist oder sich nicht holen ließ,** fällt weg: Seine Skills werden nicht angeboten, das Ticket läuft ohne sie. `skills_offered` und `skills_used` im Agent-Ereignis und auf dem Board zeigen, was ein Lauf hatte.
+
+Zwei Pakete sind für Tickets, die eine Oberfläche ändern: `ui-ux-pro-max` (Stile, Paletten, Schriftpaare, Regeln für UX und Barrierefreiheit, mit lokalem Suchskript) und `frontend-design` (Gestaltung neuer Ansichten). Der Implementierer liest sie nur, wenn eine Aufgabe ändert, was ein Nutzer sieht, und hält sich zuerst an das Aussehen des Projekts. Das Review liest die Regeln von `ui-ux-pro-max` nur, wenn der Diff die Oberfläche ändert: Ein verletztes Akzeptanzkriterium oder grundlegende Barrierefreiheit (Kontrast, Tastatur, Fokus, reduzierte Bewegung) blockiert, Geschmack ist ein kleiner Befund. Beide Pakete lassen sich auf der Einstellungsseite je Projekt ausschalten.
+
+Eine Änderung an der Oberfläche braucht Bilder. Der Implementierer bekommt einen Screenshot-Helfer (`factory/shot.py`, braucht Playwright oder ein Chrome auf dem Runner). Ändert eine Runde Dateien der Oberfläche und kam kein Bild, startet die Station Fotograf einmal je Ticket die App und macht welche (`evidence.ask_when_missing`). Kommt auch dann keins, sagen es Board und Pull Request. Ein Projekt hilft mit zwei Zeilen im Profil: `evidence.ui_paths` (Globs der Dateien, die Nutzer sehen; ohne sie entscheiden Dateiart und Ordner wie `web/` oder `components/`) und `evidence.view` (der Befehl, der die App startet, und die Adresse zum Öffnen).
 
 ## Dark-Modus
 
@@ -213,6 +250,8 @@ overrides:
 
 - **Annahmen statt Rückfragen** (`pipeline.questions: assume`): Intake und Planer entscheiden offene Punkte selbst, nehmen die Lesart, die sich später am leichtesten ändern lässt, und schreiben jede Annahme in einen Kommentar am Issue und in den Pull Request („Annahmen, bitte prüfen“). Angehalten wird nur noch für das, was nur du liefern kannst: ein Programm oder Gerät außerhalb des Repos (etwa ein installiertes Spiel), einen Zugang, ein Geheimnis, oder eine Entscheidung, deren falsche Annahme teuer wäre. Große Pläne warten nicht mehr auf `/approve`.
 - **Mergen ohne Richter-Szenarien** (`auto_merge_rules.require_judge: false`): Hat der Richter nichts zu prüfen, merged die Factory, sobald alle Checks auf dem Pull Request grün sind, das Review freigegeben hat und die übrigen Regeln erfüllt sind. Ein Richter, der ausdrücklich durchfällt, hält den Merge weiter auf. Tickets mit Annahmen bleiben beim Menschen, solange `allow_assumptions` nicht gesetzt ist.
+- **Projekte ohne CI** (`auto_merge_rules.allow_without_ci`, Standard aus): Die Factory stellt fest, ob auf den Pull Requests eines Projekts überhaupt etwas läuft (ein Workflow mit `on: pull_request`, ein Check, den der Branch-Schutz verlangt, oder ein Workflow aus `delivery.trigger_workflows`). Wenn nicht, steht das im Pull Request, im Abschlussbericht und auf dem Board („keine CI auf Pull Requests“): Geprüft haben dann nur die Checks der Factory. Mit Auto-Merge bleibt ein solcher Pull Request bei dir und nennt den Grund; mit `allow_without_ci: true` wird er allein auf die Checks der Factory hin gemergt. Auf Checks, die nie kommen, wartet die Factory nicht.
+- **Dein Review am Pull Request** (`pull_request_review` in der `factory.yml` des Projekts): Schickst du auf einem Pull Request der Factory ein Review mit „Request changes“ ab, geht das Ticket mit dem Text des Reviews und seinen Kommentaren an Zeilen als Befunde zurück an den Implementierer (Phase `rework_human`). Checks und Review laufen neu, der Pull Request wird aktualisiert, und die Factory antwortet unter jedem deiner Kommentare mit dem Commit, der ihn aufgenommen hat. Einzelne Kommentare ohne abgeschicktes Review starten nichts: Du kannst frei kommentieren und alles zusammen mit „Request changes“ abschicken. Reviews anderer starten ebenfalls nichts. Höchstens `pipeline.max_rework_rounds` solcher Runden laufen, dann hält das Ticket für dich an. Jedes deiner Reviews, auch eine Freigabe, wird festgehalten, zusammen damit, ob das Review der Factory zum selben Urteil gekommen war; `python3 -m factory report` zeigt, wie oft beide übereinstimmten.
 - **Orchestrator** (`python3 -m factory orchestrate`, im Aufruf-Workflow nach Zeitplan): schaut nach allen Tickets des Projekts und
   - startet Tickets neu, deren Lauf abgebrochen ist (kein Lauf und seit `orchestrator.stale_minutes` kein Ereignis) oder die an einem Fehler der Maschinerie hängen geblieben sind, höchstens `orchestrator.max_auto_restarts` Mal; Stopps, die an der Arbeit liegen (Budget, Nacharbeitsrunden, Richter), bleiben für dich;
   - holt CI-Ergebnisse nach, die nie angekommen sind (rot: Nacharbeit, grün: Merge);
@@ -236,7 +275,31 @@ overrides:
 - **Regeln** liest er vom Basis-Branch, nie aus dem Pull Request; ein Pull Request kann die Regeln, nach denen er geprüft wird, also nicht lockern: `.factory/review.md`, je Bereich `.factory/review/*.md` mit `paths:` im Kopf, dazu `CLAUDE.md` und `AGENTS.md` der Wurzel und jedes geänderten Ordners.
 - **Review** (`stations/pr-reviewer.md`): ein frischer Agent, der nur liest, auf dem neuesten Commit. Ein blockierender Befund braucht die genaue Zeile, den zitierten Code, eine konkrete Eingabe, die ihn erreicht, und einen Blick auf Aufrufer und Schutzprüfungen; Stil und „was wäre wenn“ blockieren nie. Gesenkte Hürden (Tests gelöscht oder übersprungen, Grenzwerte gelockert, CI-Schritte entfernt) kommen unter `needs_human`: Das Review darf freigeben, gemergt wird aber nicht ohne dich. Er erscheint als GitHub-Review mit Kommentaren an den Zeilen, als Freigabe, wo GitHub es erlaubt. Mit `FACTORY_REVIEW_TOKEN` (Token einer zweiten Identität als Repository-Secret) zählen seine Freigaben und Änderungswünsche für den Branch-Schutz.
 - **Merge-Regeln** (feste Regeln, kein Modell): neuester Stand geprüft und freigegeben, kein `needs_human`, jeder Check grün (oder jeder aus `pr_agent.merge.required_checks`), wobei ein Commit ganz ohne Check nie grün ist, keine offene Diskussion (seine eigenen blockierenden Kommentare erledigt er, sobald ein späteres Review freigibt), kein Label `do-not-merge`, höchstens `max_changed_lines`, nichts unter `never_paths` (`.github/`, `.factory/`), kein Konflikt und `min_age_minutes` seit dem Review. Der Branch einer Person bleibt nach dem Merge stehen; ein so gemergtes Factory-Ticket endet, als hätte deliver es gemergt.
+- **Budget und Board:** Ein Review kostet Geld wie die Stationen eines Tickets, und beides zählt auf `limits.daily_budget_usd`. Ist das Tagesbudget verbraucht, startet kein Review mehr (das Orchestrator-Panel sagt das einmal je Lauf), und der nächste Tag holt es nach; gemergt wird weiter, was schon geprüft ist. Das Board des Projekts führt jeden offenen Pull Request, um den sich der Agent kümmert, als eigene Art Karte unter „Pull Requests beim PR-Agenten“: das Urteil des Reviews, warum noch nicht gemergt ist, und ein Link. Diese Karten haben keine Stationen: Ein Pull Request bekommt ein Review, sonst nichts.
 - **Auslöser:** `factory.yml` des Projekts startet `review-pr.yml` bei jedem Push auf einen Pull Request aus demselben Repo und beim Kommentar `/factory review` des Besitzers. Der Orchestrator fordert für jeden noch nicht geprüften Stand ein Review an (höchstens `max_reviews_per_sweep` je Lauf; Läufe von Dependabot bekommen keine Secrets und kommen deshalb immer so) und merged, was die Regeln erfüllt, sobald die CI grün ist. Hat das `factory.yml` eines Projekts noch keine Eingabe `pr`, prüft der Orchestrator im eigenen Lauf. Zustand: `prs/N/` auf dem State-Branch; die Entscheidungen stehen im Orchestrator-Bereich des Boards.
+
+### Reviews, die zählen: eine zweite Identität
+
+GitHub lässt niemanden einen Pull Request freigeben oder blockieren, den er selbst geöffnet hat. Die Factory öffnet ihre Pull Requests mit dem Job-Token (`github.token`), ihr eigenes Review darauf kann deshalb nur ein Kommentar sein: Es blockiert nie, und einen Branch-Schutz, der eine Freigabe verlangt, kann die Factory nie erfüllen. Das Review sagt das dann in seiner letzten Zeile („Nur Kommentar: …“).
+
+Eine zweite Identität löst das. Ist das Secret `FACTORY_REVIEW_TOKEN` gesetzt, schreibt die Factory ihre Reviews mit diesem Token: Blockierende Punkte erscheinen als „Changes requested“, eine Freigabe als „Approved“. Das gilt für das Review des Tickets und für den PR-Agenten.
+
+Zwei Wege zu einem solchen Token:
+
+- **Eine GitHub App** (am besten): Lege in deinem Konto eine App mit den Repository-Rechten „Pull requests: Read and write“ und „Contents: Read“ an, installiere sie im Projekt und erzeuge in einem Workflow-Schritt ein Installations-Token (etwa mit `actions/create-github-app-token`). Ein Installations-Token gilt eine Stunde, es liegt also nichts Langlebiges herum.
+- **Ein Bot-Konto**: ein eigener GitHub-Nutzer, der im Projekt Mitarbeiter mit Schreibrecht ist, und ein fein abgestuftes persönliches Token dieses Nutzers, beschränkt auf das Projekt, mit „Pull requests: Read and write“ und „Contents: Read“.
+
+Dann eintragen und weiterreichen:
+
+```bash
+gh secret set FACTORY_REVIEW_TOKEN --repo OWNER/REPO
+```
+
+Die `factory.yml` aus `templates/product/` gibt das Secret schon an die Jobs, die Reviews schreiben (`ticket`, `orchestrate`, `pr`); eine ältere `factory.yml` braucht dort unter `secrets:` die Zeile `FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}`.
+
+Nimm dafür nie dein eigenes Token: Das Review wäre dann deins, und meist bist du es, dessen Freigabe der Branch-Schutz verlangt. Nur der Auslieferungs-Job und der PR-Agent bekommen das Token. Agenten und die Checks des Projekts starten mit einer bereinigten Umgebung und sehen es nie, und aus allem, was die Factory aufschreibt, wird es entfernt.
+
+Ohne das Secret ändert sich nichts: Das Review wird als Kommentar mit dem Hinweis geschrieben, und die Einstellungsseite führt das Secret als „nicht gesetzt, freiwillig“.
 
 ## Ein Projekt anbinden
 
@@ -295,6 +358,17 @@ Ein kleines Kanban-Board zeigt alle Tickets nach ihrem Stand: Eingang, Planung, 
 python3 -m factory board
 ```
 
+Als Dienst, der beim Anmelden startet und nach einem Absturz wiederkommt (macOS): `setup/install-board-service.sh`.
+
+**Das Board aktuell halten.** Tickets laufen immer mit dem neuesten Code der Factory (`run-ticket.yml@main`), das Board läuft mit dem Code, mit dem es gestartet wurde. Es kennt deshalb seinen eigenen Commit und schaut alle fünf Minuten nach `origin/main`. Ist es zurück, steht das in der Leiste jeder Seite: „Board läuft auf `e702b46`, `main` ist 3 Commits weiter“. „Aktualisieren und neu starten“ holt den neuen Stand (`git merge --ff-only origin/main`) und startet das Board neu; die Seite lädt neu, sobald es wieder antwortet. Angefasst wird nur ein sauberer Checkout von `main`. Steht der Checkout auf einem anderen Branch, hat er Änderungen ohne Commit oder eigene Commits, nennt das Board den Grund und ändert nichts.
+
+Lass das Board deshalb aus einem eigenen, sauberen Klon von `main` laufen, nicht aus dem Checkout, in dem du an der Factory arbeitest:
+
+```bash
+git clone https://github.com/HanSur94/software-factory.git ~/software-factory-board
+~/software-factory-board/setup/install-board-service.sh
+```
+
 <p align="center"><img src="docs/assets/board-kanban-dark.webp" alt="Das Board mit Kennzahlen, den Tickets, die dich brauchen, und dem Fließband als Kanban" width="100%"></p>
 
 <table>
@@ -328,6 +402,15 @@ Ein Klick auf eine **Station** im Ablauf öffnet daneben ihre Sitzungen: den Auf
 Oben im Board steht der Stand deines **Claude-Abos**: wie viel Prozent des Kontingents verbraucht sind und wann es sich zurücksetzt. Die Claude-CLI meldet diesen Wert bei jedem Lauf; er gilt für das ganze Abo, nicht nur für die Factory. Je Ticket zeigt das Board, um wie viele Prozentpunkte der Wert während des Tickets gestiegen ist.
 
 Unter dem Board steht eine Tabelle über alle Tickets: Dauer und Kosten je Station, Arbeitszeit, Durchlaufzeit, Gesamtkosten, Tokens, Abo-Verbrauch und benutzte Skills.
+
+**Qualität** wird aus den Ereignissen der Tickets gezählt, in der Übersicht und in `python3 -m factory report`:
+
+- **Ohne Nacharbeit:** von den Tickets, die einen Pull Request erreicht haben, die, die nie zum Implementierer zurückgingen.
+- **Gemergt:** gemergt, ohne Merge geschlossen und noch offen, von denselben Tickets.
+- **Was Tickets zurückgeschickt hat:** Jede Nacharbeits-Runde zählt für die Station, deren Urteil davor kam (Checks, Review, Richter, CI des Projekts, dein eigenes Review). Das Review nennt die Art jedes blockierenden Befunds (`correctness`, `tests`, `scope`, `style`, `security`), und der Bericht zählt sie.
+- **Je Woche und je Projekt:** nach der Woche, in der ein Ticket gestartet ist.
+
+Ein Check, der an seinem Zeitlimit endet, ist an keinem Test gescheitert. Er läuft einmal neu, bevor er als fehlgeschlagen zählt (`verify.retry_timed_out_checks`), und der Bericht sagt, wie viele fehlgeschlagene Checks so endeten. Sind das die meisten, heb `timeout_minutes` des Checks im Profil des Projekts an oder mach die Suite schneller.
 
 Die Factory liest dafür jeden Agent-Lauf Zeile für Zeile mit und veröffentlicht ihren Stand vor jeder Station und währenddessen etwa alle 15 Sekunden.
 

@@ -162,6 +162,31 @@ The same values can be changed in the files. The most common moves:
 
 Budget, satisfaction threshold and the rule for arming are example values.
 
+### MCP servers for single roles
+
+Agents run without any MCP server (`agent.strict_mcp`). Some tools exist only as one, for example design files that can be read only through their app. Such a server can be given to single roles. All of it is voluntary, and no ticket needs it to finish.
+
+```yaml
+mcp:
+  pencil:
+    enabled: false                 # a project switches it on: settings page or overrides in its profile
+    command: /Applications/Pen.app/Contents/Resources/app.asar.unpacked/out/mcp-server-darwin-arm64
+    args: ["--app", "desktop", "--agent", "claudeCodeCLI"]
+    tools: read                    # read: only tools that change nothing; write: all, for roles that may write
+roles:
+  implementer:
+    mcp: [pencil, open_design]
+  reviewer:
+    mcp: [pencil]
+```
+
+- **Only the role's servers:** a run gets a configuration file with the servers its role names and that are switched on. Other roles do not see them, and servers configured on the machine stay out.
+- **Only the tools the role may call:** a role that only reads (reviewer) gets the tools that change nothing, whatever the server allows. Which those are, the server says itself (`readOnlyHint`); for a server that does not, name them under `read_tools`.
+- **A server that fails is left out:** before a run the server is started for a moment and asked for its tools. If the program is missing on the runner, does not start or does not answer, the run goes on without it. The agent event and the board say which servers a run had, which were left out and why, and which tools it called.
+- **What the server is for** goes into the prompt of the roles that have it (`note`).
+
+Two servers are prepared and switched off: Pencil (`.pen` design files) and Open Design. Pencil's server belongs to the desktop app, so it works on a runner where that app is installed (your own Mac), not on a GitHub runner. Open Design's server (`od mcp`) needs its daemon running; on macOS `od` is often `/usr/bin/od`, so enter the full path the app shows. Design files the runner should read belong in the project's repository (for example `design/*.pen`), and the ticket names the file.
+
 ### Harnesses
 
 A station needs only this from the agent: run a prompt in a folder, report result and cost. What a CLI calls and prints for that is written in an adapter under `factory/harness/`. An adapter builds the call (`argv`), reads the output line by line into neutral events (`text`, `tool`, `result`) and says in `capabilities` what the CLI can do itself: budget limit, fallback model, effort, command allowlists, plugins, skill tool, cost reporting. Time limit, cleaned environment, session log and contracts stay in `agent.py` and apply to every adapter alike.
@@ -171,6 +196,18 @@ On GitHub every job installs the CLIs of the harnesses its stations run in; the 
 A harness without command allowlists runs only on a sandbox runner (`FACTORY_SANDBOXED=1`); otherwise the station stops with a message. Which secrets a project needs follows from the harnesses its stations run in.
 
 A new harness is one module next to `claude.py` and one line in `factory/harness/__init__.py`.
+
+### Skill packs and interface work
+
+A skill pack is a git repository pinned to a commit (`plugins.<name>.repo`, `ref`). A station loads only the packs whose skills it names (`roles.<role>.skills`, as `pack:skill`), and `roles.<role>.skill_when` says when the agent reads a skill, since every skill read costs context.
+
+- **A pack in a folder of a larger repository:** `path: plugins/frontend-design`. Only that folder is checked out and loaded.
+- **A pack with scripts of its own:** `commands`, with `{dir}` for the pack's folder. A run that loads the pack and may write may start them; a read-only role works from the skill's texts.
+- **A pack that is switched off or could not be fetched** drops out: its skills are not offered, the ticket runs without them. `skills_offered` and `skills_used` in the agent event and on the board show what a run had.
+
+Two packs are for tickets that change an interface: `ui-ux-pro-max` (styles, palettes, font pairings, UX and accessibility rules, with a local search script) and `frontend-design` (design of new views). The implementer reads them only when a task changes what a user sees, and follows the project's own look first. The reviewer reads the rules of `ui-ux-pro-max` only when the diff changes the interface: a broken acceptance criterion or basic accessibility (contrast, keyboard, focus, reduced motion) is blocking, taste is minor. Both packs can be switched off per project on the settings page.
+
+An interface change needs pictures. The implementer gets a screenshot helper (`factory/shot.py`, needs Playwright or a Chrome on the runner). When a round changes interface files and no picture came, the photographer station starts the app once per ticket and takes them (`evidence.ask_when_missing`). If none comes then either, the board and the pull request say so. A project helps with two lines in its profile: `evidence.ui_paths` (globs of the files users see; without it the kind of file and folders like `web/` or `components/` decide) and `evidence.view` (the command that starts the app and the address to open).
 
 ## Dark mode
 
@@ -216,6 +253,8 @@ overrides:
 - **Assumptions instead of questions** (`pipeline.questions: assume`): Intake and planner settle open points themselves, take the reading that is easiest to change later, and write every assumption into a comment on the issue and into the pull request ("Annahmen, bitte prüfen": assumptions, please check). The ticket stops only for what only you can provide: a program or device outside the repo (such as an installed game), an access, a secret, or a decision where a wrong assumption would be expensive. Big plans no longer wait for `/approve`.
 - **Review on the pull request** (`delivery.review_on_pr`, on by default): The reviewer's findings appear as a GitHub review on the pull request, blocking findings as comments on their lines; findings outside the diff and minor points go into the review's text. It is posted once per commit, so each rework round that reaches the pull request posts a new one. GitHub refuses "Request changes" from the pull request's own author, and the factory reviews with the token it opened the pull request with, so the review is then posted as a comment whose first line names the verdict.
 - **Merging without judge scenarios** (`auto_merge_rules.require_judge: false`): If the judge has nothing to test, the factory merges as soon as all checks on the pull request are green, the review approved and the other rules are met. A judge that explicitly fails still holds the merge. Tickets with assumptions stay with a human as long as `allow_assumptions` is not set.
+- **Projects without CI** (`auto_merge_rules.allow_without_ci`, off by default): The factory finds out whether a project runs anything on its pull requests (a workflow with `on: pull_request`, a check the branch protection requires, or a workflow named in `delivery.trigger_workflows`). If not, the pull request, the closing report and the board say so ("keine CI auf Pull Requests"): only the factory's own checks have tested the change. With auto-merge on, such a pull request stays with you and says why; with `allow_without_ci: true` it is merged on the factory's checks alone. The factory never waits for checks that will not come.
+- **Your review on the pull request** (`pull_request_review` in the project's `factory.yml`): when you submit a review with "Request changes" on a pull request of the factory, the ticket goes back to the implementer with the review's text and its comments on lines as findings (phase `rework_human`). Checks and review run again, the pull request is updated, and the factory answers under each of your comments with the commit that took it up. Single comments without a submitted review start nothing, so you can comment freely and send the batch with "Request changes". Reviews of other people start nothing either. At most `pipeline.max_rework_rounds` such rounds run before the ticket stops for you. Every review of yours, approvals included, is written down with whether the factory's own review had reached the same verdict; `python3 -m factory report` shows how often the two agreed.
 - **Orchestrator** (`python3 -m factory orchestrate`, on a schedule in the calling workflow): looks at all tickets of the project and
   - restarts tickets whose run broke off (no run and no event for `orchestrator.stale_minutes`) or that got stuck on a fault of the machinery, at most `orchestrator.max_auto_restarts` times; stops caused by the work itself (budget, rework rounds, judge) stay with you;
   - fetches CI results that never arrived (red: rework, green: merge);
@@ -240,7 +279,31 @@ overrides:
 - **Rules** come from the base branch, never from the pull request, so a pull request cannot loosen the rules it is judged by: `.factory/review.md`, per area `.factory/review/*.md` with `paths:` in their front matter, and the `CLAUDE.md` and `AGENTS.md` of the root and of each changed folder.
 - **Review** (`stations/pr-reviewer.md`): a fresh read-only agent on the head commit. A blocking finding needs the exact line, the quoted code, a concrete input that reaches it and a check of callers and guards; style and "what if" never block. Lowered gates (tests deleted or skipped, thresholds relaxed, CI steps removed) go under `needs_human`: the review may approve, but the pull request is not merged without you. Posted as a GitHub review with comments on the lines; an approval when GitHub allows it. `FACTORY_REVIEW_TOKEN` (a second identity's token as a repository secret) makes its approvals and change requests count for the branch protection.
 - **Merge gate** (fixed rules, no model): the newest head reviewed and approved, no `needs_human`, every check green (or every check in `pr_agent.merge.required_checks`), and a commit without any check is never green, no unresolved review discussion (its own blocking comments it resolves once a later review approves), no label `do-not-merge`, at most `max_changed_lines`, nothing under `never_paths` (`.github/`, `.factory/`), no conflict, and `min_age_minutes` since the review. A person's branch stays after the merge; a factory ticket merged this way ends as if deliver had merged it.
+- **Budget and board:** a review costs money like a ticket's stations do, and both draw on `limits.daily_budget_usd`. Once the day's budget is used up, no review starts (the orchestrator panel says so once per sweep) and the sweep asks again the next day; merging what is already reviewed goes on. The project's board lists every open pull request the agent looks after as a card of its own kind under "Pull Requests beim PR-Agenten": the review's verdict, why it is not merged yet, and a link. These cards have no stations: a pull request gets a review, nothing else.
 - **Trigger:** `factory.yml` of the project runs `review-pr.yml` on every push to a pull request of the same repository and on the owner's comment `/factory review`. The orchestrator requests a review for every head that was not reviewed yet (at most `max_reviews_per_sweep` per sweep; Dependabot's runs get no secrets, so they always come this way) and merges what passes once the CI is green. A project whose `factory.yml` predates the agent has no `pr` input: the orchestrator then reviews in its own run. State: `prs/N/` on the state branch; decisions appear in the orchestrator panel of the board.
+
+### Reviews that count: a second identity
+
+GitHub lets nobody approve or request changes on a pull request they opened themselves. The factory opens its pull requests with the job token (`github.token`), so its own review on them can only be a comment: it never blocks, and a branch protection that requires an approving review can never be met by the factory. The review then says so in its last line ("Nur Kommentar: …").
+
+A second identity fixes that. With the secret `FACTORY_REVIEW_TOKEN` set, the factory posts its reviews with that token: blocking findings appear as "Changes requested", an approving review as "Approved". This holds for the ticket's own review and for the PR agent.
+
+Two ways to get such a token:
+
+- **A GitHub App** (best): create an App in your account with the repository permissions "Pull requests: Read and write" and "Contents: Read", install it on the project, and create an installation token in a workflow step (for example with `actions/create-github-app-token`). An installation token lives for one hour, so nothing long-lived is stored.
+- **A bot account**: a separate GitHub user that is a collaborator of the project with write access, and a fine-grained personal access token of that user, limited to the project, with "Pull requests: Read and write" and "Contents: Read".
+
+Then store it and pass it on:
+
+```bash
+gh secret set FACTORY_REVIEW_TOKEN --repo OWNER/REPO
+```
+
+The `factory.yml` from `templates/product/` already hands the secret to the jobs that post reviews (`ticket`, `orchestrate`, `pr`); an older `factory.yml` needs the line `FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}` under `secrets:` of those jobs.
+
+Never use your own personal token for this: the review would be yours, and you are usually the one whose approval the branch protection asks for. Only the delivery job and the PR agent get the token. Agents and the project's checks start with a scrubbed environment and never see it, and it is removed from everything the factory writes down.
+
+Without the secret nothing changes: the review is posted as a comment with the note, and the settings page lists the secret as "nicht gesetzt, freiwillig".
 
 ## Connecting a project
 
@@ -299,6 +362,17 @@ A small Kanban board shows all tickets by their state: intake, planning, impleme
 python3 -m factory board
 ```
 
+As a service that starts at login and comes back after a crash (macOS): `setup/install-board-service.sh`.
+
+**Keeping the board current.** Tickets always run with the factory's newest code (`run-ticket.yml@main`); the board runs the code it was started with. So it knows its own commit and looks at `origin/main` every five minutes. When it is behind, the bar of every page says so: "Board läuft auf `e702b46`, `main` ist 3 Commits weiter". "Aktualisieren und neu starten" takes the new code (`git merge --ff-only origin/main`) and restarts the board; the page reloads once it answers again. Only a clean checkout of `main` is touched. On another branch, with uncommitted changes or with commits of its own, the board names the reason and changes nothing.
+
+So run the board from its own clean clone of `main`, not from the checkout you develop the factory in:
+
+```bash
+git clone https://github.com/HanSur94/software-factory.git ~/software-factory-board
+~/software-factory-board/setup/install-board-service.sh
+```
+
 <p align="center"><img src="docs/assets/board-kanban-dark.webp" alt="The board with key figures, the tickets that need you and the production line as a Kanban" width="100%"></p>
 
 <table>
@@ -333,6 +407,15 @@ A click on a **station** in the flow opens its sessions next to it: the order to
 At the top of the board is the state of your **Claude subscription**: what percentage of the quota is used and when it resets. The board reads it with the login of the Claude CLI on this machine; it applies to the whole subscription, not only to the factory. Per ticket the board shows by how many percentage points the value rose during the ticket.
 
 Below the board is a table of all tickets: duration and cost per station, working time, lead time, total cost, tokens, subscription use and skills used.
+
+**Quality** is counted from the tickets' events, on the overview and in `python3 -m factory report`:
+
+- **Without rework:** of the tickets that reached a pull request, those that never went back to the implementer.
+- **Merged:** merged, closed without a merge and still open, of the same tickets.
+- **What sent tickets back:** each rework round counts for the station whose verdict came before it (checks, review, judge, the project's CI, your own review). The reviewer names the kind of every blocking finding (`correctness`, `tests`, `scope`, `style`, `security`), and the report counts them.
+- **Per week and per project:** by the week a ticket started.
+
+A check that ends at its time limit has not failed a test. It runs once more before it counts as failed (`verify.retry_timed_out_checks`), and the report says how many failed checks ended that way. If that is most of them, raise the check's `timeout_minutes` in the project's profile or make the suite faster.
 
 For this the factory reads every agent run line by line and publishes its state before every station and about every 15 seconds while it runs.
 
