@@ -168,10 +168,12 @@ class GitHubHost:
                  "-f", f"issue={issue or self.ticket}", *(["-f", "dry_run=true"] if dry_run else []))
 
     def open_issues(self, label: str) -> list[dict]:
-        """Open issues with this label, oldest first: number and creation time."""
+        """Open issues with this label, oldest first: number, creation time and when the issue last changed
+        (a label set or taken away counts as a change)."""
         found = self._api("GET", f"issues?state=open&per_page=100&sort=created&direction=asc&labels={quote(label, safe='')}",
                           check=False) or []
-        return [{"number": i["number"], "created_at": i["created_at"]} for i in found if "pull_request" not in i]
+        return [{"number": i["number"], "created_at": i["created_at"], "updated_at": i.get("updated_at") or i["created_at"]}
+                for i in found if "pull_request" not in i]
 
     def active_runs(self) -> list[dict]:
         """Runs of the factory workflow that are not finished: id and creation time. The run asking is left out:
