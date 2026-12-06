@@ -135,6 +135,21 @@ code { font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
 .appbar .status { font: 12px var(--mono); color: var(--muted); display: flex; gap: 14px; align-items: center; white-space: nowrap; overflow: hidden; }
 .appbar .status b { color: var(--text); font-weight: 600; }
 
+/* The board's own version: shown only when the board runs old code (version.js) */
+.boardver { position: relative; font: 12px var(--mono); }
+.boardver > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 7px; padding: 5px 10px; white-space: nowrap;
+  color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); border-radius: var(--r-sm); }
+.boardver > summary::-webkit-details-marker { display: none; }
+.boardver > summary:hover, .boardver[open] > summary { background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.boardver .pop { position: absolute; right: 0; top: calc(100% + 10px); z-index: 30; width: min(400px, calc(100vw - 24px)); padding: 14px 16px;
+  background: var(--bg-2); border: 1px solid var(--line-2); border-radius: var(--r-lg); box-shadow: 0 12px 32px rgb(0 0 0 / .28);
+  color: var(--text-2); font: 13px/1.5 var(--sans); white-space: normal; }
+.boardver .pop p { margin: 0 0 8px; } .boardver .pop p.lead { color: var(--text); }
+.boardver .pop ul { margin: 0 0 8px; padding-left: 18px; }
+.boardver .pop .where { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; margin: 10px 0 0; }
+.boardver .pop .err { color: var(--bad); }
+.boardver .pop button { margin-top: 4px; }
+
 /* ---- status lights ------------------------------------------------------------- */
 .led { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; vertical-align: middle; }
 .led.on, .led.run { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim), 0 0 10px var(--accent); }

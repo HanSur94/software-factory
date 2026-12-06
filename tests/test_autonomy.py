@@ -244,7 +244,7 @@ def test_the_sweep_sends_a_conflicted_pull_request_back_once_per_base(product, m
 def test_a_conflicted_pull_request_waits_for_a_free_slot(product, monkeypatch):
     overrides(product, "  limits:\n    max_parallel_tickets: 1\n")
     delivered_with_a_pr(product, monkeypatch)
-    busy = {"factory:running": [{"number": 7, "created_at": "2026-11-17T10:00:00Z"}]}
+    busy = {"factory:running": [{"number": 7, "created_at": "2026-11-17T10:00:00Z", "updated_at": ago(1)}]}   # just started
     monkeypatch.setattr(hosts.LocalHost, "open_issues", lambda self, label: busy.get(label, []))
     done = orchestrator.sweep(ticket_ctx(product), lambda n: ticket_ctx(product, n))
     assert done["conflicts"] == [] and dispatches(product) == []

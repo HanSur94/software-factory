@@ -13,11 +13,13 @@ from pathlib import Path
 
 import yaml
 
-from . import backlog, contracts, deliver as delivery, floormap, gitops, harness, judge as judging, machine, orchestrator, pipeline, plugins, pragent, report
+from . import backlog, contracts, deliver as delivery, floormap, gitops, harness, judge as judging, machine, orchestrator, pipeline, plugins, pragent, projectci, report
 from .config import check, deep_merge, load_config, workdir
 from .context import Ctx, new_status
 from .hosts import GitHubHost, LocalHost
 from .state import BranchState, LocalState
+
+UNSAVED = orchestrator.STATE_PUSH   # the words the orchestrator knows a stop of the factory's own making by
 
 PROFILE = ".factory/profile.yaml"
 
@@ -53,11 +55,43 @@ def make_ctx(args, *, local: bool, with_state: bool = True) -> Ctx:
         return ctx
     ctx.store = LocalState(wd / "state") if local else BranchState(
         repo, cfg["storage"]["branch"], wd, cfg["delivery"]["author"])
+    _STORES.append((ctx, ctx.store))
     ctx.run_dir = ctx.store.open(args.issue)
     if (ctx.run_dir / "status.json").exists():
         ctx.status = contracts.read_json(ctx.run_dir / "status.json", "status")
     ctx.host = LocalHost(Path(args.issue_file), args.issue, ctx.run_dir) if local else GitHubHost(repo, args.issue)
     return ctx
+
+
+_STORES: list = []   # the state stores this process opened: main() settles them when the command ends
+
+
+def _settle() -> int:
+    """A save that lost its race all the way gets one more try now. Returns the exit code that adds: 1 when a
+    ticket's state is neither on the state branch nor on its rescue branch."""
+    code = 0
+    while _STORES:
+        ctx, store = _STORES.pop()
+        try:
+            how = store.settle()
+        except Exception as exc:
+            how = "lost"
+            print(f"[factory] state not settled: {exc}", flush=True)
+        if how == "rescued":
+            print(f"[factory] #{ctx.ticket}: the state is on its rescue branch; the next run of the ticket takes it in",
+                  flush=True)
+        elif how == "lost":
+            code = 1
+            print(f"[factory] #{ctx.ticket}: the work of this run is done, but its state could not be saved "
+                  f"({UNSAVED}). The orchestrator starts the ticket again from the last saved phase.", flush=True)
+            try:
+                ctx.host.comment(f"**Stand nicht gespeichert:** Die Arbeit dieses Laufs ist getan, aber ihr Stand ließ "
+                                 f"sich nicht auf `{ctx.cfg['storage']['branch']}` speichern ({UNSAVED}). Der "
+                                 "Orchestrator startet das Ticket ab der zuletzt gespeicherten Phase neu; das zählt "
+                                 "nicht als automatischer Neustart.")
+            except Exception as exc:
+                print(f"[factory] could not say so on the issue: {exc}", flush=True)
+    return code
 
 
 def _output(**values) -> None:
@@ -155,7 +189,8 @@ def cmd_orchestrate(args) -> int:
             helpers["map"] = f"Fehler: {exc}"[:300]
             print(f"[factory] floor plan: {exc}", flush=True)
     try:
-        orchestrator.record(ctx, orchestrator.trigger(), done["decisions"], done["checked"], started_at, helpers, prune=True)
+        orchestrator.record(ctx, orchestrator.trigger(), done["decisions"], done["checked"], started_at, helpers, prune=True,
+                            ci=projectci.known(ctx))
     except Exception as exc:   # the board misses one record; the sweep itself did its work
         print(f"[factory] could not record the sweep: {exc}", flush=True)
     return 0
@@ -246,6 +281,11 @@ def cmd_route(args) -> int:
     work_roles = [r for r in cfg["roles"] if r not in ("judge", "escalation")]
     out["work_install"] = " ".join(harness.install(cfg, work_roles))
     out["judge_install"] = " ".join(harness.install(cfg, ["judge"]))
+    # The orchestrator's sweep runs agents too, where they are switched on: the cartographer, the backlog planner
+    # and the PR agent, which reviews in the sweep when the project's factory.yml cannot start a review run.
+    helpers = [role for role, key in (("cartographer", "map"), ("backlog", "backlog")) if (cfg.get(key) or {}).get("enabled")]
+    helpers += ["pr_reviewer"] if pragent.settings(cfg)["mode"] != "off" else []
+    out["helper_install"] = " ".join(harness.install(cfg, helpers))
     _output(**out)
     return 0
 
@@ -271,7 +311,10 @@ def cmd_board(args) -> int:
 
 
 def cmd_fetch_plugins(args) -> int:
-    print("[factory] plugins:", ", ".join(plugins.fetch(load_config(), workdir(Path(args.repo).resolve()))) or "none")
+    try:
+        print("[factory] plugins:", ", ".join(plugins.fetch(load_config(), workdir(Path(args.repo).resolve()))) or "none")
+    except plugins.PluginError as exc:   # the step fails with what broke, not with a traceback
+        raise SystemExit(f"[factory] {exc}") from exc
     return 0
 
 
@@ -346,8 +389,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd in ("work", "judge", "local", "deliver", "ci-result", "human-review") and threading.current_thread() is threading.main_thread():
         _end_with_the_run()
     try:
-        return args.fn(args)
+        code = args.fn(args)
+        return _settle() or code
     finally:
+        _settle()   # after an error too: the state this run committed must not stay behind
         if args.cmd in ("work", "judge", "deliver", "ci-result", "orchestrate") and os.environ.get("RUNNER_ENVIRONMENT") == "self-hosted":
             _tidy(args.repo)
 

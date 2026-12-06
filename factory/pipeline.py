@@ -261,8 +261,7 @@ def _split_parent(ctx: Ctx) -> str:
     """A ticket split into parts is built by its parts: a run of the ticket itself (from the queue, a restart on the
     board, a stray label) has nothing to do. It leaves the ticket as split, not stopped, and frees its slot."""
     st, L = ctx.status, ctx.label
-    if st.get("stopped") and "Phase `split`" in st["stopped"]:   # older runs stopped here before this check existed
-        st["stopped"] = None
+    st["stopped"] = None   # whatever stopped it (an older run, a save that failed right after the split) is over
     ctx.host.labels(add=[L("split")], remove=[L("running"), L("queued"), L("go"), L("needs_human")])
     st["queued"] = None
     ctx.save("split ticket: its parts do the work")

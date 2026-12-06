@@ -15,6 +15,24 @@ from .gitops import git_net
 MARK = "<!-- software-factory -->"  # tells factory comments from the owner's
 
 
+# The name of the secret with a second identity's token (a GitHub App installation or a bot account). GitHub lets
+# nobody approve or request changes on a pull request they opened, and the factory opens its pull requests with the
+# job token. A review posted with this token counts: "Changes requested" blocks, "Approved" meets a branch protection.
+REVIEW_TOKEN = "FACTORY_REVIEW_TOKEN"
+COMMENT_ONLY = ("_Nur Kommentar: Die Factory kann ihren eigenen Pull Request nicht freigeben oder blockieren. Mit einer "
+                "zweiten Identität (Secret `FACTORY_REVIEW_TOKEN`) zählt ihr Review._")
+
+
+def comment_only(body: str) -> str:
+    """The review's text with the note that it is only a comment, once."""
+    return body if COMMENT_ONLY in body else f"{body}\n\n{COMMENT_ONLY}"
+
+
+def review_identity() -> bool:
+    """True when reviews are posted with a second identity."""
+    return bool(os.environ.get(REVIEW_TOKEN))
+
+
 class HostError(RuntimeError):
     pass
 
@@ -118,20 +136,21 @@ class GitHubHost:
         requests with the same token it reviews with: then the review is posted as a comment, its text says the
         verdict."""
         number = url.rstrip("/").rsplit("/", 1)[-1]
-        token = os.environ.get("FACTORY_REVIEW_TOKEN")
+        token = os.environ.get(REVIEW_TOKEN)
         if token and review["event"] != "COMMENT":   # a second identity: its approval and its request for changes count
             try:
                 self._api("POST", f"pulls/{number}/reviews", review, token=token)
                 return review["event"]
             except HostError as exc:
-                print(f"[factory] review with FACTORY_REVIEW_TOKEN refused, trying the job token: {str(exc)[:200]}", flush=True)
+                print(f"[factory] review with {REVIEW_TOKEN} refused, trying the job token: {str(exc)[:200]}", flush=True)
         try:
             self._api("POST", f"pulls/{number}/reviews", review)
             return review["event"]
         except HostError:
             if review["event"] == "COMMENT":
                 raise
-        self._api("POST", f"pulls/{number}/reviews", {**review, "event": "COMMENT"})
+        # The verdict stays in the text; the note says why GitHub shows it as a plain comment.
+        self._api("POST", f"pulls/{number}/reviews", {**review, "event": "COMMENT", "body": comment_only(review["body"])})
         return "COMMENT"
 
     can_merge = True
@@ -168,10 +187,12 @@ class GitHubHost:
                  "-f", f"issue={issue or self.ticket}", *(["-f", "dry_run=true"] if dry_run else []))
 
     def open_issues(self, label: str) -> list[dict]:
-        """Open issues with this label, oldest first: number and creation time."""
+        """Open issues with this label, oldest first: number, creation time and when the issue last changed
+        (a label set or taken away counts as a change)."""
         found = self._api("GET", f"issues?state=open&per_page=100&sort=created&direction=asc&labels={quote(label, safe='')}",
                           check=False) or []
-        return [{"number": i["number"], "created_at": i["created_at"]} for i in found if "pull_request" not in i]
+        return [{"number": i["number"], "created_at": i["created_at"], "updated_at": i.get("updated_at") or i["created_at"]}
+                for i in found if "pull_request" not in i]
 
     def active_runs(self) -> list[dict]:
         """Runs of the factory workflow that are not finished: id and creation time. The run asking is left out:
@@ -264,6 +285,31 @@ class GitHubHost:
 
     def run_url(self, run_id: str) -> str:
         return f"https://github.com/{self.repo}/actions/runs/{run_id}"
+
+    def pr_ci(self, ref: str | None) -> list[str] | None:
+        """What tests a pull request of this project: the workflow files on `ref` that run on pull requests, and
+        the checks its branch protection requires. Empty: the project has no CI on pull requests. None: unknown."""
+        from . import projectci
+
+        at = f"?ref={quote(ref, safe='')}" if ref else ""
+        listing = self._api("GET", f"contents/.github/workflows{at}", check=False)
+        if isinstance(listing, dict) and str(listing.get("status")) == "404":
+            listing = []   # a repository without a workflow folder
+        if not isinstance(listing, list):
+            return None   # no answer, or an error that says nothing about the project (rate limit, 502)
+        files = {}
+        try:
+            for entry in listing:
+                if entry.get("type") == "file" and entry["name"].endswith((".yml", ".yaml")):
+                    files[entry["name"]] = self._gh("api", "-H", "Accept: application/vnd.github.raw",
+                                                    f"repos/{self.repo}/contents/{entry['path']}{at}")
+        except HostError:
+            return None   # a file that could not be read may be the one that tests pull requests
+        found = projectci.workflows(files)
+        if ref:   # a required check may come from outside GitHub Actions (another CI service reporting a status)
+            rules = self._api("GET", f"branches/{quote(ref, safe='')}/protection/required_status_checks", check=False)
+            found += [f"Branch-Schutz: {c}" for c in (rules.get("contexts") or [] if isinstance(rules, dict) else [])]
+        return found
 
     def check_states(self, sha: str | None) -> dict[str, str]:
         """Each check on a commit by name: green, pending or red. A check counts once, by name: a run of it that
@@ -470,6 +516,12 @@ class LocalHost:
 
     def checks_state(self, sha: str | None) -> str:
         return "green"
+
+    def check_states(self, sha: str | None) -> dict[str, str]:
+        return {}
+
+    def pr_ci(self, ref: str | None) -> list[str] | None:
+        return None   # a local run has no pull requests
 
     def run_workflow(self, workflow: str, ref: str, inputs: dict | None = None) -> None:
         with open(self.run_dir / "workflows.jsonl", "a") as fh:

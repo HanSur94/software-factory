@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from . import contracts, events, evidence, floormap, prreview, split, summary
+from . import contracts, events, evidence, floormap, projectci, prreview, split, summary
 from .context import Ctx
 
 MODES = {"advisory": "beratend", "gate": "Tor", "off": "aus"}
@@ -127,6 +127,8 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
         return "rework"
 
     ticket = contracts.read_json(ctx.run_dir / "ticket.json", "ticket")
+    ci = projectci.known(ctx)   # said in the pull request, on the board and by the merge rules
+    st["project_ci"] = None if ci is None else ("present" if ci else "none")
     url = host.open_pr(st["branch"], st["base_branch"] or host.default_branch(), ticket["title"], _pr_body(ctx, verdict))
     st["phase"], st["pr"] = "delivered", url
     _start_project_checks(ctx)
@@ -272,6 +274,9 @@ def merge_blockers(ctx: Ctx, verdict: dict | None, ticket: dict) -> list[str]:
         reasons.append("das Review hat nicht freigegeben")
     if assumptions(ticket, _plan(ctx)) and not rules.get("allow_assumptions", False):
         reasons.append("die Factory hat Annahmen getroffen, die ein Mensch prüfen soll")
+    if ctx.status.get("project_ci") == "none" and not rules.get("allow_without_ci", False):
+        reasons.append("das Projekt hat keine CI auf Pull Requests: geprüft haben nur die Checks der Factory "
+                       "(auto_merge_rules.allow_without_ci erlaubt den Merge trotzdem)")
     if ticket.get("sensitive") and not rules.get("allow_sensitive", False):
         reasons.append("das Ticket ist als sensibel markiert")
     limit, lines = rules.get("max_changed_lines"), ctx.status.get("changed_lines")

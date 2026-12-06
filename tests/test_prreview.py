@@ -2,9 +2,12 @@
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from conftest import sh
 
 from factory import cli, fake, hosts, prreview
+from factory.config import ROOT
 
 PATCH = """@@ -1,3 +1,4 @@
  line one
@@ -50,21 +53,65 @@ def test_an_approving_review_is_a_comment():
     assert body["body"] == "**Review der Factory** (Runde 1): freigegeben."
 
 
-def test_github_refuses_request_changes_from_the_author_so_it_becomes_a_comment(monkeypatch):
+def _github(monkeypatch, author_token="job"):
+    """GitHubHost over a fake API: GitHub refuses anything but a comment from the token that opened the pull request."""
     host = hosts.GitHubHost.__new__(hosts.GitHubHost)
     host.repo = "me/tiny"
     sent = []
 
-    def api(self, method, path, body=None, check=True):
-        sent.append((path, body["event"]))
-        if body["event"] != "COMMENT":
+    def api(self, method, path, body=None, check=True, token=None):
+        who = token or "job"
+        sent.append((who, body["event"], body["body"]))
+        if body["event"] != "COMMENT" and who == author_token:
             raise hosts.HostError("Review Can not request changes on your own pull request")
         return {}
 
     monkeypatch.setattr(hosts.GitHubHost, "_api", api)
+    return host, sent
+
+
+def test_github_refuses_request_changes_from_the_author_so_it_becomes_a_comment(monkeypatch):
+    monkeypatch.delenv("FACTORY_REVIEW_TOKEN", raising=False)
+    host, sent = _github(monkeypatch)
     review = {"commit_id": "a" * 40, "event": "REQUEST_CHANGES", "body": "x", "comments": []}
     assert host.post_review("https://github.com/me/tiny/pull/5", review) == "COMMENT"
-    assert sent == [("pulls/5/reviews", "REQUEST_CHANGES"), ("pulls/5/reviews", "COMMENT")]
+    assert [(who, event) for who, event, _ in sent] == [("job", "REQUEST_CHANGES"), ("job", "COMMENT")]
+    # the comment says why it is only a comment; the verdict stays in the text
+    assert sent[1][2].startswith("x\n\n") and "Nur Kommentar" in sent[1][2] and "FACTORY_REVIEW_TOKEN" in sent[1][2]
+    assert hosts.comment_only(sent[1][2]) == sent[1][2]              # the note is added once
+
+
+@pytest.mark.parametrize("event", ["REQUEST_CHANGES", "APPROVE"])
+def test_with_a_second_identity_the_review_counts(monkeypatch, event):
+    monkeypatch.setenv("FACTORY_REVIEW_TOKEN", "bot-token-123")
+    host, sent = _github(monkeypatch)
+    review = {"commit_id": "a" * 40, "event": event, "body": "x", "comments": []}
+    assert host.post_review("https://github.com/me/tiny/pull/5", review) == event
+    assert sent == [("bot-token-123", event, "x")]                   # one call, with the second identity, no note
+
+
+def test_a_second_identity_github_refuses_falls_back_to_the_comment(monkeypatch):
+    monkeypatch.setenv("FACTORY_REVIEW_TOKEN", "bot-token-123")
+    host, sent = _github(monkeypatch, author_token="job")
+
+    def api(self, method, path, body=None, check=True, token=None):
+        sent.append((token or "job", body["event"], body["body"]))
+        if body["event"] != "COMMENT":
+            raise hosts.HostError("Bad credentials" if token else "own pull request")
+        return {}
+
+    monkeypatch.setattr(hosts.GitHubHost, "_api", api)
+    review = {"commit_id": "a" * 40, "event": "APPROVE", "body": "x", "comments": []}
+    assert host.post_review("https://github.com/me/tiny/pull/5", review) == "COMMENT"
+    assert [(who, event) for who, event, _ in sent] == [("bot-token-123", "APPROVE"), ("job", "APPROVE"), ("job", "COMMENT")]
+    assert "Nur Kommentar" in sent[-1][2]
+
+
+def test_the_token_never_reaches_what_is_written_down(monkeypatch):
+    from factory import agent
+    monkeypatch.setenv("FACTORY_REVIEW_TOKEN", "bot-token-123456")
+    assert agent.redact("env: FACTORY_REVIEW_TOKEN=bot-token-123456") == "env: FACTORY_REVIEW_TOKEN=[entfernt]"
+    assert "FACTORY_REVIEW_TOKEN" not in agent.clean_env({}, {})     # agents and project checks never get it
 
 
 def test_the_files_of_a_pull_request_come_with_their_patches(monkeypatch):
@@ -107,7 +154,9 @@ def test_a_delivered_ticket_posts_its_review_on_the_pull_request_once_per_commit
     posted = json.loads((product.run_dir / "pr-review.json").read_text())
     assert posted["commit_id"] == "a" * 40 and posted["event"] == "COMMENT"
     assert "Adds a thing." in posted["body"] and "Say what a thing is." in posted["body"]
-    assert [e["detail"] for e in product.events() if e.get("outcome") == "review_posted"] == ["0 an Zeilen, COMMENT"]
+    assert posted["body"].endswith(hosts.COMMENT_ONLY)                  # an approval the author cannot give: said so
+    detail = [e["detail"] for e in product.events() if e.get("outcome") == "review_posted"]
+    assert len(detail) == 1 and detail[0].startswith("0 an Zeilen, nur als Kommentar")
 
     ctx = _ctx(product)
     (product.run_dir / "pr-review.json").unlink()
@@ -116,6 +165,32 @@ def test_a_delivered_ticket_posts_its_review_on_the_pull_request_once_per_commit
     _on_github(monkeypatch, head="b" * 40)                                                 # a rework round pushed again
     assert prreview.post(ctx, "https://github.com/me/tiny/pull/5") == "posted"
     assert ctx.status["review_posted"] == "b" * 40
+
+
+def test_with_a_second_identity_the_tickets_review_is_an_approval(product, monkeypatch):
+    monkeypatch.setenv("FACTORY_REVIEW_TOKEN", "bot-token-123")
+    _on_github(monkeypatch)
+    _reviewer_finds(monkeypatch)
+    assert cli.main(product.args) == 0
+    posted = json.loads((product.run_dir / "pr-review.json").read_text())
+    assert posted["event"] == "APPROVE" and "Nur Kommentar" not in posted["body"]
+    assert [e["detail"] for e in product.events() if e.get("outcome") == "review_posted"] == ["0 an Zeilen, als Freigabe"]
+
+
+def test_the_optional_secret_is_shown_as_a_choice_not_as_a_gap(monkeypatch):
+    from factory import connect, settings
+    assert "FACTORY_REVIEW_TOKEN" in settings.OPTIONAL_SECRETS and "FACTORY_REVIEW_TOKEN" not in settings.SECRETS
+    page = (ROOT / "factory" / "settings.html").read_text()
+    assert "nicht gesetzt, freiwillig" in page and "x.optional" in page
+    for name in ("run-ticket.yml", "review-pr.yml", "orchestrate.yml"):
+        text = (ROOT / ".github" / "workflows" / name).read_text()
+        assert "FACTORY_REVIEW_TOKEN:" in text and "secrets.FACTORY_REVIEW_TOKEN" in text, name
+    caller = (ROOT / "templates" / "product" / ".github" / "workflows" / "factory.yml").read_text()
+    assert caller.count("FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}") == 3      # ticket, orchestrate, pr
+    # only the delivery job of a ticket gets the token, never the job that runs agents
+    ticket = (ROOT / ".github" / "workflows" / "run-ticket.yml").read_text()
+    work, deliver_job = ticket.split("\n  deliver:\n")[0], ticket.split("\n  deliver:\n")[1]
+    assert "secrets.FACTORY_REVIEW_TOKEN" not in work and "secrets.FACTORY_REVIEW_TOKEN" in deliver_job
 
 
 def test_with_the_setting_off_no_review_is_posted(product, monkeypatch):

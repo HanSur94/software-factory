@@ -213,6 +213,7 @@ overrides:
 
 - **Annahmen statt Rückfragen** (`pipeline.questions: assume`): Intake und Planer entscheiden offene Punkte selbst, nehmen die Lesart, die sich später am leichtesten ändern lässt, und schreiben jede Annahme in einen Kommentar am Issue und in den Pull Request („Annahmen, bitte prüfen“). Angehalten wird nur noch für das, was nur du liefern kannst: ein Programm oder Gerät außerhalb des Repos (etwa ein installiertes Spiel), einen Zugang, ein Geheimnis, oder eine Entscheidung, deren falsche Annahme teuer wäre. Große Pläne warten nicht mehr auf `/approve`.
 - **Mergen ohne Richter-Szenarien** (`auto_merge_rules.require_judge: false`): Hat der Richter nichts zu prüfen, merged die Factory, sobald alle Checks auf dem Pull Request grün sind, das Review freigegeben hat und die übrigen Regeln erfüllt sind. Ein Richter, der ausdrücklich durchfällt, hält den Merge weiter auf. Tickets mit Annahmen bleiben beim Menschen, solange `allow_assumptions` nicht gesetzt ist.
+- **Projekte ohne CI** (`auto_merge_rules.allow_without_ci`, Standard aus): Die Factory stellt fest, ob auf den Pull Requests eines Projekts überhaupt etwas läuft (ein Workflow mit `on: pull_request`, ein Check, den der Branch-Schutz verlangt, oder ein Workflow aus `delivery.trigger_workflows`). Wenn nicht, steht das im Pull Request, im Abschlussbericht und auf dem Board („keine CI auf Pull Requests“): Geprüft haben dann nur die Checks der Factory. Mit Auto-Merge bleibt ein solcher Pull Request bei dir und nennt den Grund; mit `allow_without_ci: true` wird er allein auf die Checks der Factory hin gemergt. Auf Checks, die nie kommen, wartet die Factory nicht.
 - **Dein Review am Pull Request** (`pull_request_review` in der `factory.yml` des Projekts): Schickst du auf einem Pull Request der Factory ein Review mit „Request changes“ ab, geht das Ticket mit dem Text des Reviews und seinen Kommentaren an Zeilen als Befunde zurück an den Implementierer (Phase `rework_human`). Checks und Review laufen neu, der Pull Request wird aktualisiert, und die Factory antwortet unter jedem deiner Kommentare mit dem Commit, der ihn aufgenommen hat. Einzelne Kommentare ohne abgeschicktes Review starten nichts: Du kannst frei kommentieren und alles zusammen mit „Request changes“ abschicken. Reviews anderer starten ebenfalls nichts. Höchstens `pipeline.max_rework_rounds` solcher Runden laufen, dann hält das Ticket für dich an. Jedes deiner Reviews, auch eine Freigabe, wird festgehalten, zusammen damit, ob das Review der Factory zum selben Urteil gekommen war; `python3 -m factory report` zeigt, wie oft beide übereinstimmten.
 - **Orchestrator** (`python3 -m factory orchestrate`, im Aufruf-Workflow nach Zeitplan): schaut nach allen Tickets des Projekts und
   - startet Tickets neu, deren Lauf abgebrochen ist (kein Lauf und seit `orchestrator.stale_minutes` kein Ereignis) oder die an einem Fehler der Maschinerie hängen geblieben sind, höchstens `orchestrator.max_auto_restarts` Mal; Stopps, die an der Arbeit liegen (Budget, Nacharbeitsrunden, Richter), bleiben für dich;
@@ -238,6 +239,29 @@ overrides:
 - **Review** (`stations/pr-reviewer.md`): ein frischer Agent, der nur liest, auf dem neuesten Commit. Ein blockierender Befund braucht die genaue Zeile, den zitierten Code, eine konkrete Eingabe, die ihn erreicht, und einen Blick auf Aufrufer und Schutzprüfungen; Stil und „was wäre wenn“ blockieren nie. Gesenkte Hürden (Tests gelöscht oder übersprungen, Grenzwerte gelockert, CI-Schritte entfernt) kommen unter `needs_human`: Das Review darf freigeben, gemergt wird aber nicht ohne dich. Er erscheint als GitHub-Review mit Kommentaren an den Zeilen, als Freigabe, wo GitHub es erlaubt. Mit `FACTORY_REVIEW_TOKEN` (Token einer zweiten Identität als Repository-Secret) zählen seine Freigaben und Änderungswünsche für den Branch-Schutz.
 - **Merge-Regeln** (feste Regeln, kein Modell): neuester Stand geprüft und freigegeben, kein `needs_human`, jeder Check grün (oder jeder aus `pr_agent.merge.required_checks`), wobei ein Commit ganz ohne Check nie grün ist, keine offene Diskussion (seine eigenen blockierenden Kommentare erledigt er, sobald ein späteres Review freigibt), kein Label `do-not-merge`, höchstens `max_changed_lines`, nichts unter `never_paths` (`.github/`, `.factory/`), kein Konflikt und `min_age_minutes` seit dem Review. Der Branch einer Person bleibt nach dem Merge stehen; ein so gemergtes Factory-Ticket endet, als hätte deliver es gemergt.
 - **Auslöser:** `factory.yml` des Projekts startet `review-pr.yml` bei jedem Push auf einen Pull Request aus demselben Repo und beim Kommentar `/factory review` des Besitzers. Der Orchestrator fordert für jeden noch nicht geprüften Stand ein Review an (höchstens `max_reviews_per_sweep` je Lauf; Läufe von Dependabot bekommen keine Secrets und kommen deshalb immer so) und merged, was die Regeln erfüllt, sobald die CI grün ist. Hat das `factory.yml` eines Projekts noch keine Eingabe `pr`, prüft der Orchestrator im eigenen Lauf. Zustand: `prs/N/` auf dem State-Branch; die Entscheidungen stehen im Orchestrator-Bereich des Boards.
+
+### Reviews, die zählen: eine zweite Identität
+
+GitHub lässt niemanden einen Pull Request freigeben oder blockieren, den er selbst geöffnet hat. Die Factory öffnet ihre Pull Requests mit dem Job-Token (`github.token`), ihr eigenes Review darauf kann deshalb nur ein Kommentar sein: Es blockiert nie, und einen Branch-Schutz, der eine Freigabe verlangt, kann die Factory nie erfüllen. Das Review sagt das dann in seiner letzten Zeile („Nur Kommentar: …“).
+
+Eine zweite Identität löst das. Ist das Secret `FACTORY_REVIEW_TOKEN` gesetzt, schreibt die Factory ihre Reviews mit diesem Token: Blockierende Punkte erscheinen als „Changes requested“, eine Freigabe als „Approved“. Das gilt für das Review des Tickets und für den PR-Agenten.
+
+Zwei Wege zu einem solchen Token:
+
+- **Eine GitHub App** (am besten): Lege in deinem Konto eine App mit den Repository-Rechten „Pull requests: Read and write“ und „Contents: Read“ an, installiere sie im Projekt und erzeuge in einem Workflow-Schritt ein Installations-Token (etwa mit `actions/create-github-app-token`). Ein Installations-Token gilt eine Stunde, es liegt also nichts Langlebiges herum.
+- **Ein Bot-Konto**: ein eigener GitHub-Nutzer, der im Projekt Mitarbeiter mit Schreibrecht ist, und ein fein abgestuftes persönliches Token dieses Nutzers, beschränkt auf das Projekt, mit „Pull requests: Read and write“ und „Contents: Read“.
+
+Dann eintragen und weiterreichen:
+
+```bash
+gh secret set FACTORY_REVIEW_TOKEN --repo OWNER/REPO
+```
+
+Die `factory.yml` aus `templates/product/` gibt das Secret schon an die Jobs, die Reviews schreiben (`ticket`, `orchestrate`, `pr`); eine ältere `factory.yml` braucht dort unter `secrets:` die Zeile `FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}`.
+
+Nimm dafür nie dein eigenes Token: Das Review wäre dann deins, und meist bist du es, dessen Freigabe der Branch-Schutz verlangt. Nur der Auslieferungs-Job und der PR-Agent bekommen das Token. Agenten und die Checks des Projekts starten mit einer bereinigten Umgebung und sehen es nie, und aus allem, was die Factory aufschreibt, wird es entfernt.
+
+Ohne das Secret ändert sich nichts: Das Review wird als Kommentar mit dem Hinweis geschrieben, und die Einstellungsseite führt das Secret als „nicht gesetzt, freiwillig“.
 
 ## Ein Projekt anbinden
 
@@ -294,6 +318,17 @@ Ein kleines Kanban-Board zeigt alle Tickets nach ihrem Stand: Eingang, Planung, 
 
 ```bash
 python3 -m factory board
+```
+
+Als Dienst, der beim Anmelden startet und nach einem Absturz wiederkommt (macOS): `setup/install-board-service.sh`.
+
+**Das Board aktuell halten.** Tickets laufen immer mit dem neuesten Code der Factory (`run-ticket.yml@main`), das Board läuft mit dem Code, mit dem es gestartet wurde. Es kennt deshalb seinen eigenen Commit und schaut alle fünf Minuten nach `origin/main`. Ist es zurück, steht das in der Leiste jeder Seite: „Board läuft auf `e702b46`, `main` ist 3 Commits weiter“. „Aktualisieren und neu starten“ holt den neuen Stand (`git merge --ff-only origin/main`) und startet das Board neu; die Seite lädt neu, sobald es wieder antwortet. Angefasst wird nur ein sauberer Checkout von `main`. Steht der Checkout auf einem anderen Branch, hat er Änderungen ohne Commit oder eigene Commits, nennt das Board den Grund und ändert nichts.
+
+Lass das Board deshalb aus einem eigenen, sauberen Klon von `main` laufen, nicht aus dem Checkout, in dem du an der Factory arbeitest:
+
+```bash
+git clone https://github.com/HanSur94/software-factory.git ~/software-factory-board
+~/software-factory-board/setup/install-board-service.sh
 ```
 
 <p align="center"><img src="docs/assets/board-kanban-dark.webp" alt="Das Board mit Kennzahlen, den Tickets, die dich brauchen, und dem Fließband als Kanban" width="100%"></p>

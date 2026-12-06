@@ -223,6 +223,11 @@
       "minimum": 0,
       "description": "How often the orchestrator started this ticket again after its run broke off."
     },
+    "state_restarts": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How often the orchestrator started this ticket again after its state could not be pushed. Counted apart from auto_restarts: the contention is the factory's, not the ticket's."
+    },
     "queued": {
       "type": [
         "string",
