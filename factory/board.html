@@ -2888,7 +2888,7 @@ function compareCards(data) {
     row("Nacharbeits-Runden", r => String(r.reworks));
     row("Review", r => r.review || "–");
     row("Richter", r => r.judge || "–");
-    for (const st of c.stations) row(st.title, r => { const s = r.stations[st.id]; return s ? `${usd(s.cost)}, ${dur(s.seconds)}` : "–"; });
+    for (const st of c.stations) row(st.title, r => { const s = r.stations[st.id]; return s && [usd(s.cost), dur(s.seconds)].filter(v => v !== "–").join(", ") || "–"; });
     wrap.append(t); box.append(wrap);
     return box;
   });
