@@ -155,7 +155,7 @@ def test_the_event_and_the_configuration_take_the_new_fields(tmp_path):
         contracts.validate({**event, "sandbox": {"mode": "docker"}}, "event")
     cfg = native(network={"allow": ["*.example.com", "example.com:8443"], "defaults": True, "local": False})
     contracts.validate(cfg, "config")
-    for bad in ({"sandbox": "container"}, {"network": {"allow": ["https://example.com"]}}, {"network": {"allowed": []}}):
+    for bad in ({"sandbox": "vm"}, {"network": {"allow": ["https://example.com"]}}, {"network": {"allowed": []}}):
         with pytest.raises(Exception):
             contracts.validate({**cfg, "agent": {**cfg["agent"], **bad}}, "config")
 

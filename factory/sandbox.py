@@ -16,17 +16,31 @@ and otherwise runs it without one, and says so in the event.
 
 The agent CLI itself, its file tools and MCP servers are not inside: those stay limited by the CLI's permission
 rules, as before. The names of the settings are Claude Code's (https://code.claude.com/docs/en/sandboxing).
+
+`agent.sandbox: container` is the other way, for Linux runners: the whole agent CLI of a station, with its file
+tools and everything it starts, runs in a throwaway container (`docker run --rm`). The container sees only the
+folders of the run, at the paths they have on the runner: the worktree, the ticket's folder, the repository's git
+data, the caches of `agent.sandbox_write`, and the skill packs (read-only). The runner's home folder, other
+tickets and its keys are not there at all. The image (`agent.container.image`) is the project's: it holds the agent
+CLI and the tools the project's commands need. The network is the container network named in
+`agent.container.network`; this mode has no host allowlist of its own. Not for macOS or a Unity machine.
 """
 from __future__ import annotations
 
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-MODES = ("none", "native")
+MODES = ("none", "native", "container")
+ENGINES = ("docker", "podman")
+LINUX_PACKAGES = ("bubblewrap", "socat")   # what the native mode needs on a Linux runner; macOS brings its own
+# What a container does not take over from the runner's environment: these describe the runner, the image has its own.
+HOST_ENV = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "XDG_CONFIG_HOME", "RUNNER_TEMP", "SSL_CERT_FILE",
+            "NODE_EXTRA_CA_CERTS"}
 
 # Hosts an agent's commands may reach without a project naming them. Read access is what these are for; the
 # agents hold no token (git and gh with a token run in the control script, outside the sandbox).
@@ -49,7 +63,7 @@ KEEP = 20   # blocked requests kept per run
 
 
 def mode(cfg: dict) -> str:
-    """none or native. Anything else counts as none: a typing mistake must not look like protection that is not there."""
+    """none, native or container. Anything else counts as none: a typing mistake must not look like protection that is not there."""
     value = str((cfg.get("agent") or {}).get("sandbox") or "none")
     return value if value in MODES else "none"
 
@@ -116,6 +130,71 @@ def settings(cfg: dict, cwd: Path | str, dirs: list = (), workdir: Path | str | 
             "allowLocalBinding": bool(net.get("local", True)),
         },
     }
+
+
+def container(cfg: dict) -> dict:
+    """agent.container, with its defaults."""
+    own = (cfg.get("agent") or {}).get("container") or {}
+    engine = str(own.get("engine") or ENGINES[0])
+    return {"image": str(own.get("image") or "").strip(), "engine": engine if engine in ENGINES else ENGINES[0],
+            "network": str(own.get("network") or "bridge"), "args": [str(a) for a in own.get("args") or []]}
+
+
+def container_available(cfg: dict) -> tuple[bool, str]:
+    """Whether this runner can put a station into a container, and if not, why."""
+    c = container(cfg)
+    if not sys.platform.startswith("linux"):
+        return False, "ein Container läuft nur auf Linux-Runnern"
+    if not c["image"]:
+        return False, "agent.container.image fehlt"
+    if not shutil.which(c["engine"]):
+        return False, f"{c['engine']} fehlt"
+    return True, ""
+
+
+def git_data(cwd: Path | str) -> str:
+    """The git data of the repository a worktree belongs to. A worktree only points there, so git inside the
+    container needs that folder at the same path. "" when the folder is no checkout."""
+    try:
+        proc = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                              text=True, capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def wrap(cfg: dict, cmd: list[str], cwd: Path | str, dirs: list = (), read_only: list = (), env: dict | None = None,
+         home: Path | str = "") -> list[str]:
+    """The command that runs `cmd` in a throwaway container. Every folder is mounted at the path it has on the
+    runner, so the paths in a prompt and in the CLI's arguments stay true. `home` is an empty folder of this run:
+    inside it is the home folder, with the caches of agent.sandbox_write mounted into it."""
+    c = container(cfg)
+    home_here = os.path.expanduser("~")
+    out = [c["engine"], "run", "--rm", "-i", "--init", "--network", c["network"], "--workdir", str(cwd)]
+    if hasattr(os, "getuid"):   # files the run leaves behind belong to the runner's user, not to root
+        out += ["--user", f"{os.getuid()}:{os.getgid()}"]
+    if home:
+        out += ["-v", f"{home}:{home_here}", "-e", f"HOME={home_here}"]
+    temp = str(Path(tempfile.gettempdir()))
+    writable = [p for p in write_paths(cfg, cwd, dirs) if p != temp] + [git_data(cwd)]   # the container has its own /tmp
+    for path in dict.fromkeys(p for p in writable if p):
+        if path == str(cwd) or Path(path).exists():   # a cache that is not there yet is left out, not created as root
+            out += ["-v", f"{path}:{path}"]
+    for path in dict.fromkeys(str(p) for p in read_only if p):
+        out += ["-v", f"{path}:{path}:ro"]
+    for name in sorted(env or {}):   # by name only: the value never appears in a command line or a log
+        if name not in HOST_ENV:
+            out += ["-e", name]
+    # agent.command may be a path on the runner; inside, the CLI is the image's own.
+    return out + c["args"] + [c["image"], Path(cmd[0]).name, *cmd[1:]]
+
+
+def contained(cfg: dict, why: str = "") -> dict:
+    """For the agent event of a run with agent.sandbox: container: it ran in one, or why it could not."""
+    if why:
+        return {"mode": "unavailable", "why": why}
+    c = container(cfg)
+    return {"mode": "container", "image": c["image"], "network": c["network"]}
 
 
 def blocked(text: str) -> list[str]:

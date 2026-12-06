@@ -478,7 +478,7 @@ The list `agent_commands` says which programs an agent may start. It does not sa
 
 ```yaml
 agent:
-  sandbox: native                     # none (default) | native
+  sandbox: native                     # none (default) | native | container (below)
   sandbox_required: true              # fail the run when this runner cannot build the sandbox
   sandbox_write: ["~/.npm", "Library"]  # caches and folders besides the worktree; relative: in the worktree
   network:
@@ -490,9 +490,28 @@ agent:
 - **The network** goes through a proxy that lets through only hosts on the list. The default list holds the model API, GitHub and the package registries of npm, PyPI, crates.io, Go, RubyGems, Maven, Gradle, NuGet and Unity. Everything else is refused.
 - **What was refused** is in the run's event and on the board, in the step's facts: "Von der Sandbox blockiert: example.org:443". A project that needs the host adds it to `network.allow`.
 
-The agent CLI builds the sandbox with the operating system's own means: Seatbelt on macOS (built in), bubblewrap and socat on Linux (`apt-get install bubblewrap socat`). A runner without them runs the command without a sandbox and the board says "Sandbox: verlangt, aber nicht aktiv"; with `sandbox_required` the run fails instead. Only Claude Code has this sandbox today; a station on another harness says so on the board.
+The agent CLI builds the sandbox with the operating system's own means: Seatbelt on macOS (built in), bubblewrap and socat on Linux (`apt-get install bubblewrap socat`; on GitHub's own Linux runners the factory's workflows install them when the mode is `native`). A runner without them runs the command without a sandbox and the board says "Sandbox: verlangt, aber nicht aktiv"; with `sandbox_required` the run fails instead. Only Claude Code has this sandbox today; a station on another harness says so on the board.
 
 Limits: the sandbox holds the shell commands and everything they start. The CLI's own file tools and MCP servers are not inside; those stay under the CLI's permission rules. Hosts are matched by name, the content of a connection is not inspected. Check a runner once with a real run: `FACTORY_SANDBOX_LIVE=1 python3 -m pytest tests/test_sandbox.py -k live`.
+
+**A whole station in a container** (`agent.sandbox: container`, Linux runners only) is the other way. The agent CLI itself, its file tools and everything it starts run in a throwaway container:
+
+```yaml
+agent:
+  sandbox: container
+  sandbox_required: true
+  container:
+    image: ghcr.io/me/my-project-agent:1   # holds the agent CLI and the tools the project's commands need
+    # engine: podman                       # default: docker
+    # network: none                        # default: bridge; or a network set up on the runner
+    # args: ["--cpus", "4"]                # further arguments of "docker run"
+```
+
+- **The container sees only the run's folders**, at the paths they have on the runner: the worktree, the ticket's folder, the repository's git data, the caches of `sandbox_write` that exist, and the skill packs (read-only). The runner's home folder, other tickets and its keys are not there. The home folder inside is an empty one that is deleted after the run.
+- **Access to the model** reaches the container as an environment variable, by name. A login stored in the runner's home folder is not there, so a run in a container needs the token or the API key.
+- **The network** is the container network you name. This mode has no host allowlist of its own: `bridge` is open, `none` reaches nothing (not the model either), and a network with an outgoing proxy is yours to set up on the runner.
+- **The image is the project's.** The factory does not build or pull one for you beyond what `docker run` does. Which commands may run stays the list of `agent_commands`; RTK is left out, because its hook is a program of the runner. A station in the Codex CLI runs without Codex's own sandbox there, because the container is the sandbox.
+- Not for macOS or a Unity machine: there the mode says "Sandbox: verlangt, aber nicht aktiv" and the run goes on without it, or fails with `sandbox_required`.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 

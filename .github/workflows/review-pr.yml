@@ -44,6 +44,7 @@ jobs:
       work_runner: ${{ steps.route.outputs.work_runner }}
       work_sandboxed: ${{ steps.route.outputs.work_sandboxed }}
       work_install: ${{ steps.route.outputs.work_install }}
+      sandbox_install: ${{ steps.route.outputs.sandbox_install }}
     steps:
       - name: Release worktrees of earlier jobs
         if: runner.environment != 'github-hosted'
@@ -95,6 +96,11 @@ jobs:
         env:
           PACKAGES: ${{ needs.route.outputs.work_install }}
         run: npm install --global --silent $PACKAGES
+      - name: Sandbox tools
+        if: ${{ needs.route.outputs.work_sandboxed == '1' && needs.route.outputs.sandbox_install != '' && runner.os == 'Linux' }}
+        env:
+          PACKAGES: ${{ needs.route.outputs.sandbox_install }}
+        run: sudo apt-get install --yes --no-install-recommends $PACKAGES
       - name: Skill packs
         uses: HanSur94/software-factory@main
         with:

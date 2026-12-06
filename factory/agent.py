@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import os
 import platform
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -108,7 +110,18 @@ def run_agent(
     env = {**clean_env(cfg, profile, h), **(env_extra or {})}
     if "sandbox" in h.capabilities:   # agent.sandbox: native; a harness without one runs as before, and says so
         req.sandbox = sandboxes.settings(cfg, cwd, dirs)
-    rtk = rtks.find(cfg) if "shell_hook" in h.capabilities else ""
+    # agent.sandbox: container: the whole CLI of this run in a throwaway container, whatever the harness.
+    contained, no_container = sandboxes.mode(cfg) == "container", ""
+    if contained:
+        contained, no_container = sandboxes.container_available(cfg)
+        if not contained and ac.get("sandbox_required"):
+            return AgentResult(False, error=f"sandbox: no container on this runner ({no_container}), and "
+                                            "agent.sandbox_required is set", model=model, harness=h.name,
+                               sandbox=sandboxes.contained(cfg, no_container))
+    if contained and "own_sandbox" in h.capabilities:
+        req.sandboxed = True   # the container is the sandbox; a sandbox inside one needs rights a container lacks
+    # RTK's hook is a program of the runner; it is not in the container.
+    rtk = rtks.find(cfg) if "shell_hook" in h.capabilities and not contained else ""
     if rtk:
         req.rtk_hook = rtks.hook_command()
         req.rtk_allowed = [] if box else rtks.allowed(rtk, h.shell_prefixes(req))
@@ -119,6 +132,10 @@ def run_agent(
     req.mcp_config, req.mcp_allowed, req.mcp_denied = servers.config, servers.allowed, servers.denied
     prompt = req.prompt = prompt + servers.note
     cmd = h.argv(req)
+    home = ""
+    if contained:
+        home = tempfile.mkdtemp(prefix="factory-home-")
+        cmd = sandboxes.wrap(cfg, cmd, cwd, dirs, [*plugin_dirs, *([req.mcp_config] if req.mcp_config else [])], env, home)
 
     minutes = float(rc.get("timeout_minutes", 30))
     started = time.time()
@@ -126,6 +143,8 @@ def run_agent(
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 cwd=str(cwd), env=env)
     except FileNotFoundError:
+        if home:
+            shutil.rmtree(home, ignore_errors=True)
         return AgentResult(False, error=f"agent command not found: {cmd[0]}", model=model, harness=h.name,
                            mcp=servers.record({}))
 
@@ -156,13 +175,16 @@ def run_agent(
         code = proc.wait()
     finally:
         timer.cancel()
+        if home:
+            shutil.rmtree(home, ignore_errors=True)
     duration = time.time() - started
 
     end = stream.final(model)
     if "cost" not in h.capabilities:   # a CLI that reports tokens only: the price table says what they cost
         end.cost_usd = prices.cost(cfg, model, end.tokens)
     seen = dict(skills=stream.skills, turns=end.turns, tool_calls=sum(stream.tools.values()),
-                sandbox=sandboxes.record(cfg, stream.blocked) if req.sandbox else sandboxes.unsupported(cfg, h),
+                sandbox=(sandboxes.contained(cfg, no_container) if sandboxes.mode(cfg) == "container" else
+                         sandboxes.record(cfg, stream.blocked) if req.sandbox else sandboxes.unsupported(cfg, h)),
                 subagents=stream.subagents, tools=stream.tools, tokens=end.tokens, context_peak=stream.context_peak,
                 context_window=end.context_window, subscription=stream.subscription,
                 cost_usd=end.cost_usd, duration_s=duration, model=model, harness=h.name,

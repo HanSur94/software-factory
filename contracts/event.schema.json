@@ -114,14 +114,21 @@
       "type": "object"
     },
     "sandbox": {
-      "description": "The sandbox of the run's shell commands (factory/sandbox.py): mode native or unavailable (with why), and what it refused (blocked: hosts and paths; more: how many further).",
+      "description": "The sandbox of the run (factory/sandbox.py): mode native (its shell commands), container (the whole run, with image and network) or unavailable (with why), and what it refused (blocked: hosts and paths; more: how many further).",
       "type": "object",
       "properties": {
         "mode": {
           "enum": [
             "native",
+            "container",
             "unavailable"
           ]
+        },
+        "image": {
+          "type": "string"
+        },
+        "network": {
+          "type": "string"
         },
         "why": {
           "type": "string"
