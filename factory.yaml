@@ -291,6 +291,24 @@ agent:
   version: latest                  # Version des Standard-Harness auf dem Runner (agent.versions.<harness> für andere)
   setting_sources: project         # keine Nutzer-Einstellungen, Hooks oder Plugins des Rechners
   strict_mcp: true
+  # Sandbox für die Shell-Befehle der Agents (factory/sandbox.py). none: wie bisher, nur die Liste erlaubter
+  # Befehle begrenzt sie. native: Jeder Befehl läuft in der Sandbox des Betriebssystems (Seatbelt auf macOS,
+  # bubblewrap auf Linux): Schreiben nur im Worktree, im Ticket-Ordner, im Temp-Ordner und in sandbox_write,
+  # Netz nur zu den Hosts der Standardliste und aus network.allow. Was blockiert wurde, steht am Lauf im Board.
+  sandbox: none
+  sandbox_required: false          # true: ein Lauf bricht ab, wenn der Runner keine Sandbox bauen kann
+  sandbox_write:                   # Caches der Paketmanager; ohne sie scheitern Installationen in der Sandbox
+    - "~/.npm"
+    - "~/.cache"
+    - "~/Library/Caches"
+    - "~/.cargo"
+    - "~/.gradle"
+    - "~/.m2"
+    - "~/.nuget"
+  network:
+    defaults: true                 # Paket-Registries, GitHub, die Modell-API (DEFAULT_ALLOW in factory/sandbox.py)
+    allow: []                      # weitere Hosts des Projekts: example.com, *.example.com, example.com:8443
+    local: true                    # Befehle dürfen Ports auf diesem Rechner öffnen und ansprechen (Test-Server)
   env_passthrough: []
   rtk: true                        # RTK (Rust Token Killer) kürzt die Ausgaben der Shell-Befehle; wirkt nur, wo rtk installiert ist
 

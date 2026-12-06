@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import harness as harnesses
 from . import rtk as rtks
+from . import sandbox as sandboxes
 from .config import sandboxed
 
 # Agents and project checks get a scrubbed environment: no GitHub token, nothing
@@ -54,6 +55,7 @@ class AgentResult:
     tokens: dict = field(default_factory=dict)   # input, output, cache_read, cache_write
     context_peak: int = 0                        # most tokens in the context window at any point of the run
     context_window: int = 0                      # size of the model's context window
+    sandbox: dict = field(default_factory=dict)  # the sandbox of the run's commands: mode, and what it refused
     subscription: dict = field(default_factory=dict)   # window -> {start, end, resets_at}: share of the plan's limit used
     rtk: dict = field(default_factory=dict)      # commands RTK shortened and tokens it saved (estimate), when it ran
     harness: str = ""
@@ -101,6 +103,8 @@ def run_agent(
         agent_commands=list(profile.get("agent_commands") or []), sandboxed=box,
         command=(ac.get("command") if default else "") or "", settings=ac)
     env = {**clean_env(cfg, profile, h), **(env_extra or {})}
+    if "sandbox" in h.capabilities:   # agent.sandbox: native; a harness without one runs as before, and says so
+        req.sandbox = sandboxes.settings(cfg, cwd, dirs)
     rtk = rtks.find(cfg) if "shell_hook" in h.capabilities else ""
     if rtk:
         req.rtk_hook = rtks.hook_command()
@@ -148,6 +152,7 @@ def run_agent(
 
     end = stream.final(model)
     seen = dict(skills=stream.skills, turns=end.turns, tool_calls=sum(stream.tools.values()),
+                sandbox=sandboxes.record(cfg, stream.blocked) if req.sandbox else sandboxes.unsupported(cfg, h),
                 subagents=stream.subagents, tools=stream.tools, tokens=end.tokens, context_peak=stream.context_peak,
                 context_window=end.context_window, subscription=stream.subscription,
                 cost_usd=end.cost_usd, duration_s=duration, model=model, harness=h.name,

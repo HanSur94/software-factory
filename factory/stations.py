@@ -169,6 +169,7 @@ def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out
                      outcome="ok" if result.ok else "error", detail=None if result.ok else result.error[:200],
                      skills_offered=usable, skills_used=result.skills, turns=result.turns,
                      tool_calls=result.tool_calls, subagents=result.subagents, tools=result.tools, runtime=where,
+                     sandbox=result.sandbox or None,
                      tokens=result.tokens or None, context_peak=result.context_peak or None,
                      context_window=result.context_window or None, subscription=result.subscription or None,
                      rtk=result.rtk or None, seq=seq, task=task)

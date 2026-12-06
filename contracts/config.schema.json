@@ -637,6 +637,48 @@
         "strict_mcp": {
           "type": "boolean"
         },
+        "sandbox": {
+          "description": "none: shell commands of an agent run as they are. native: in the operating system's sandbox, with limited writes and a network allowlist (factory/sandbox.py).",
+          "enum": [
+            "none",
+            "native"
+          ]
+        },
+        "sandbox_required": {
+          "description": "true: a run fails on a runner that cannot build the sandbox. false: it runs without one and the event says so.",
+          "type": "boolean"
+        },
+        "sandbox_write": {
+          "description": "Further folders the sandboxed commands may write to, such as package caches. Relative entries are folders in the worktree.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "network": {
+          "description": "Which hosts the sandboxed commands may reach.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "defaults": {
+              "description": "Include the factory's default list (package registries, GitHub, the model API).",
+              "type": "boolean"
+            },
+            "allow": {
+              "description": "Hosts of the project, as example.com, *.example.com or example.com:8443.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(\\*\\.)?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(:[0-9]{1,5})?$"
+              }
+            },
+            "local": {
+              "description": "Commands may listen on ports of this machine and talk to them (test servers).",
+              "type": "boolean"
+            }
+          }
+        },
         "rtk": {
           "description": "RTK shortens what shell commands print before the agent reads it; acts only where rtk is installed.",
           "type": "boolean"

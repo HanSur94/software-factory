@@ -92,6 +92,30 @@
       "description": "Where the station ran.",
       "type": "object"
     },
+    "sandbox": {
+      "description": "The sandbox of the run's shell commands (factory/sandbox.py): mode native or unavailable (with why), and what it refused (blocked: hosts and paths; more: how many further).",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "native",
+            "unavailable"
+          ]
+        },
+        "why": {
+          "type": "string"
+        },
+        "blocked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "more": {
+          "type": "integer"
+        }
+      }
+    },
     "tokens": {
       "description": "input, output, cache_read, cache_write",
       "type": "object",

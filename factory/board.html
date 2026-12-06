@@ -524,6 +524,7 @@
   .said code { font: 12px var(--mono); padding: 0 4px; border-radius: var(--r-sm); background: var(--surface-3); overflow-wrap: anywhere; }
   .said b { font-weight: 600; }
   .stepbody .fact { font: 12px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .stepbody .fact.bad { color: var(--bad); }
   .sskill { font: 12px var(--mono); color: var(--ok); } .sskill.unused { color: var(--warn); }
   .stepbody .linkbtn { justify-self: start; margin-top: 4px; padding: 4px 0; border: none; background: none; font: 500 12.5px var(--sans); color: var(--accent); cursor: pointer; }
   .stepbody .linkbtn:hover { text-decoration: underline; }
@@ -887,6 +888,14 @@ const amount = (cost, tokens) => MONEY ? usd(cost) : toks(tokens) + (tokens ? " 
 const amountShort = (cost, tokens) => MONEY ? usd(cost) : toks(tokens);
 const short = k => k.includes(":") ? k.split(":")[1] : k;
 const num = n => Number(n || 0).toLocaleString("de-DE");
+// The sandbox of a run's shell commands (factory/sandbox.py): whether it had one, and what it refused.
+const sandboxLines = s => {
+  if (!s) return [];
+  const out = [[s.mode === "native" ? "Sandbox: Befehle laufen in der Sandbox des Betriebssystems (Schreiben nur in den eigenen Ordnern, Netz nur zu erlaubten Hosts)"
+    : "Sandbox: verlangt, aber nicht aktiv" + (s.why ? " (" + s.why + ")" : ""), s.mode === "native" ? "fact" : "fact bad"]];
+  if (s.blocked && s.blocked.length) out.push(["Von der Sandbox blockiert: " + s.blocked.join(", ") + (s.more ? " und " + s.more + " weitere" : ""), "fact bad"]);
+  return out;
+};
 // What RTK took out of the shell output before the agent read it (an estimate from rtk's own count).
 const rtkLine = k => !k || !k.commands ? "" : `RTK: ${num(k.commands)} Befehle gekürzt, etwa ${toks(k.saved)} Tokens gespart` +
   (k.input ? ` (${Math.round(k.saved / k.input * 100)} % der Ausgabe)` : "");
@@ -1281,6 +1290,7 @@ function stepFold(c, s, r, idx) {
                  tools.length ? "Tools: " + tools.join(" · ") : "", r.tokens ? tokens(r.tokens) : "",
                  r.context_peak ? context(r.context_peak, r.context_window) : "", rtkLine(r.rtk), r.where ? "Ort: " + r.where : ""].filter(Boolean);
   facts.forEach(f => box.append(el("div", "fact", f)));
+  sandboxLines(r.sandbox).forEach(([text, cls]) => box.append(el("div", cls, text)));
   if (r.skills_used) {
     const unused = r.skills_offered.filter(k => !r.skills_used.includes(k));
     if (r.skills_used.length) box.append(el("div", "sskill", "Skills benutzt: " + r.skills_used.map(short).join(", ")));
