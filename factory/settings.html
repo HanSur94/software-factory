@@ -251,6 +251,7 @@ function sections() {
       { path: ["roles", name, "timeout_minutes"], label: "Zeitlimit (Minuten)", type: "number", min: 1, step: 1 },
       { path: ["roles", name, "fallback"], label: "Ersatzmodell", type: "text", list: "models", optional: true },
       { path: ["roles", name, "skills"], label: "Skills", type: "list" },
+      { path: ["roles", name, "mcp"], label: "MCP-Server", type: "list", help: "Namen aus dem Abschnitt „MCP-Server“. Wirkt nur für Server, die eingeschaltet sind." },
       ...(name === "reviewer" ? [{ path: ["roles", name, "sensitive_skills"], label: "Skills bei sensiblen Tickets", type: "list" }] : []),
     ] })) });
   // Every station's prompt, editable. Shown is the text in force; a field set back to the file's text is no override.
@@ -277,6 +278,14 @@ function sections() {
       { path: ["plugins", name, "enabled"], label: "Eingeschaltet", type: "select", options: ONOFF },
       { path: ["plugins", name, "repo"], label: "Repo (owner/name)", type: "text" },
       { path: ["plugins", name, "ref"], label: "Commit (40 Zeichen)", type: "text" },
+    ] })) });
+  out.push({ title: "MCP-Server", help: "Werkzeuge, die es nur als MCP-Server gibt, etwa Design-Dateien. Freiwillig: Ein Server ist aus, bis er hier eingeschaltet wird, und eine Station bekommt ihn nur, wenn sie ihn unter „Stationen“ nennt. Fehlt das Programm auf dem Runner oder antwortet es nicht, läuft das Ticket ohne ihn.", groups:
+    Object.keys(e.mcp || {}).map(name => ({ title: name, fields: [
+      { path: ["mcp", name, "enabled"], label: "Eingeschaltet", type: "select", options: ONOFF },
+      { path: ["mcp", name, "command"], label: "Programm (Name oder voller Pfad)", type: "text" },
+      { path: ["mcp", name, "args"], label: "Argumente", type: "list" },
+      { path: ["mcp", name, "tools"], label: "Werkzeuge", type: "select", options: [["read", "nur lesende"], ["write", "alle, für Stationen, die schreiben dürfen"]] },
+      { path: ["mcp", name, "read_tools"], label: "Lesende Werkzeuge (zusätzlich)", type: "list", optional: true, help: "Nur nötig, wenn der Server seine lesenden Werkzeuge nicht selbst kennzeichnet." },
     ] })) });
   if (scope === "global") out.push({ id: "rechner", title: "Rechner", help: "Wann die Seite „Rechner“ warnt.", fields: [
     { path: ["machine", "warn_load"], label: "Warnen ab Prozessen je Kern", type: "number", min: 0.1, step: 0.1, help: "So viele Prozesse je Kern dürfen gleichzeitig rechnen wollen, bevor die Seite warnt." },

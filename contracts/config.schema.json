@@ -118,6 +118,14 @@
             "string",
             "null"
           ]
+        },
+        "mcp": {
+          "type": "array",
+          "description": "MCP servers (section mcp) this role gets, when they are switched on.",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
         }
       }
     },
@@ -899,6 +907,66 @@
             "require_threads_resolved": {
               "type": "boolean"
             }
+          }
+        }
+      }
+    },
+    "mcp": {
+      "type": "object",
+      "description": "MCP servers a role can be given (roles.<role>.mcp). Off by default; a server that is missing or does not answer is left out of the run.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The program that speaks MCP over stdio: a name on the PATH or a full path."
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Further variables for the server. No secrets: this file is in the repository."
+          },
+          "tools": {
+            "enum": [
+              "read",
+              "write"
+            ],
+            "description": "read: only tools known to change nothing. write: all tools, for roles that may write."
+          },
+          "read_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tools that change nothing, when the server does not mark them itself (readOnlyHint)."
+          },
+          "note": {
+            "type": "string",
+            "description": "One or two sentences for the prompt: what the server is for."
+          },
+          "probe_seconds": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "How long the server may take to answer before a run (default 15)."
           }
         }
       }

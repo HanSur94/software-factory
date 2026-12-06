@@ -1286,6 +1286,11 @@ function stepFold(c, s, r, idx) {
     if (r.skills_used.length) box.append(el("div", "sskill", "Skills benutzt: " + r.skills_used.map(short).join(", ")));
     if (unused.length) box.append(el("div", "sskill unused", "angeboten, nicht benutzt: " + unused.map(short).join(", ")));
   }
+  // MCP servers of the run (factory/mcp.py): what it called, what it had and left alone, what was skipped and why.
+  if (r.mcp_used && r.mcp_used.length) box.append(el("div", "sskill", "MCP benutzt: " + r.mcp_used.join(", ")));
+  const idle = (r.mcp_offered || []).filter(n => !(r.mcp_used || []).some(u => u.startsWith(n + "/")));
+  if (idle.length) box.append(el("div", "sskill unused", "MCP angeboten, nicht benutzt: " + idle.join(", ")));
+  Object.entries(r.mcp_missing || {}).forEach(([n, why]) => box.append(el("div", "sskill unused", "MCP übersprungen: " + n + " (" + why + ")")));
   const open = el("button", "linkbtn", "ganze Sitzung ansehen ›"); open.type = "button";
   open.onclick = e => { e.stopPropagation(); station = s.id; shown = ""; draw(); load(c); };
   box.append(open);

@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import harness as harnesses
+from . import mcp as mcps
 from . import rtk as rtks
 from .config import sandboxed
 
@@ -56,6 +57,7 @@ class AgentResult:
     context_window: int = 0                      # size of the model's context window
     subscription: dict = field(default_factory=dict)   # window -> {start, end, resets_at}: share of the plan's limit used
     rtk: dict = field(default_factory=dict)      # commands RTK shortened and tokens it saved (estimate), when it ran
+    mcp: dict = field(default_factory=dict)      # MCP servers of the run: offered, missing (why), used (server/tool)
     harness: str = ""
 
 
@@ -107,6 +109,10 @@ def run_agent(
         req.rtk_allowed = [] if box else rtks.allowed(rtk, h.shell_prefixes(req))
         env.update(FACTORY_RTK=rtk, FACTORY_RTK_ALLOW="*" if box else json.dumps(req.rtk_allowed))
         rtk_before = rtks.gain(rtk, cwd)
+    # The role's MCP servers that answer on this runner (factory/mcp.py). One that does not is left out and noted.
+    servers = mcps.prepare(cfg, role, h, env)
+    req.mcp_config, req.mcp_allowed, req.mcp_denied = servers.config, servers.allowed, servers.denied
+    prompt = req.prompt = prompt + servers.note
     cmd = h.argv(req)
 
     minutes = float(rc.get("timeout_minutes", 30))
@@ -115,7 +121,8 @@ def run_agent(
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 cwd=str(cwd), env=env)
     except FileNotFoundError:
-        return AgentResult(False, error=f"agent command not found: {cmd[0]}", model=model, harness=h.name)
+        return AgentResult(False, error=f"agent command not found: {cmd[0]}", model=model, harness=h.name,
+                           mcp=servers.record({}))
 
     timed_out = threading.Event()
 
@@ -152,6 +159,7 @@ def run_agent(
                 context_window=end.context_window, subscription=stream.subscription,
                 cost_usd=end.cost_usd, duration_s=duration, model=model, harness=h.name,
                 rtk=rtks.since(rtk_before, rtks.gain(rtk, cwd)) if rtk else {})
+    seen["mcp"] = servers.record(stream.tools)
     if timed_out.is_set():
         return AgentResult(False, error=f"timed out after {minutes:g} minutes", **seen)
     if code != 0 or end.error or not end.done:

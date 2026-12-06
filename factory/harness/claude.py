@@ -132,7 +132,7 @@ class Claude(Harness):
     command = "claude"
     package = "@anthropic-ai/claude-code"
     capabilities = frozenset({"budget_cap", "fallback_model", "effort", "tool_allowlist", "plugins", "skill_tool",
-                              "slash_commands", "cost", "subscription", "shell_hook"})
+                              "slash_commands", "cost", "subscription", "shell_hook", "mcp"})
     auth_env = frozenset({"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"})
     env_keep = frozenset({"CLAUDE_CONFIG_DIR"})
     secrets = {"CLAUDE_CODE_OAUTH_TOKEN": "Zugang der Agents zu Claude (aus `claude setup-token`)"}
@@ -148,6 +148,8 @@ class Claude(Harness):
             cmd += ["--fallback-model", req.fallback]
         if s.get("setting_sources"):
             cmd += ["--setting-sources", s["setting_sources"]]
+        if req.mcp_config:   # only the role's servers; --strict-mcp-config keeps every other one out
+            cmd += ["--mcp-config", str(req.mcp_config)]
         if s.get("strict_mcp", True):
             cmd += ["--strict-mcp-config"]
         if req.rtk_hook:
@@ -161,6 +163,13 @@ class Claude(Harness):
         else:
             cmd += ["--permission-mode", "acceptEdits", "--allowedTools",
                     *allowed_tools(req.tools, req.agent_commands, req.rtk_allowed)]
+        if req.mcp_config:
+            # Without a sandbox --allowedTools is the last option above and takes these names too. With one, every
+            # tool is allowed, so the ones the role may not call are named as forbidden; that holds in both cases.
+            if not req.sandboxed:
+                cmd += req.mcp_allowed
+            if req.mcp_denied:
+                cmd += ["--disallowedTools", *req.mcp_denied]
         return cmd
 
     def shell_prefixes(self, req: Request) -> list[str]:

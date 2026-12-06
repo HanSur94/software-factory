@@ -170,6 +170,8 @@ def workflow(status: dict, ticket: dict, verdict: dict | None, events: list[dict
                  "task": e.get("task", ""),
                  # None = this run was made before skills were recorded
                  "skills_used": e.get("skills_used"), "skills_offered": e.get("skills_offered") or [],
+                 "mcp_offered": e.get("mcp_offered") or [], "mcp_used": e.get("mcp_used") or [],
+                 "mcp_missing": e.get("mcp_missing") or {},
                  "turns": e.get("turns", 0), "subagents": e.get("subagents", 0),
                  "tools": e.get("tools") or {}, "where": _where(e.get("runtime")), "runner": (e.get("runtime") or {}).get("runner") or "",
                  "tokens": e.get("tokens") or None, "context_peak": e.get("context_peak") or 0,

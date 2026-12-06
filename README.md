@@ -162,6 +162,31 @@ The same values can be changed in the files. The most common moves:
 
 Budget, satisfaction threshold and the rule for arming are example values.
 
+### MCP servers for single roles
+
+Agents run without any MCP server (`agent.strict_mcp`). Some tools exist only as one, for example design files that can be read only through their app. Such a server can be given to single roles. All of it is voluntary, and no ticket needs it to finish.
+
+```yaml
+mcp:
+  pencil:
+    enabled: false                 # a project switches it on: settings page or overrides in its profile
+    command: /Applications/Pen.app/Contents/Resources/app.asar.unpacked/out/mcp-server-darwin-arm64
+    args: ["--app", "desktop", "--agent", "claudeCodeCLI"]
+    tools: read                    # read: only tools that change nothing; write: all, for roles that may write
+roles:
+  implementer:
+    mcp: [pencil, open_design]
+  reviewer:
+    mcp: [pencil]
+```
+
+- **Only the role's servers:** a run gets a configuration file with the servers its role names and that are switched on. Other roles do not see them, and servers configured on the machine stay out.
+- **Only the tools the role may call:** a role that only reads (reviewer) gets the tools that change nothing, whatever the server allows. Which those are, the server says itself (`readOnlyHint`); for a server that does not, name them under `read_tools`.
+- **A server that fails is left out:** before a run the server is started for a moment and asked for its tools. If the program is missing on the runner, does not start or does not answer, the run goes on without it. The agent event and the board say which servers a run had, which were left out and why, and which tools it called.
+- **What the server is for** goes into the prompt of the roles that have it (`note`).
+
+Two servers are prepared and switched off: Pencil (`.pen` design files) and Open Design. Pencil's server belongs to the desktop app, so it works on a runner where that app is installed (your own Mac), not on a GitHub runner. Open Design's server (`od mcp`) needs its daemon running; on macOS `od` is often `/usr/bin/od`, so enter the full path the app shows. Design files the runner should read belong in the project's repository (for example `design/*.pen`), and the ticket names the file.
+
 ### Harnesses
 
 A station needs only this from the agent: run a prompt in a folder, report result and cost. What a CLI calls and prints for that is written in an adapter under `factory/harness/`. An adapter builds the call (`argv`), reads the output line by line into neutral events (`text`, `tool`, `result`) and says in `capabilities` what the CLI can do itself: budget limit, fallback model, effort, command allowlists, plugins, skill tool, cost reporting. Time limit, cleaned environment, session log and contracts stay in `agent.py` and apply to every adapter alike.
