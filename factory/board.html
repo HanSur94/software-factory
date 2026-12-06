@@ -690,6 +690,20 @@
   .call.bad .tname, .call.bad .targ { color: var(--bad); }
   .call .lbl { font: 600 12px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 6px 12px 4px; }
   .call pre { margin: 0 12px 10px; max-height: 300px; }
+  /* Pull requests the PR agent looks after: cards with a review only */
+  .prcards { margin: 0 0 18px; }
+  .prcards h3 { font: 600 12px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+  .prcards .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
+  .prcard { display: block; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface);
+    color: var(--text); text-decoration: none; }
+  .prcard:hover { border-color: var(--accent); text-decoration: none; }
+  .prcard .top { display: flex; gap: 8px; align-items: baseline; font: 12px var(--mono); color: var(--muted); }
+  .prcard .top .who { margin-left: auto; white-space: nowrap; }
+  .prcard .name { margin: 4px 0 6px; font-size: 13.5px; font-weight: 500; overflow-wrap: anywhere; }
+  .prcard .verdict { font-size: 12.5px; }
+  .prcard .verdict.approved { color: var(--ok); } .prcard .verdict.changes { color: var(--bad); }
+  .prcard .verdict.yours { color: var(--warn); } .prcard .verdict.waiting { color: var(--muted); }
+  .prcard .note { margin-top: 3px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
   #detail h3 { font: 600 12px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 26px 0 10px;
     display: flex; align-items: center; gap: 8px; }
   #detail h3::after { content: ""; flex: 1; height: 1px; background: var(--line); }
@@ -1881,6 +1895,7 @@ function draw(columns) {
     if (!here.paused) bar.append(projectStop(here));
     orch.append(bar);
   }
+  if (here && here.prs && here.prs.length) orch.append(prCards(here.prs));
 
   // Needs you: everything that stands still until a person acts, most urgent first.
   const att = document.getElementById("attention"); att.replaceChildren();
@@ -2017,6 +2032,28 @@ const ACTION = { started: ["▶", "gestartet", "acc"], restarted: ["↻", "neu a
 const sinceMin = ts => (Date.now() - Date.parse(ts)) / 60000;
 
 // How the orchestrator is doing: on time, late, or never seen.
+// Pull requests the PR agent reviews: not tickets, so no stations. One card each, with the review's verdict.
+const PR_AUTHOR = { owner: "von dir", bot: "Bot", collaborator: "Mitarbeit", factory: "Factory" };
+function prCards(prs) {
+  const box = el("section", "prcards"); box.setAttribute("aria-label", "Pull Requests beim PR-Agenten");
+  box.append(el("h3", null, "Pull Requests beim PR-Agenten (" + prs.length + ")"));
+  const list = el("div", "list");
+  for (const pr of prs) {
+    const a = el("a", "prcard"); a.href = pr.url || "#"; a.target = "_blank"; a.rel = "noopener";
+    a.title = "Nur Review, keine weiteren Stationen. Öffnet den Pull Request auf GitHub.";
+    const top = el("div", "top"); top.append(el("span", null, "PR #" + pr.number), el("span", null, pr.head || ""));
+    top.append(el("span", "who", PR_AUTHOR[pr.author] || pr.login || ""));
+    a.append(top, el("div", "name", pr.title || "Pull Request " + pr.number), el("div", "verdict " + pr.state, pr.text));
+    if (pr.note) a.append(el("div", "note", pr.note));
+    const facts = [pr.rounds > 1 ? pr.rounds + " Reviews" : null, pr.spent_usd && MONEY ? pr.spent_usd.toFixed(2) + " $" : null,
+      pr.reviewed_at ? "geprüft " + ago(pr.reviewed_at) : null].filter(Boolean);
+    if (facts.length) a.append(el("div", "note", facts.join(", ")));
+    list.append(a);
+  }
+  box.append(list);
+  return box;
+}
+
 function orchHealth(o) {
   const last = o.sweeps[0];
   if (!last) return { word: "Noch kein Lauf aufgezeichnet", tone: "", led: "" };

@@ -169,6 +169,7 @@ def cmd_orchestrate(args) -> int:
     if pragent.settings(ctx.cfg)["mode"] != "off":
         try:   # every open pull request: a review for each new head, a merge for each that passes
             prs = pragent.sweep(ctx, done["decisions"], review_now=lambda n: pragent.run(ctx, n))
+            helpers["prs"] = prs.pop("open", [])   # for the board: one review-only card per open pull request
             helpers["pr_agent"] = ", ".join(f"{k} {','.join(map(str, v))}" for k, v in prs.items() if v) or "nichts zu tun"
             _output(pr_agent=helpers["pr_agent"])
         except Exception as exc:   # the PR agent must not fail the sweep
