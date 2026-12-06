@@ -22,6 +22,12 @@ class LocalState:
     def tickets_dir(self) -> Path:
         return self.root / "tickets"
 
+    def open_pr(self, number: int) -> Path:
+        """The PR agent's folder for one pull request (factory/pragent.py)."""
+        d = self.root / "prs" / str(number)
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
     def save(self, message: str) -> None:
         pass
 
@@ -67,6 +73,13 @@ class BranchState:
     def tickets_dir(self) -> Path:
         self._checkout()
         return self.wt / "tickets"
+
+    def open_pr(self, number: int) -> Path:
+        """The PR agent's folder for one pull request (factory/pragent.py)."""
+        self._checkout()
+        d = self.wt / "prs" / str(number)
+        d.mkdir(parents=True, exist_ok=True)
+        return d
 
     def _abort_rebase(self) -> None:
         """A rebase cut off earlier (a failed save) blocks every later one."""
