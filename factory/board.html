@@ -1566,7 +1566,11 @@ function panel(c) {
   const pair = (k, v) => { if (!v) return; kv.append(el("dt", null, k)); const dd = el("dd"); dd.append(v); kv.append(dd); };
   if (c.branch) { const v = el("span"); v.append(c.branch_url ? link(c.branch_url, c.branch) : el("code", null, c.branch)); if (c.base) v.append(" → " + c.base); pair("Branch", v); }
   pair("Worktree", c.worktree ? el("code", null, c.worktree) : null);
-  for (const wk of c.workers || []) pair(`Arbeiter ${wk.task}`, el("code", null, wk.worktree));
+  for (const wk of c.workers || []) {
+    // A wave that is out on other runners (pipeline.distributed_workers): which runner has the task, and how far it is.
+    const out = wk.state_text ? [wk.state_text, wk.runner ? "Runner " + wk.runner : wk.host === "github-hosted" ? "GitHub-Runner" : "", wk.error].filter(Boolean).join(", ") : "";
+    pair(`Arbeiter ${wk.task}`, out ? el("span", null, out) : el("code", null, wk.worktree));
+  }
   if (w.totals.tokens && Object.keys(w.totals.tokens).length) pair("Tokens", tokens(w.totals.tokens).replace("Tokens: ", ""));
   if (plan(w.totals.subscription)) pair("Claude-Abo", plan(w.totals.subscription));
   if (w.run_urls.length > 1) { const v = el("span"); w.run_urls.forEach((u, i) => { if (i) v.append(" · "); v.append(link(u, `${i + 1}`)); }); pair("Läufe", v); }

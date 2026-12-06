@@ -356,3 +356,76 @@ def test_the_work_command_reports_the_wave_as_json(product, monkeypatch, tmp_pat
         monkeypatch.setattr(pipeline, "work", lambda ctx, outcome=outcome: outcome)
         assert cli.cmd_work(Namespace()) == 0
         assert target.read_text().splitlines() == [f"status={outcome}", "branch=factory/1-x", f"wave={wave}"]
+
+
+# ---- what the board shows while a wave is out, and a dry run of a wave ----------------------------------------------
+
+def test_the_board_shows_each_worker_job_while_the_wave_is_out(product, monkeypatch):
+    from factory import board
+    out(monkeypatch)
+    use(monkeypatch, parts)
+    assert cli.main(product.args) == 0                                     # hands T1 and T2 out
+    state = product.work / "state"
+    card = lambda: next(c for c in board.local_cards(state) if c["number"] == 1)
+    waiting = card()
+    assert waiting["wave_out"] and [(w["task"], w["state"], w["runner"]) for w in waiting["workers"]] == [
+        ("T1", "waiting", ""), ("T2", "waiting", "")]
+    assert "T1, T2 laufen gleichzeitig, jeder auf einem eigenen Runner" in next(
+        s["summary"] for s in waiting["workflow"]["stations"] if s["id"] == "implementer")
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "self-hosted")
+    monkeypatch.setenv("RUNNER_NAME", "mac-1")
+    distributed.work(job(product), "T1")                                    # one job is through
+    second = product.run_dir / "workers" / "T2"                             # the other has started and works
+    second.mkdir(parents=True)
+    (second / "worker.json").write_text(json.dumps({"task": "T2", "runner": "mac-2", "host": "self-hosted", "started": "2026-12-06T10:00:00Z"}))
+    (second / "activity.jsonl").write_text(json.dumps({"ts": "2999-01-01T00:00:00Z", "station": "implementer", "round": 1,
+                                                       "tool": "Bash", "text": "npm test", "task": "T2"}) + "\n")
+    during = card()
+    assert [(w["task"], w["state"], w["runner"], w["state_text"]) for w in during["workers"]] == [
+        ("T1", "done", "mac-1", "fertig"), ("T2", "running", "mac-2", "läuft")]
+    assert json.loads((product.run_dir / "workers" / "T1" / "worker.json").read_text())["runner"] == "mac-1"
+    last = during["workflow"]["activity"][-1]                               # the live view shows a worker's tool calls
+    assert (last["task"], last["text"]) == ("T2", "npm test")
+
+    (second / "result.json").write_text(json.dumps({"task": "T2", "sha": None, "error": "Budget des Tickets aufgebraucht", "runner": "mac-2"}))
+    failed = card()["workers"][1]
+    assert (failed["state"], failed["error"]) == ("failed", "Budget des Tickets aufgebraucht")
+    page = (ROOT / "factory" / "board.html").read_text()
+    assert "wk.state_text" in page and '"Runner " + wk.runner' in page
+
+
+def test_the_boards_extra_look_is_only_for_a_ticket_whose_wave_is_out(monkeypatch):
+    from factory import board
+    files = {"status.json": json.dumps({"phase": "implement", "wave": {"tasks": ["T1"]},
+                                        "workers": [{"task": "T1", "title": "t", "worktree": "eigener Runner", "branch": "b--T1"}]})}
+    card = board.card("o/r", 5, files, None, None)
+    quiet = board.card("o/r", 6, {"status.json": json.dumps({"phase": "implement", "wave": {"again": ["T2"]}})}, None, None)
+    assert card["wave_out"] and not quiet["wave_out"] and not board.card("o/r", 7, {}, None, None)["wave_out"]
+    board.wave_out(card, {"T1": {"worker.json": json.dumps({"runner": "", "host": "github-hosted", "started": "x"})}})
+    assert card["workers"][0]["state"] == "running" and card["workers"][0]["host"] == "github-hosted"
+    board.wave_out(card, {})                                                # the folder could not be read: nothing is claimed
+    assert card["workers"][0]["state"] == "waiting"
+
+
+def test_a_dry_run_can_be_a_wave_so_the_worker_jobs_can_be_tried_without_a_model(product, monkeypatch):
+    out(monkeypatch)
+    product.issue.write_text("# Dry run: wave of 3\n\nTry the worker jobs.\n")
+    assert cli.main(product.args) == 0
+    st = product.status()
+    assert st["wave"]["tasks"] == ["T1", "T2", "T3"]
+    for tid in st["wave"]["tasks"]:
+        assert distributed.work(job(product), tid)["sha"]
+    assert pipeline.combine(job(product)) == "continued"
+    assert cli.main(product.args) == 0
+    st = product.status()
+    assert st["phase"] == "delivered" and st["done_tasks"] == ["T1", "T2", "T3"]
+    files = sh(product.repo, "git", "ls-tree", "--name-only", st["branch"]).split()
+    assert {"FACTORY_DRYRUN_T1.md", "FACTORY_DRYRUN_T2.md", "FACTORY_DRYRUN_T3.md"} <= set(files) and "FACTORY_DRYRUN.md" not in files
+
+
+def test_an_ordinary_dry_run_stays_one_task(product):
+    assert cli.main(product.args) == 0
+    assert product.status()["done_tasks"] == ["T1"] and "wave" not in (product.status().get("wave") or {})
+    assert "FACTORY_DRYRUN.md" in sh(product.repo, "git", "ls-tree", "--name-only", product.status()["branch"]).split()
