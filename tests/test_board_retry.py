@@ -103,7 +103,7 @@ def projects(monkeypatch):
         if isinstance(load[repo], Exception):
             raise load[repo]
         if extra is not None:
-            extra["orchestrator"] = {"sweeps": [repo], "backlog_runs": []}
+            extra["orchestrator"] = {"sweeps": [{"repo": repo}], "backlog_runs": []}   # a sweep is a record, as in the state
         return [dict(c) for c in load[repo]]
     monkeypatch.setattr(board, "github_cards", cards)
     monkeypatch.setattr(board, "LAST_GOOD", {})
@@ -128,7 +128,7 @@ def test_a_project_that_fails_for_now_keeps_its_last_cards_with_a_quiet_note(pro
     assert data["errors"] == []
     assert data["notes"] == ["acme/widget: GitHub antwortete 502 (vorübergehend); Stand 11:42"]
     widget = next(p for p in data["projects"] if p["repo"] == "acme/widget")
-    assert widget["stale"] and widget["tickets"] == 2 and widget["orchestrator"]["sweeps"] == ["acme/widget"]
+    assert widget["stale"] and widget["tickets"] == 2 and widget["orchestrator"]["sweeps"] == [{"repo": "acme/widget"}]
     other = [c for c in data["cards"] if c["source"] == "gh:acme/other"]
     assert [c["number"] for c in other] == [9] and "stale" not in other[0]       # the other project is not touched
 
