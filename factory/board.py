@@ -110,12 +110,13 @@ def _model(name: str | None) -> str:
 
 
 def _where(runtime: dict | None, sandbox: dict | None = None) -> str:
-    """Where a station ran, in words. `sandbox` is the run's own record (agent.sandbox: native)."""
+    """Where a station ran, in words. `sandbox` is the run's own record (agent.sandbox: native or container)."""
     if not runtime:
         return ""
     box = "in einem Container" if runtime.get("container") else "kein Docker"
-    native = (sandbox or {}).get("mode") == "native"
-    boxed = ", Befehle in der Sandbox des Betriebssystems" if native else ""
+    kind = (sandbox or {}).get("mode")
+    boxed = {"native": ", Befehle in der Sandbox des Betriebssystems",
+             "container": f", Station in einem Wegwerf-Container ({(sandbox or {}).get('image', '')})"}.get(kind, "")
     if runtime.get("host") == "github-hosted":
         return f"GitHub-Runner, frische VM ({runtime.get('os', '')}), {box}, Job {runtime.get('job', '')}{boxed}"
     if runtime.get("host") == "self-hosted":

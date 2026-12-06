@@ -784,11 +784,36 @@
           "type": "boolean"
         },
         "sandbox": {
-          "description": "none: shell commands of an agent run as they are. native: in the operating system's sandbox, with limited writes and a network allowlist (factory/sandbox.py).",
+          "description": "none: shell commands of an agent run as they are. native: in the operating system's sandbox, with limited writes and a network allowlist. container: the whole agent CLI of a station in a throwaway container, on Linux runners (factory/sandbox.py).",
           "enum": [
             "none",
-            "native"
+            "native",
+            "container"
           ]
+        },
+        "container": {
+          "description": "For agent.sandbox: container.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "image": {
+              "description": "The image a station runs in: it holds the agent CLI and the tools the project's commands need.",
+              "type": "string"
+            },
+            "engine": {
+              "enum": ["docker", "podman"]
+            },
+            "network": {
+              "description": "The container network of a run: bridge, none, or a network set up on the runner.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+            },
+            "args": {
+              "description": "Further arguments of the engine's run command, such as --cpus 4.",
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
         },
         "sandbox_required": {
           "description": "true: a run fails on a runner that cannot build the sandbox. false: it runs without one and the event says so.",

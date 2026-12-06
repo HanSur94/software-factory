@@ -60,6 +60,7 @@ jobs:
       scenarios_repo: ${{ steps.route.outputs.scenarios_repo }}
       agent_version: ${{ steps.route.outputs.agent_version }}
       work_install: ${{ steps.route.outputs.work_install }}
+      sandbox_install: ${{ steps.route.outputs.sandbox_install }}
       judge_install: ${{ steps.route.outputs.judge_install }}
     steps:
       # A self-hosted runner keeps its checkout, and git still lists the worktrees the factory
@@ -136,6 +137,11 @@ jobs:
         env:
           PACKAGES: ${{ needs.route.outputs.work_install }}
         run: npm install --global --silent $PACKAGES
+      - name: Sandbox tools
+        if: ${{ !inputs.dry_run && needs.route.outputs.work_sandboxed == '1' && needs.route.outputs.sandbox_install != '' && runner.os == 'Linux' }}
+        env:
+          PACKAGES: ${{ needs.route.outputs.sandbox_install }}
+        run: sudo apt-get install --yes --no-install-recommends $PACKAGES
       - name: Skill packs
         if: ${{ !inputs.dry_run }}
         uses: HanSur94/software-factory@main
@@ -190,6 +196,11 @@ jobs:
         env:
           PACKAGES: ${{ needs.route.outputs.work_install }}
         run: npm install --global --silent $PACKAGES
+      - name: Sandbox tools
+        if: ${{ !inputs.dry_run && needs.route.outputs.work_sandboxed == '1' && needs.route.outputs.sandbox_install != '' && runner.os == 'Linux' }}
+        env:
+          PACKAGES: ${{ needs.route.outputs.sandbox_install }}
+        run: sudo apt-get install --yes --no-install-recommends $PACKAGES
       - name: Skill packs
         if: ${{ !inputs.dry_run }}
         uses: HanSur94/software-factory@main
@@ -287,6 +298,11 @@ jobs:
         env:
           PACKAGES: ${{ needs.route.outputs.judge_install }}
         run: npm install --global --silent $PACKAGES
+      - name: Sandbox tools
+        if: ${{ !inputs.dry_run && needs.route.outputs.judge_sandboxed == '1' && needs.route.outputs.sandbox_install != '' && runner.os == 'Linux' }}
+        env:
+          PACKAGES: ${{ needs.route.outputs.sandbox_install }}
+        run: sudo apt-get install --yes --no-install-recommends $PACKAGES
       - uses: HanSur94/software-factory@main
         with:
           command: judge --repo product --issue ${{ inputs.issue }} --scenarios scenarios --out judge-out

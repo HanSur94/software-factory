@@ -494,7 +494,7 @@ Die Liste `agent_commands` sagt, welche Programme ein Agent starten darf. Sie sa
 
 ```yaml
 agent:
-  sandbox: native                     # none (Vorgabe) | native
+  sandbox: native                     # none (Vorgabe) | native | container (unten)
   sandbox_required: true              # der Lauf scheitert, wenn dieser Runner die Sandbox nicht bauen kann
   sandbox_write: ["~/.npm", "Library"]  # Caches und Ordner neben dem Worktree; relativ: im Worktree
   network:
@@ -506,9 +506,28 @@ agent:
 - **Das Netz** läuft über einen Proxy, der nur Hosts von der Liste durchlässt. Die Standardliste enthält die Modell-API, GitHub und die Paketquellen von npm, PyPI, crates.io, Go, RubyGems, Maven, Gradle, NuGet und Unity. Alles andere wird abgelehnt.
 - **Was abgelehnt wurde**, steht im Ereignis des Laufs und auf dem Board bei den Fakten des Schritts: „Von der Sandbox blockiert: example.org:443“. Braucht ein Projekt den Host, trägt es ihn in `network.allow` ein.
 
-Die Agenten-CLI baut die Sandbox mit den Mitteln des Betriebssystems: Seatbelt auf macOS (eingebaut), bubblewrap und socat auf Linux (`apt-get install bubblewrap socat`). Ein Runner ohne sie führt den Befehl ohne Sandbox aus, und das Board sagt „Sandbox: verlangt, aber nicht aktiv“; mit `sandbox_required` scheitert der Lauf stattdessen. Diese Sandbox hat heute nur Claude Code; eine Station mit einem anderen Harness sagt das auf dem Board.
+Die Agenten-CLI baut die Sandbox mit den Mitteln des Betriebssystems: Seatbelt auf macOS (eingebaut), bubblewrap und socat auf Linux (`apt-get install bubblewrap socat`; auf GitHubs eigenen Linux-Runnern installieren die Workflows der Factory sie, wenn der Modus `native` ist). Ein Runner ohne sie führt den Befehl ohne Sandbox aus, und das Board sagt „Sandbox: verlangt, aber nicht aktiv“; mit `sandbox_required` scheitert der Lauf stattdessen. Diese Sandbox hat heute nur Claude Code; eine Station mit einem anderen Harness sagt das auf dem Board.
 
 Grenzen: Die Sandbox umfasst die Shell-Befehle und alles, was sie starten. Die eigenen Datei-Werkzeuge der CLI und MCP-Server sind nicht darin; für sie gelten weiter die Berechtigungsregeln der CLI. Hosts werden nach Namen geprüft, der Inhalt einer Verbindung nicht. Einen Runner prüft man einmal mit einem echten Lauf: `FACTORY_SANDBOX_LIVE=1 python3 -m pytest tests/test_sandbox.py -k live`.
+
+**Eine ganze Station im Container** (`agent.sandbox: container`, nur Linux-Runner) ist der andere Weg. Die Agenten-CLI selbst, ihre Datei-Werkzeuge und alles, was sie startet, laufen in einem Wegwerf-Container:
+
+```yaml
+agent:
+  sandbox: container
+  sandbox_required: true
+  container:
+    image: ghcr.io/me/my-project-agent:1   # bringt die Agenten-CLI und die Werkzeuge mit, die die Befehle des Projekts brauchen
+    # engine: podman                       # Vorgabe: docker
+    # network: none                        # Vorgabe: bridge; oder ein Netz, das auf dem Runner eingerichtet ist
+    # args: ["--cpus", "4"]                # weitere Argumente für "docker run"
+```
+
+- **Der Container sieht nur die Ordner des Laufs**, unter den Pfaden, die sie auf dem Runner haben: den Worktree, den Ticket-Ordner, die Git-Daten des Repos, die vorhandenen Caches aus `sandbox_write` und die Skill-Packs (nur lesbar). Der Home-Ordner des Runners, andere Tickets und seine Schlüssel sind nicht da. Der Home-Ordner im Container ist leer und wird nach dem Lauf gelöscht.
+- **Der Zugang zum Modell** kommt als Umgebungsvariable in den Container, nur mit ihrem Namen. Ein Login, der im Home-Ordner des Runners liegt, ist nicht da; ein Lauf im Container braucht also das Token oder den API-Schlüssel.
+- **Das Netz** ist das Container-Netz, das du nennst. Dieser Modus hat keine eigene Liste erlaubter Hosts: `bridge` ist offen, `none` erreicht nichts (auch das Modell nicht), und ein Netz mit einem Proxy nach außen richtest du auf dem Runner selbst ein.
+- **Das Image gehört dem Projekt.** Die Factory baut oder lädt keins, über das hinaus, was `docker run` tut. Welche Befehle laufen dürfen, bleibt die Liste `agent_commands`; RTK entfällt, weil sein Hook ein Programm des Runners ist. Eine Station in der Codex CLI läuft dort ohne Codex' eigene Sandbox, weil der Container die Sandbox ist.
+- Nicht für macOS oder einen Unity-Rechner: Dort sagt der Modus „Sandbox: verlangt, aber nicht aktiv“, und der Lauf geht ohne weiter oder scheitert mit `sandbox_required`.
 
 ## Stand
 

@@ -16,7 +16,7 @@ import yaml
 from . import backlog, contracts, deliver as delivery, floormap, gitops, harness, judge as judging, machine, orchestrator, pipeline, plugins, pragent, projectci, report
 from .config import check, deep_merge, load_config, workdir
 from .context import Ctx, new_status
-from . import compare, quality
+from . import compare, quality, sandbox
 from .hosts import GitHubHost, LocalHost
 from .state import BranchState, LocalState
 
@@ -310,6 +310,8 @@ def cmd_route(args) -> int:
     helpers = [role for role, key in (("cartographer", "map"), ("backlog", "backlog")) if (cfg.get(key) or {}).get("enabled")]
     helpers += ["pr_reviewer"] if pragent.settings(cfg)["mode"] != "off" else []
     out["helper_install"] = " ".join(harness.install(cfg, helpers))
+    # agent.sandbox: native needs two programs on Linux that GitHub's runners do not bring (factory/sandbox.py).
+    out["sandbox_install"] = " ".join(sandbox.LINUX_PACKAGES) if sandbox.mode(cfg) == "native" else ""
     _output(**out)
     return 0
 

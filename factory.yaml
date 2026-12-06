@@ -375,8 +375,17 @@ agent:
   # Befehle begrenzt sie. native: Jeder Befehl läuft in der Sandbox des Betriebssystems (Seatbelt auf macOS,
   # bubblewrap auf Linux): Schreiben nur im Worktree, im Ticket-Ordner, im Temp-Ordner und in sandbox_write,
   # Netz nur zu den Hosts der Standardliste und aus network.allow. Was blockiert wurde, steht am Lauf im Board.
+  # container: Die ganze Agent-CLI einer Station läuft in einem Wegwerf-Container (nur Linux-Runner, nicht für
+  # Unity oder macOS). Er sieht nur die Ordner des Laufs: Worktree, Ticket-Ordner, die Git-Daten des Repos, die
+  # Caches aus sandbox_write und die Skill-Packs. Das Netz ist das des Containers (container.network); die Liste
+  # erlaubter Hosts gilt in diesem Modus nicht.
   sandbox: none
   sandbox_required: false          # true: ein Lauf bricht ab, wenn der Runner keine Sandbox bauen kann
+  container:
+    image: ""                      # Image mit der Agent-CLI und den Werkzeugen des Projekts; leer: kein Container
+    engine: docker                 # docker oder podman
+    network: bridge                # bridge (offen), none (kein Netz) oder ein auf dem Runner eingerichtetes Netz
+    args: []                       # weitere Argumente für "docker run", z. B. ["--cpus", "4"]
   sandbox_write:                   # Caches der Paketmanager; ohne sie scheitern Installationen in der Sandbox
     - "~/.npm"
     - "~/.cache"

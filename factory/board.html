@@ -951,8 +951,10 @@ const num = n => Number(n || 0).toLocaleString("de-DE");
 // The sandbox of a run's shell commands (factory/sandbox.py): whether it had one, and what it refused.
 const sandboxLines = s => {
   if (!s) return [];
+  const on = s.mode === "native" || s.mode === "container";
   const out = [[s.mode === "native" ? "Sandbox: Befehle laufen in der Sandbox des Betriebssystems (Schreiben nur in den eigenen Ordnern, Netz nur zu erlaubten Hosts)"
-    : "Sandbox: verlangt, aber nicht aktiv" + (s.why ? " (" + s.why + ")" : ""), s.mode === "native" ? "fact" : "fact bad"]];
+    : s.mode === "container" ? `Sandbox: Die Station lief in einem Wegwerf-Container (${s.image}, Netz ${s.network}); sie sah nur die Ordner des Laufs`
+    : "Sandbox: verlangt, aber nicht aktiv" + (s.why ? " (" + s.why + ")" : ""), on ? "fact" : "fact bad"]];
   if (s.blocked && s.blocked.length) out.push(["Von der Sandbox blockiert: " + s.blocked.join(", ") + (s.more ? " und " + s.more + " weitere" : ""), "fact bad"]);
   return out;
 };
