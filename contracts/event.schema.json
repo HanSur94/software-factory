@@ -72,6 +72,27 @@
         "type": "string"
       }
     },
+    "mcp_offered": {
+      "description": "MCP servers the run was started with.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "mcp_missing": {
+      "description": "MCP servers of the role that were left out of the run, each with the reason.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "mcp_used": {
+      "description": "MCP tools the agent called, as server/tool.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "turns": {
       "type": "integer"
     },

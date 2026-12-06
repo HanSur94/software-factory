@@ -186,7 +186,9 @@ def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out
                      tool_calls=result.tool_calls, subagents=result.subagents, tools=result.tools, runtime=where,
                      tokens=result.tokens or None, context_peak=result.context_peak or None,
                      context_window=result.context_window or None, subscription=result.subscription or None,
-                     rtk=result.rtk or None, seq=seq, task=task)
+                     rtk=result.rtk or None, seq=seq, task=task,
+                     mcp_offered=result.mcp.get("offered") or None, mcp_missing=result.mcp.get("missing") or None,
+                     mcp_used=result.mcp.get("used") if result.mcp.get("offered") else None)
             _log(ctx, name, result, seq)
             if readonly and not gitops.is_clean(cwd):
                 gitops.discard_changes(cwd)

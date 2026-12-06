@@ -162,6 +162,31 @@ Dieselben Werte lassen sich in den Dateien ändern. Die häufigsten Handgriffe:
 
 Budget, Satisfaction-Schwelle und die Regel für das Scharfschalten sind Beispielwerte.
 
+### MCP-Server für einzelne Rollen
+
+Agents laufen ohne MCP-Server (`agent.strict_mcp`). Manche Werkzeuge gibt es nur als solchen, etwa Design-Dateien, die sich nur über ihre App lesen lassen. So ein Server lässt sich einzelnen Rollen geben. Alles daran ist freiwillig, und kein Ticket braucht es, um fertig zu werden.
+
+```yaml
+mcp:
+  pencil:
+    enabled: false                 # ein Projekt schaltet ihn ein: Einstellungsseite oder overrides im Profil
+    command: /Applications/Pen.app/Contents/Resources/app.asar.unpacked/out/mcp-server-darwin-arm64
+    args: ["--app", "desktop", "--agent", "claudeCodeCLI"]
+    tools: read                    # read: nur Werkzeuge, die nichts ändern; write: alle, für Rollen, die schreiben dürfen
+roles:
+  implementer:
+    mcp: [pencil, open_design]
+  reviewer:
+    mcp: [pencil]
+```
+
+- **Nur die Server der Rolle:** Ein Lauf bekommt eine Konfigurationsdatei mit den Servern, die seine Rolle nennt und die eingeschaltet sind. Andere Rollen sehen sie nicht, und Server, die auf dem Rechner eingerichtet sind, bleiben draußen.
+- **Nur die Werkzeuge, die die Rolle aufrufen darf:** Eine Rolle, die nur liest (Review), bekommt die Werkzeuge, die nichts ändern, egal was der Server erlaubt. Welche das sind, sagt der Server selbst (`readOnlyHint`); bei einem Server, der das nicht tut, nennst du sie unter `read_tools`.
+- **Ein Server, der ausfällt, bleibt weg:** Vor einem Lauf wird der Server kurz gestartet und nach seinen Werkzeugen gefragt. Fehlt das Programm auf dem Runner, startet es nicht oder antwortet es nicht, läuft der Lauf ohne ihn. Agent-Ereignis und Board sagen, welche Server ein Lauf hatte, welche wegblieben und warum, und welche Werkzeuge er aufgerufen hat.
+- **Wofür der Server da ist,** steht im Prompt der Rollen, die ihn haben (`note`).
+
+Zwei Server sind vorbereitet und ausgeschaltet: Pencil (`.pen`-Design-Dateien) und Open Design. Der Server von Pencil gehört zur Desktop-App: Er läuft auf einem Runner, auf dem die App installiert ist (dein eigener Mac), nicht auf einem GitHub-Runner. Der Server von Open Design (`od mcp`) braucht dessen laufenden Daemon; auf macOS ist `od` oft `/usr/bin/od`, trag dann den vollen Pfad ein, den die App zeigt. Design-Dateien, die der Runner lesen soll, gehören ins Repository des Projekts (zum Beispiel `design/*.pen`), und das Ticket nennt die Datei.
+
 ### Harnesses
 
 Eine Station braucht vom Agent nur: Prompt in einem Ordner ausführen, Ergebnis und Kosten melden. Was ein CLI dafür aufruft und ausgibt, steht in einem Adapter unter `factory/harness/`. Ein Adapter baut den Aufruf (`argv`), liest die Ausgabe Zeile für Zeile in neutrale Ereignisse (`text`, `tool`, `result`) und sagt in `capabilities`, was das CLI selbst kann: Budget-Grenze, Ersatzmodell, Effort, Befehls-Freigaben, Plugins, Skill-Tool, Kostenangabe. Zeitlimit, bereinigte Umgebung, Sitzungsprotokoll und Verträge bleiben in `agent.py` und gelten für jeden Adapter gleich.

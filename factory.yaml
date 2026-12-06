@@ -43,6 +43,7 @@ roles:
     prompt: stations/implementer.md
     rework_prompt: stations/rework.md
     tools: write
+    mcp: [pencil, open_design]       # MCP-Server (Abschnitt mcp unten); wirkt nur, wenn ein Projekt sie einschaltet
     budget_usd: 4.00
     timeout_minutes: 60
     skills:
@@ -72,6 +73,7 @@ roles:
     effort: high
     prompt: stations/reviewer.md
     tools: read
+    mcp: [pencil]                    # eine Rolle, die nur liest, bekommt nur die lesenden Werkzeuge
     budget_usd: 2.50
     timeout_minutes: 30
     skills: [code-review, "ui-ux-pro-max:ui-ux-pro-max"]
@@ -312,6 +314,25 @@ agent:
   strict_mcp: true
   env_passthrough: []
   rtk: true                        # RTK (Rust Token Killer) kürzt die Ausgaben der Shell-Befehle; wirkt nur, wo rtk installiert ist
+
+# ---- MCP-Server für einzelne Rollen (factory/mcp.py) ----------------------------
+# Werkzeuge, die es nur als MCP-Server gibt, etwa Design-Dateien. Alles hier ist freiwillig: Ein Server ist aus, bis
+# ein Projekt ihn einschaltet (Einstellungsseite oder overrides im Profil), und eine Rolle bekommt nur die Server,
+# die sie unter roles.<rolle>.mcp nennt. Vor jedem Lauf wird der Server kurz gestartet und nach seinen Werkzeugen
+# gefragt. Fehlt das Programm oder antwortet es nicht, läuft das Ticket ohne ihn; Board und Ereignis sagen es.
+mcp:
+  pencil:                          # .pen-Design-Dateien (pen.dev); braucht die Desktop-App auf dem Runner
+    enabled: false
+    command: /Applications/Pen.app/Contents/Resources/app.asar.unpacked/out/mcp-server-darwin-arm64
+    args: ["--app", "desktop", "--agent", "claudeCodeCLI"]
+    tools: read                      # read: nur Werkzeuge, die nichts ändern. write: alle, für Rollen, die schreiben dürfen
+    note: "The ticket or the plan may name a .pen design file in the repository. Read it with these tools (never with Read or grep: the files are encrypted) and build to it. Do not change the design unless the ticket asks for it."
+  open_design:                     # Open Design (nexu-io/open-design); braucht den laufenden OD-Daemon
+    enabled: false
+    command: od                      # auf macOS ist `od` oft /usr/bin/od: dann den vollen Pfad aus der App eintragen
+    args: ["mcp"]
+    tools: read
+    note: "Open Design holds design systems and design files of this project. When the ticket names one, read it through these tools and build to it."
 
 # ---- Skill-Packs, auf einen Commit festgenagelt --------------------------------
 plugins:
