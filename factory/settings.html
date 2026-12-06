@@ -411,7 +411,7 @@ function project(p) {
   else {
     const list = el("ul", "plain");
     for (const s of p.secrets) {
-      const li = el("li"); li.append(el("span", s.set ? "ok" : "bad", s.set ? "✓ gesetzt" : "✗ fehlt"), " ", el("code", null, s.name), " · " + s.purpose
+      const li = el("li"); li.append(el("span", s.set ? "ok" : s.optional ? "muted" : "bad", s.set ? "✓ gesetzt" : s.optional ? "– nicht gesetzt, freiwillig" : "✗ fehlt"), " ", el("code", null, s.name), " · " + s.purpose
         + (s.updated ? " · geändert am " + new Date(s.updated).toLocaleDateString("de-DE") : ""));
       list.append(li);
     }
@@ -651,11 +651,12 @@ function connectView() {
   const list = el("ul", "plain");
   for (const x of info.steps) {
     const li = el("li");
-    const mark = x.ok ? ["ok", "✓"] : x.ok === null ? ["muted", "?"] : x.pull_request ? ["wait", "…"] : ["bad", "✗"];
+    const mark = x.ok ? ["ok", "✓"] : x.ok === null ? ["muted", "?"] : x.pull_request ? ["wait", "…"] : x.optional ? ["muted", "–"] : ["bad", "✗"];
     li.append(el("span", mark[0], mark[1] + " "), x.title);
     if (x.pull_request) { li.append(" · wartet auf deinen Merge: "); li.append(prLink(x.pull_request)); }
     if (x.ok === null) li.append(" · ließ sich gerade nicht lesen");
     if (x.manual && x.ok === false) { li.append(" · trägst du selbst ein: ", el("code", null, x.command)); }
+    if (x.help && !x.ok) li.append(el("div", "muted", x.help));
     list.append(li);
   }
   state.append(list);
@@ -727,7 +728,7 @@ function connectView() {
     const rest = [];
     const waitingPrs = info.steps.filter(x => x.pull_request).map(x => x.pull_request);
     if (waitingPrs.length) rest.push("die offenen Pull Requests mergen (bei zweien zuerst den auf den Ziel-Branch)");
-    if (info.steps.some(x => x.manual && x.ok === false)) rest.push("den Zugang zu Claude als Secret eintragen");
+    if (info.steps.some(x => x.manual && !x.optional && x.ok === false)) rest.push("den Zugang zu Claude als Secret eintragen");
     act.append(el("p", null, rest.length ? "Es bleibt für dich: " + rest.join(", dann ") + ". Danach startet das Label factory:go an einem Issue ein Ticket."
       : "Alles ist da. Das Label factory:go an einem Issue startet ein Ticket."));
     if (waitingPrs.length) { const bar = el("div", "row"); [...new Set(waitingPrs)].forEach(u => { const a = prLink(u); a.className = "btn primary"; bar.append(a); }); act.append(bar); }
