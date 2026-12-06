@@ -50,11 +50,20 @@ def _age_minutes(ts: str | None) -> float:
     return (_now() - datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)).total_seconds() / 60
 
 
+def _work_dirs(tickets_dir: Path):
+    """Every folder on the state branch that holds events of paid work: the tickets, and the pull requests the PR
+    agent reviewed (prs/N next to tickets/). Both draw on the same daily budget."""
+    root = Path(tickets_dir)
+    yield from (d for d in root.glob("*") if d.is_dir())
+    yield from (d for d in (root.parent / "prs").glob("*") if d.is_dir())
+
+
 def spent_today(tickets_dir: Path) -> float:
-    """What every ticket of the project spent today (UTC), from the events on the state branch."""
+    """What the project spent today (UTC) on tickets and on reviews of pull requests, from the events on the state
+    branch."""
     today, total = _now().strftime("%Y-%m-%d"), 0.0
-    for d in Path(tickets_dir).glob("*"):
-        for e in events.read(d) if d.is_dir() else []:
+    for d in _work_dirs(tickets_dir):
+        for e in events.read(d):
             if str(e.get("ts", "")).startswith(today):
                 total += float(e.get("cost_usd") or 0.0)
     return round(total, 4)
@@ -63,8 +72,8 @@ def spent_today(tickets_dir: Path) -> float:
 def tokens_today(tickets_dir: Path) -> int:
     """Every token the project's agents used today (UTC): with a subscription, the measure that counts."""
     today, total = _now().strftime("%Y-%m-%d"), 0
-    for d in Path(tickets_dir).glob("*"):
-        for e in events.read(d) if d.is_dir() else []:
+    for d in _work_dirs(tickets_dir):
+        for e in events.read(d):
             if str(e.get("ts", "")).startswith(today):
                 total += sum(int(v or 0) for v in (e.get("tokens") or {}).values())
     return total
@@ -301,8 +310,10 @@ def record(ctx, trigger_text: str, decisions: list, checked: int = 0, started_at
     folder = Path(ctx.store.tickets_dir()).parent / "orchestrator" / "sweeps"
     folder.mkdir(parents=True, exist_ok=True)
     now = _now()
+    helpers = dict(helpers or {})
+    prs = helpers.pop("prs", None)   # the open pull requests the PR agent looks after, as cards for the board
     server, repo, run = (os.environ.get(k, "") for k in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID"))
-    entry = {"schema": "sweep/1", "ts": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "trigger": trigger_text,
+    entry = {"schema": "sweep/1", "ts": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "trigger": trigger_text, "prs": prs,
              "seconds": round(time.time() - started_at, 1) if started_at else None,
              "run_url": f"{server}/{repo}/actions/runs/{run}" if server and repo and run else None,
              "decisions": decisions, "checked": checked, "capacity": capacity(ctx), "helpers": helpers or {}}

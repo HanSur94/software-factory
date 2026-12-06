@@ -640,6 +640,16 @@ def ci_of_pull_requests(repo: str, numbers: list[int]) -> dict[int, dict]:
     return out
 
 
+def open_prs(sweeps: list[dict]) -> list[dict]:
+    """The pull requests the PR agent looks after, as its newest sweep saw them (sweeps: newest first). They are
+    cards of their own kind: a review only, no stations after it. A sweep from before the agent wrote them down
+    says nothing."""
+    for sweep in sweeps:
+        if isinstance(sweep.get("prs"), list):
+            return [{**pr, "seen": sweep.get("ts")} for pr in sweep["prs"] if isinstance(pr, dict)]
+    return []
+
+
 def ci_station(card: dict, ci: dict | None) -> dict:
     """The project's CI as the last station of a ticket: what GitHub ran on its pull request."""
     station = {"id": "ci", "title": "CI des Projekts", "runs": [], "cost": 0.0, "seconds": 0.0, "checks": [], "summary": ""}
@@ -895,6 +905,7 @@ def board(repos: list[str], local: list[str], branch: str, pending: dict | None 
             p["orchestrator"] = {**(orchestrators.get(p["repo"]) or {"sweeps": [], "backlog_runs": []}),
                                  "kicked": seen.get("kicked") or None, "can_kick": not seen.get("unsupported"),
                                  "every_minutes": keepalive.MINUTES}
+            p["prs"] = open_prs(p["orchestrator"]["sweeps"])
         p["tickets"] = sum(c["source"] == p["source"] for c in cards)
         p["running"] = sum(c["source"] == p["source"] and c["running"] for c in cards)
     return {"columns": [{"id": cid, "title": title} for cid, title in COLUMNS], "cards": cards, "errors": errors,
