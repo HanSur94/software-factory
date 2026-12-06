@@ -7,6 +7,8 @@ name: factory
 #   Kommentar des Besitzers          setzt ein wartendes Ticket fort (Label "factory:waiting")
 #   Actions → factory → Run workflow startet ein Ticket von Hand, auf Wunsch als Trockenlauf
 #   Pull Request geschlossen         hält fest, ob du den Stand gemergt oder verworfen hast
+#   Pull Request geöffnet/neu gepusht der PR-Agent prüft ihn und merged ihn, wenn Regeln und CI es erlauben
+#                                    (pr_agent im Profil; Kommentar "/factory review" prüft erneut)
 #   Zeitplan                         der Orchestrator schaut nach allen Tickets (unten: schedule)
 #   CI auf einem Factory-Branch      rot: das Ticket geht zur Nacharbeit zurück. Die CI meldet sich über
 #                                    report-ci.yml (workflow_dispatch mit ci_*), oder über workflow_run
@@ -16,7 +18,7 @@ on:
   issue_comment:
     types: [created]
   pull_request:
-    types: [closed]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
   # Die CI des Projekts auf einem Pull Request der Factory. Ist sie rot, geht das Ticket zur Nacharbeit
   # zurück. Die Namen sind die `name:` der Workflows, die der Branch-Schutz verlangt.
   # workflow_run:
@@ -37,6 +39,11 @@ on:
         description: Trockenlauf ohne Modellaufrufe
         type: boolean
         default: false
+      # Der PR-Agent prüft diesen Pull Request. Der Orchestrator setzt es für jeden neuen Stand.
+      pr:
+        description: Nummer eines Pull Requests für den PR-Agenten
+        type: string
+        default: ''
       # Startet nur den Orchestrator. Das Board setzt es, wenn GitHub den Zeitplan auslässt.
       orchestrate:
         description: Nur den Orchestrator laufen lassen
@@ -75,13 +82,13 @@ permissions:
 
 # Ein Ticket läuft nie doppelt; verschiedene Tickets laufen nebeneinander.
 concurrency:
-  group: factory-${{ github.event.issue.number || inputs.issue || github.event.pull_request.head.ref || github.event.workflow_run.head_branch || inputs.ci_branch }}
+  group: factory-${{ github.event.issue.number || inputs.issue || inputs.pr || github.event.pull_request.number || github.event.workflow_run.head_branch || inputs.ci_branch }}
   cancel-in-progress: false
 
 jobs:
   ticket:
     if: >-
-      (github.event_name == 'workflow_dispatch' && !inputs.ci_branch && !inputs.orchestrate) ||
+      (github.event_name == 'workflow_dispatch' && !inputs.ci_branch && !inputs.orchestrate && !inputs.pr) ||
       (github.event_name == 'issues'
         && (github.event.label.name == 'factory:go' || github.event.label.name == 'factory:rework')
         && github.event.sender.login == github.repository_owner) ||
@@ -103,7 +110,9 @@ jobs:
       SCENARIOS_DEPLOY_KEY: ${{ secrets.SCENARIOS_DEPLOY_KEY }}
 
   outcome:
-    if: github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'factory/')
+    if: >-
+      github.event_name == 'pull_request' && github.event.action == 'closed'
+      && startsWith(github.event.pull_request.head.ref, 'factory/')
     uses: HanSur94/software-factory/.github/workflows/record-outcome.yml@main
     with:
       branch: ${{ github.event.pull_request.head.ref }}
@@ -132,7 +141,33 @@ jobs:
     uses: HanSur94/software-factory/.github/workflows/orchestrate.yml@main
     # with:
     #   base: develop
-    # Only the backlog planner (backlog.enabled in the profile) needs these.
+    # The backlog planner, the cartographer and the PR agent need these.
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}
+
+  # Der PR-Agent: prüft Pull Requests, die nicht von der Factory kommen (deren eigene prüft der Reviewer im
+  # Ticket), und merged sie, wenn Review und CI es erlauben. Nur Branches dieses Repos: Code aus einem Fork
+  # checkt er nicht aus. Pull Requests von Bots (Dependabot) bekommen hier keine Secrets; sie holt der
+  # Orchestrator ab.
+  pr:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.pr) ||
+      (github.event_name == 'pull_request' && github.event.action != 'closed'
+        && !github.event.pull_request.draft
+        && github.event.pull_request.head.repo.full_name == github.repository
+        && !startsWith(github.event.pull_request.head.ref, 'factory/')
+        && github.event.sender.type != 'Bot') ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request
+        && github.event.sender.login == github.repository_owner
+        && startsWith(github.event.comment.body, '/factory review'))
+    uses: HanSur94/software-factory/.github/workflows/review-pr.yml@main
+    with:
+      pr: ${{ inputs.pr || format('{0}', github.event.pull_request.number || github.event.issue.number) }}
+      # base: develop
+      # runner: '["factory-mac"]'
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}

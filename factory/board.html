@@ -1914,7 +1914,8 @@ function backlogDetail(p) {
   else box.append(el("p", "lead", "Zu diesem Lauf ist keine Sitzung erhalten."));
 }
 const ACTION = { started: ["▶", "gestartet", "acc"], restarted: ["↻", "neu angestoßen", "warn"], ci: ["✓", "CI nachgeholt", "ok"],
-                 left: ["!", "bleibt für dich", "bad"] };
+                 left: ["!", "bleibt für dich", "bad"], pr_review: ["◎", "PR-Review gestartet", "acc"],
+                 pr_merged: ["✓", "PR gemergt", "ok"], pr_held: ["‖", "PR wartet", "warn"] };
 const sinceMin = ts => (Date.now() - Date.parse(ts)) / 60000;
 
 // How the orchestrator is doing: on time, late, or never seen.
@@ -1956,15 +1957,17 @@ function sweepFold(p, sw, i) {
   for (const x of sw.decisions) {
     const [mark, , tone] = ACTION[x.action] || ["·", x.action, ""];
     const row = el("div", "dec"), num = el("button", "linkbtn", "#" + x.ticket); num.type = "button";
-    const target = cards.find(c => c.number === x.ticket);
-    if (target) num.onclick = () => { orchOpen = false; selected = key(target); draw(); }; else num.disabled = true;
+    const target = x.action.startsWith("pr_") ? null : cards.find(c => c.number === x.ticket);
+    if (target) num.onclick = () => { orchOpen = false; selected = key(target); draw(); };
+    else if (x.url) num.onclick = () => window.open(x.url, "_blank", "noopener");   // a pull request of the PR agent
+    else num.disabled = true;
     const what = el("span"); what.append(el("b", null, (ACTION[x.action] || ["", x.action])[1]), " · " + x.why);
     if (target) what.append(el("span", "muted", target.title));
     row.append(el("span", "mark " + tone, mark), num, what); list.append(row);
   }
   if (sw.checked) list.append(el("div", "hintline", `${sw.checked} Tickets angesehen` + (sw.decisions.length ? "" : ", bei keinem war etwas zu tun") + "."));
   const helpers = Object.entries(sw.helpers || {});
-  helpers.forEach(([k, v]) => list.append(el("div", "hintline", `${k === "backlog" ? "Backlog-Planer" : k === "map" ? "Kartograf" : k}: ${v}`)));
+  helpers.forEach(([k, v]) => list.append(el("div", "hintline", `${k === "backlog" ? "Backlog-Planer" : k === "map" ? "Kartograf" : k === "pr_agent" ? "PR-Agent" : k}: ${v}`)));
   if (sw.run_url) { const l = el("div", "hintline"); l.append(link(sw.run_url, "Lauf auf GitHub ↗")); list.append(l); }
   d.append(list);
   return d;

@@ -220,6 +220,22 @@ def _merge(ctx: Ctx, url: str, verdict: dict | None) -> list[str]:
     return []
 
 
+def merged_by_pr_agent(ctx: Ctx) -> None:
+    """The PR agent (factory/pragent.py) merged this ticket's pull request after deliver had left it for a person.
+    A merge by the job token starts no workflow, so record-outcome never hears of it: the ticket ends here, the
+    same way as after a merge by deliver."""
+    st, host, L = ctx.status, ctx.host, ctx.label
+    if st.get("phase") == "merged":
+        return
+    st["phase"] = "merged"
+    ctx.emit("pipeline", "pipeline", outcome="merged", detail=f"vom PR-Agenten: {st.get('pr')}")
+    summary.post(ctx, "factory")
+    host.labels(add=[L("done")], remove=[L("running"), L("review")])
+    host.close_issue()
+    split.release(ctx, host.issue()["body"])
+    ctx.save("merged by the PR agent")
+
+
 def _wake_orchestrator(ctx: Ctx) -> None:
     """The base moved on: other delivered pull requests may now be behind it or in conflict with it. Start the
     orchestrator now, so they are brought up to date within minutes instead of at the next hourly sweep."""

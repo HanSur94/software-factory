@@ -136,7 +136,8 @@ const ONOFF = [[true, "an"], [false, "aus"]];
 const EFFORT = ["low", "medium", "high", "xhigh", "max"].map(v => [v, v]);
 const ROLE = { intake: "Eingang", planner: "Planer", plan_check: "Plan-Prüfung", implementer: "Implementierer",
                checks: "Checks: Triage der Logs", reviewer: "Review", judge: "Richter", escalation: "Eskalation: Nacharbeit mit stärkerem Modell",
-               cartographer: "Kartograf: Grundriss des Projekts", scenario_writer: "Szenarien-Schreiber", backlog: "Backlog-Planer" };
+               cartographer: "Kartograf: Grundriss des Projekts", scenario_writer: "Szenarien-Schreiber", backlog: "Backlog-Planer",
+               pr_reviewer: "PR-Agent: Review offener Pull Requests" };
 const DARK = [[["pipeline", "modes", "plan_check"], "gate", "advisory"], [["pipeline", "modes", "review"], "gate", "advisory"],
               [["pipeline", "modes", "judge"], "gate", "advisory"], [["delivery", "auto_merge"], true, false]];
 
@@ -204,6 +205,19 @@ function sections() {
     { path: ["delivery", "review_on_pr"], label: "Review im Pull Request", type: "select", options: ONOFF, help: "Die Befunde des Reviewers als Review im Pull Request: blockierende Punkte als Kommentare an ihren Zeilen, der Rest im Text des Reviews. Aus: Sie stehen nur in der Beschreibung des Pull Requests." },
     { path: ["delivery", "closing_summary"], label: "Abschlussbericht ins Issue", type: "select", options: ONOFF, help: "Nach dem Merge: Auftrag, Umsetzung, Nachweise (Checks, Review, Richter, CI), Bild-Belege und Aufwand als Kommentar im Issue." },
     { path: ["delivery", "branch_prefix"], label: "Präfix der Ticket-Branches", type: "text" },
+  ] });
+  out.push({ title: "PR-Agent", help: "Prüft jeden offenen Pull Request des Projekts gegen dessen Regeln (.factory/review.md, .factory/review/*.md, CLAUDE.md, AGENTS.md, immer vom Basis-Branch) und merged ihn, sobald das Review freigibt und alle Checks grün sind. Ohne einen einzigen Check merged er nie. Gestartet von factory.yml des Projekts bei jedem Push, sonst vom Orchestrator.", fields: [
+    { path: ["pr_agent", "mode"], label: "PR-Agent", type: "select", options: [["off", "aus"], ["review", "nur prüfen"], ["merge", "prüfen und automatisch mergen"]] },
+    { path: ["pr_agent", "dry_run"], label: "Probelauf", type: "select", options: ONOFF, help: "An: Er schreibt nur „würde mergen“ in den Pull Request." },
+    { path: ["pr_agent", "authors"], label: "Wessen Pull Requests", type: "list", help: "owner, collaborators, bots (Dependabot, Renovate), factory (Pull Requests der Factory, die sie für dich liegen ließ) oder GitHub-Namen." },
+    { path: ["pr_agent", "merge", "method"], label: "Art des Merges", type: "select", options: [["squash", "squash"], ["merge", "merge"], ["rebase", "rebase"]] },
+    { path: ["pr_agent", "merge", "max_changed_lines"], label: "Höchstens geänderte Zeilen", type: "number", min: 1, step: 1, help: "Größere Pull Requests prüft er, merged sie aber nicht." },
+    { path: ["pr_agent", "merge", "min_age_minutes"], label: "Wartet nach dem Review mindestens (Minuten)", type: "number", min: 0, step: 1, help: "Zeit, das Label zum Anhalten zu setzen." },
+    { path: ["pr_agent", "merge", "required_checks"], label: "Verlangte Checks", type: "list", help: "Namen der Checks. Leer: Jeder Check auf dem Commit muss grün sein." },
+    { path: ["pr_agent", "merge", "never_paths"], label: "Nie automatisch bei Änderungen an", type: "list" },
+    { path: ["pr_agent", "merge", "require_threads_resolved"], label: "Alle Diskussionen müssen erledigt sein", type: "select", options: ONOFF },
+    { path: ["pr_agent", "hold_label"], label: "Label zum Anhalten", type: "text" },
+    { path: ["pr_agent", "budget_usd"], label: "Budget je Review ($)", type: "number", min: 0, step: 0.5 },
   ] });
   out.push({ title: "Backlog-Planer", help: "Hat die Factory nichts zu tun, schlägt ein Agent aus den Design-Dokumenten des Projekts die nächsten Tickets vor.", fields: [
     { path: ["backlog", "enabled"], label: "Backlog-Planer", type: "select", options: ONOFF },

@@ -225,6 +225,23 @@ overrides:
 
   `limits.max_parallel_tickets` and `limits.daily_budget_usd` (spending of all tickets of one UTC day) limit slots and money. A ticket without a slot waits with the label `factory:queued`; every run that ends starts the oldest waiting one itself, the schedule is only the net underneath.
 
+## PR agent
+
+An independent reviewer for every open pull request of a project, also the ones the factory did not open: yours, a collaborator's, Dependabot's, and factory pull requests that deliver left for you. It reviews each new head commit and, in merge mode, merges the pull request as soon as the review approves and the CI is green. Switched on per project (settings page, section "PR-Agent", or the profile):
+
+```yaml
+overrides:
+  pr_agent:
+    mode: merge          # off | review | merge
+    dry_run: false       # true: only says "would merge"
+    authors: [owner, collaborators, bots, factory]
+```
+
+- **Rules** come from the base branch, never from the pull request, so a pull request cannot loosen the rules it is judged by: `.factory/review.md`, per area `.factory/review/*.md` with `paths:` in their front matter, and the `CLAUDE.md` and `AGENTS.md` of the root and of each changed folder.
+- **Review** (`stations/pr-reviewer.md`): a fresh read-only agent on the head commit. A blocking finding needs the exact line, the quoted code, a concrete input that reaches it and a check of callers and guards; style and "what if" never block. Lowered gates (tests deleted or skipped, thresholds relaxed, CI steps removed) go under `needs_human`: the review may approve, but the pull request is not merged without you. Posted as a GitHub review with comments on the lines; an approval when GitHub allows it. `FACTORY_REVIEW_TOKEN` (a second identity's token as a repository secret) makes its approvals and change requests count for the branch protection.
+- **Merge gate** (fixed rules, no model): the newest head reviewed and approved, no `needs_human`, every check green (or every check in `pr_agent.merge.required_checks`), and a commit without any check is never green, no unresolved review discussion (its own blocking comments it resolves once a later review approves), no label `do-not-merge`, at most `max_changed_lines`, nothing under `never_paths` (`.github/`, `.factory/`), no conflict, and `min_age_minutes` since the review. A person's branch stays after the merge; a factory ticket merged this way ends as if deliver had merged it.
+- **Trigger:** `factory.yml` of the project runs `review-pr.yml` on every push to a pull request of the same repository and on the owner's comment `/factory review`. The orchestrator requests a review for every head that was not reviewed yet (at most `max_reviews_per_sweep` per sweep; Dependabot's runs get no secrets, so they always come this way) and merges what passes once the CI is green. A project whose `factory.yml` predates the agent has no `pr` input: the orchestrator then reviews in its own run. State: `prs/N/` on the state branch; decisions appear in the orchestrator panel of the board.
+
 ## Connecting a project
 
 The easiest way is the web interface: "+ Projekt verbinden" at the top right of the board (or `http://127.0.0.1:8787/settings#verbinden`).

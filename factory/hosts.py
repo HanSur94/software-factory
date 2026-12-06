@@ -28,20 +28,23 @@ class GitHubHost:
                                                                      "--jq", ".nameWithOwner", cwd=repo_dir)
         self.owner = self.repo.split("/")[0]
 
-    def _gh(self, *args: str, stdin: str | None = None, cwd: Path | None = None, check: bool = True) -> str:
+    def _gh(self, *args: str, stdin: str | None = None, cwd: Path | None = None, check: bool = True,
+            token: str | None = None) -> str:
         env = dict(os.environ)
         if env.get("FACTORY_GH_TOKEN"):
             env["GH_TOKEN"] = env["FACTORY_GH_TOKEN"]
+        if token:
+            env["GH_TOKEN"] = token
         proc = subprocess.run(["gh", *args], input=stdin, text=True, capture_output=True, env=env,
                               cwd=str(cwd) if cwd else None, timeout=120)
         if check and proc.returncode != 0:
             raise HostError(f"gh {' '.join(args[:3])} failed: {proc.stderr.strip()[-400:]}")
         return proc.stdout.strip()
 
-    def _api(self, method: str, path: str, body: dict | None = None, check: bool = True):
+    def _api(self, method: str, path: str, body: dict | None = None, check: bool = True, token: str | None = None):
         args = ["api", "-X", method, f"repos/{self.repo}/{path}"]
-        out = self._gh(*args, "--input", "-", stdin=json.dumps(body), check=check) if body is not None \
-            else self._gh(*args, check=check)
+        out = self._gh(*args, "--input", "-", stdin=json.dumps(body), check=check, token=token) if body is not None \
+            else self._gh(*args, check=check, token=token)
         return json.loads(out) if out.startswith(("{", "[")) else None
 
     def default_branch(self) -> str:
@@ -115,6 +118,13 @@ class GitHubHost:
         requests with the same token it reviews with: then the review is posted as a comment, its text says the
         verdict."""
         number = url.rstrip("/").rsplit("/", 1)[-1]
+        token = os.environ.get("FACTORY_REVIEW_TOKEN")
+        if token and review["event"] != "COMMENT":   # a second identity: its approval and its request for changes count
+            try:
+                self._api("POST", f"pulls/{number}/reviews", review, token=token)
+                return review["event"]
+            except HostError as exc:
+                print(f"[factory] review with FACTORY_REVIEW_TOKEN refused, trying the job token: {str(exc)[:200]}", flush=True)
         try:
             self._api("POST", f"pulls/{number}/reviews", review)
             return review["event"]
@@ -137,7 +147,8 @@ class GitHubHost:
             proc = subprocess.run(["gh", "api", "-X", "PUT", f"repos/{self.repo}/pulls/{number}/merge",
                                    "-f", f"merge_method={method}"], text=True, capture_output=True, env=env, timeout=120)
             if proc.returncode == 0:
-                self._api("DELETE", f"git/refs/heads/{branch}", check=False)
+                if branch:
+                    self._api("DELETE", f"git/refs/heads/{branch}", check=False)
                 return None
             error = (proc.stdout + proc.stderr).strip()[-300:]
             time.sleep(5)
@@ -254,11 +265,12 @@ class GitHubHost:
     def run_url(self, run_id: str) -> str:
         return f"https://github.com/{self.repo}/actions/runs/{run_id}"
 
-    def checks_state(self, sha: str | None) -> str:
-        """green, pending or red for the checks on a commit. A check counts once, by name: a run of it that passed
-        is enough, so a duplicate that was cancelled or waits for approval does not hold the merge back."""
+    def check_states(self, sha: str | None) -> dict[str, str]:
+        """Each check on a commit by name: green, pending or red. A check counts once, by name: a run of it that
+        passed is enough, so a duplicate that was cancelled or waits for approval does not hold the merge back.
+        Commit statuses (the older API) count under their context."""
         if not sha:
-            return "pending"
+            return {}
         runs = (self._api("GET", f"commits/{sha}/check-runs?per_page=100", check=False) or {}).get("check_runs") or []
         by_name: dict[str, set] = {}
         for r in runs:
@@ -266,12 +278,63 @@ class GitHubHost:
                 "pending" if r.get("status") != "completed" else "red"
             by_name.setdefault(r.get("name") or "?", set()).add(state)
         status = (self._api("GET", f"commits/{sha}/status", check=False) or {})
-        if status.get("total_count") and status.get("state") in ("pending", "failure", "error"):
-            by_name["status"] = {"pending" if status["state"] == "pending" else "red"}
-        if not by_name:
+        for s in status.get("statuses") or []:
+            state = {"success": "green", "pending": "pending"}.get(s.get("state"), "red")
+            by_name.setdefault(s.get("context") or "status", set()).add(state)
+        return {name: "green" if "green" in s else "pending" if "pending" in s else "red" for name, s in by_name.items()}
+
+    def checks_state(self, sha: str | None) -> str:
+        """green, pending or red for all checks on a commit together. No check at all is pending, never green."""
+        states = list(self.check_states(sha).values())
+        if not states:
             return "pending"
-        states = ["green" if "green" in s else "pending" if "pending" in s else "red" for s in by_name.values()]
         return "red" if "red" in states else "pending" if "pending" in states else "green"
+
+    # ---- for the PR agent (factory/pragent.py) ----
+
+    def open_pulls(self) -> list[dict]:
+        """Every open pull request, as GitHub lists them."""
+        out = self._gh("api", "--paginate", f"repos/{self.repo}/pulls?state=open&per_page=100", "--jq", ".[]", check=False)
+        return [json.loads(line) for line in (out or "").splitlines() if line.strip()]
+
+    def pull(self, number: int) -> dict | None:
+        """One pull request with its size and mergeability."""
+        return self._api("GET", f"pulls/{number}", check=False)
+
+    def pr_files(self, number: int) -> list[str]:
+        out = self._gh("api", "--paginate", f"repos/{self.repo}/pulls/{number}/files?per_page=100", "--jq", ".[].filename",
+                       check=False)
+        return [f for f in (out or "").splitlines() if f]
+
+    def _threads(self, number: int) -> list[dict]:
+        owner, name = self.repo.split("/")
+        query = ("query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){"
+                 "reviewThreads(first:100){nodes{id isResolved comments(first:1){nodes{body}}}}}}}")
+        out = self._gh("api", "graphql", "-f", f"query={query}", "-f", f"o={owner}", "-f", f"n={name}", "-F", f"p={number}",
+                       check=False)
+        try:
+            return json.loads(out)["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"] or []
+        except (ValueError, KeyError, TypeError):
+            return []
+
+    def open_threads(self, number: int) -> int:
+        """How many review discussions on the pull request are not resolved."""
+        return sum(1 for t in self._threads(number) if not t.get("isResolved"))
+
+    def resolve_own_threads(self, number: int) -> int:
+        """Resolve the factory's own blocking comments once a later review approved: they are settled. Discussions
+        a person started stay for that person."""
+        done = 0
+        for t in self._threads(number):
+            first = ((t.get("comments") or {}).get("nodes") or [{}])[0].get("body") or ""
+            if not t.get("isResolved") and first.startswith("**Blockierend:**"):
+                mutation = "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}"
+                if self._gh("api", "graphql", "-f", f"query={mutation}", "-f", f"id={t['id']}", check=False):
+                    done += 1
+        return done
+
+    def comment_on(self, number: int, body: str) -> None:
+        self._api("POST", f"issues/{number}/comments", {"body": f"{body}\n\n{MARK}"}, check=False)
 
 
 class LocalHost:
