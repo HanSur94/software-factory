@@ -635,6 +635,27 @@ def human_review(ctx: Ctx, review_id: int | str) -> str:
     return "rework"
 
 
+def pr_agent_rework(ctx: Ctx, findings: str, round_no: int, limit: int) -> str:
+    """The PR agent holds the pull request of a delivered ticket for something an agent can repair (pragent.fix):
+    the ticket goes back to the implementer with what holds it. Checks, review and judge run again and the pull
+    request is updated, as after any rework; the PR agent then looks at the new head. The rounds are the PR agent's
+    to count (pr_agent.max_fix_rounds)."""
+    st, host, L = ctx.status, ctx.host, ctx.label
+    if st.get("phase") != "delivered":
+        print(f"[factory] the PR agent's findings are ignored: ticket is in phase {st.get('phase')}", flush=True)
+        return "ignored"
+    st["pr_findings"] = findings
+    # A fresh budget, as when the owner asks for rework: the ticket was delivered within its own.
+    st["phase"], st["rework_rounds"], st["budget_base"] = "rework_pr", 0, st["spent_usd"]
+    rounds = ctx.t("gh.pr_agent.round", round=round_no, limit=limit) if limit else ctx.t("gh.pr_agent.round.open", round=round_no)
+    host.comment(ctx.t("gh.pr_agent.rework", rounds=rounds, pr=st.get("pr") or ctx.t("gh.pr.the")))
+    host.labels(add=[L("running")], remove=[L("review")])
+    ctx.emit("pr_agent", "pipeline", outcome="rework", detail=rounds)
+    ctx.save("the PR agent sent the ticket back")
+    host.dispatch()
+    return "rework"
+
+
 def human_findings_text(findings: dict) -> str:
     """The owner's review as findings for the implementer."""
     parts = [f"The owner of the repository reviewed the pull request and requested changes ({findings.get('url', '')})."]

@@ -347,6 +347,11 @@ def rework(ctx: Ctx, cwd: Path, source: str, findings: str, escalate: bool) -> N
         hint = ("These findings are the owner's review of the pull request. Take up every point. Where a point is a "
                 "question, answer it in your notes; where you decide against a point, say why in your notes instead of "
                 "ignoring it. Do not change anything the review did not ask for.")
+    elif source == "pr_agent":
+        hint = ("These findings are what keeps the pull request from being merged: points of the review that looked at "
+                "it after delivery, checks that are red on it, or discussions on it that nobody resolved. Take up "
+                "every point and fix its cause. Where you decide against a point, say why in your notes instead of "
+                "ignoring it. Do not change anything the findings did not ask for.")
     elif source == "ci":
         hint = ("These findings come from the project's own CI on the pull request: workflows that need a machine "
                 "you do not have here (a licensed engine, a GPU). You cannot run them. Read the log for the first real error, "

@@ -104,7 +104,7 @@ def base_point(ctx: Ctx, wt: Path) -> str:
     return gitops.git(wt, "merge-base", "HEAD", base, check=False) if base else ""
 
 
-AFTER_IMPLEMENT = ("checks", "rework_judge", "rework_ci", "rework_human", "rework_base", "judge")
+AFTER_IMPLEMENT = ("checks", "rework_judge", "rework_ci", "rework_human", "rework_pr", "rework_base", "judge")
 
 
 def _lost_work(ctx: Ctx, branch: str) -> None:
@@ -130,7 +130,7 @@ def _take_in_base(ctx: Ctx, wt: Path) -> None:
     base = gitops.git(ctx.repo, "rev-parse", ctx.base_ref, check=False)   # in the repository: "HEAD" there is the base
     if not base or gitops.git_ok(wt, "merge-base", "--is-ancestor", base, "HEAD"):
         return
-    if ctx.status.get("phase") == "rework_base":
+    if ctx.status.get("phase") in ("rework_base", "rework_pr"):
         return   # the phase itself merges, and resolves what conflicts (_resolve_base)
     if gitops.merge(wt, base, ctx.cfg["delivery"]["author"]):
         ctx.status["base_sha"] = base_point(ctx, wt) or ctx.status["base_sha"]
@@ -481,6 +481,16 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
             if findings:
                 _rework(ctx, wt, "human", deliver.human_findings_text(findings))
                 st["human_reworked"] = True   # deliver answers under the owner's comments once the push is out
+            st["phase"] = "checks"
+
+        elif phase == "rework_pr":
+            # The PR agent holds the delivered pull request for something an agent can repair
+            # (deliver.pr_agent_rework): a conflict with the base first, then its other points.
+            _resolve_base(ctx, wt)
+            findings = st.get("pr_findings")
+            if findings:
+                _rework(ctx, wt, "pr_agent", findings)
+                st["pr_findings"] = None
             st["phase"] = "checks"
 
         elif phase == "rework_base":

@@ -206,6 +206,9 @@
         "pr_reviewer": {
           "$ref": "#/$defs/role"
         },
+        "pr_fixer": {
+          "$ref": "#/$defs/role"
+        },
         "photographer": {
           "$ref": "#/$defs/role"
         }
@@ -1076,7 +1079,27 @@
         },
         "max_reviews_per_sweep": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "How many reviews and fix rounds one sweep of the orchestrator starts at most."
+        },
+        "fix": {
+          "enum": [
+            "off",
+            "factory",
+            "all",
+            false
+          ],
+          "description": "A pull request held only by what an agent can repair (blocking findings of the review, red checks, a conflict with the base, open discussions) gets fix rounds until it is merged. off: never; factory: pull requests on a factory branch; all: also those of the owner and of collaborators, on their branch in this repository. Only with mode: merge. YAML reads a bare off as false."
+        },
+        "max_fix_rounds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Fix rounds per pull request; after that it stays with the owner. 0: no limit."
+        },
+        "fix_budget_usd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Budget of one fix round of the pr_fixer station."
         },
         "rules": {
           "type": "string",

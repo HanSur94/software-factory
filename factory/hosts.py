@@ -441,7 +441,7 @@ class GitHubHost:
     def _threads(self, number: int) -> list[dict]:
         owner, name = self.repo.split("/")
         query = ("query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){"
-                 "reviewThreads(first:100){nodes{id isResolved comments(first:1){nodes{body}}}}}}}")
+                 "reviewThreads(first:100){nodes{id isResolved comments(first:1){nodes{body path line databaseId}}}}}}}")
         out = self._gh("api", "graphql", "-f", f"query={query}", "-f", f"o={owner}", "-f", f"n={name}", "-F", f"p={number}",
                        check=False)
         try:
@@ -452,6 +452,34 @@ class GitHubHost:
     def open_threads(self, number: int) -> int:
         """How many review discussions on the pull request are not resolved."""
         return sum(1 for t in self._threads(number) if not t.get("isResolved"))
+
+    def thread_points(self, number: int) -> list[dict]:
+        """The unresolved review discussions as points for a fix round: thread id, file, line, the first comment's
+        text and its id (for a reply under it)."""
+        out = []
+        for t in self._threads(number):
+            first = ((t.get("comments") or {}).get("nodes") or [{}])[0]
+            if not t.get("isResolved") and (first.get("body") or "").strip():
+                out.append({"id": t["id"], "file": first.get("path") or "", "line": first.get("line"),
+                            "text": first["body"].replace(MARK, "").strip()[:2000], "comment": first.get("databaseId")})
+        return out
+
+    def resolve_thread(self, thread_id: str) -> bool:
+        mutation = "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}"
+        return bool(self._gh("api", "graphql", "-f", f"query={mutation}", "-f", f"id={thread_id}", check=False))
+
+    def red_logs(self, sha: str, limit: int = 6000) -> dict[str, str]:
+        """The end of the log of the failed steps of each workflow run that failed on this commit, by workflow name.
+        A check that is not a GitHub Actions run (another CI service's status) has no log here."""
+        out = self._gh("run", "list", "--repo", self.repo, "--commit", sha, "--limit", "50", "--json",
+                       "databaseId,conclusion,workflowName", check=False)
+        logs = {}
+        for run in json.loads(out or "[]"):
+            if run.get("conclusion") in ("failure", "timed_out", "startup_failure") and run.get("workflowName") not in logs:
+                logs[run["workflowName"]] = self.failed_log(str(run["databaseId"]), limit=limit, wait_s=0)
+            if len(logs) >= 3:
+                break
+        return logs
 
     def resolve_own_threads(self, number: int) -> int:
         """Resolve the factory's own blocking comments once a later review approved: they are settled. Discussions
