@@ -350,6 +350,8 @@ orchestrator:
 # Deutsch beschrieben) und hält sie nach jedem Merge aktuell; meist ohne Modell, nur neue Dateien beschreibt ein Agent.
 # Jedes Ticket legt nach grünen Checks seine Änderung darüber: Pull Request und Abschlussbericht zeigen die berührten
 # Teile als Diagramm, das Board die ganze Karte mit den markierten Dateien. Braucht Node 18+ auf dem Runner.
+# Nach einem Merge wartet die Karte nicht auf den Zeitplan: Das Board sieht, dass der Basis-Branch weiter ist als die
+# Karte, und stößt den Orchestrator dafür sofort an (factory/keepalive.py). Die Karte steht im Board des Projekts.
 map:
   enabled: true
   every_minutes: 60                # nach einem Fehlschlag frühestens so viel später noch einmal

@@ -465,11 +465,48 @@ class Maps:
         self.meta: dict = {}      # repo -> (time read, meta)
         self.bundles: dict = {}   # repo -> (key, bundle)
         self.pages: dict = {}     # (repo, key, ticket) -> html
+        self.projects: dict = {}  # repo -> (time read, (base branch, map switched on))
+        self.heads: dict = {}     # repo -> (time read, head of the base branch)
         self.lock = threading.Lock()
+
+    def _project(self, repo: str) -> tuple[str, bool]:
+        """The project's base branch and whether its map is switched on (settings plus the project's overrides)."""
+        at, got = self.projects.get(repo, (0.0, None))
+        if got is None or time.time() - at > 600:
+            try:
+                branch = settings.base_branch(repo)
+                try:
+                    over = (yaml.safe_load(settings._profile(repo, branch)[0]) or {}).get("overrides")
+                except Exception:
+                    over = None
+                got = (branch, floormap.settings(config.deep_merge(self.cfg_of() or {}, over))["enabled"])
+            except Exception:
+                got = got or ("", False)
+            self.projects[repo] = (time.time(), got)
+        return got
+
+    def _head(self, repo: str, branch: str) -> str:
+        at, head = self.heads.get(repo, (0.0, ""))
+        if branch and time.time() - at > 90:
+            proc = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.sha", f"repos/{repo}/commits/{quote(branch, safe='')}"],
+                                  text=True, capture_output=True, timeout=60)
+            head = proc.stdout.strip() if proc.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", proc.stdout.strip()) else head
+            self.heads[repo] = (time.time(), head)
+        return head
+
+    def status(self, repo: str) -> dict:
+        """The map of a project as the board page and the keepalive see it: switched on, which commit it shows,
+        and where the base branch stands now (stale: a merge came after the map was drawn)."""
+        branch, enabled = self._project(repo)
+        meta = self._meta(repo) if enabled else {}
+        base_head = self._head(repo, branch) if enabled else ""
+        return {"enabled": enabled, "head": meta.get("head") or "", "tried": meta.get("tried") or "", "base_head": base_head,
+                "built": meta.get("built") or "", "error": meta.get("error") or "", "files": meta.get("files"),
+                "parts": meta.get("parts"), "stale": bool(base_head and meta.get("head") and base_head != meta["head"])}
 
     def _meta(self, repo: str) -> dict:
         at, meta = self.meta.get(repo, (0.0, None))
-        if meta is None or time.time() - at > 120:
+        if meta is None or time.time() - at > 90:
             try:
                 meta = json.loads(state_raw(repo, self.branch, floormap.META))
             except (FileNotFoundError, ValueError, subprocess.SubprocessError):
@@ -871,7 +908,8 @@ def _page_token() -> str:
     return token
 
 
-def board(repos: list[str], local: list[str], branch: str, pending: dict | None = None, min_free_gb: float = 15) -> dict:
+def board(repos: list[str], local: list[str], branch: str, pending: dict | None = None, min_free_gb: float = 15,
+          map_of=None) -> dict:
     cards, errors = [], []
     orchestrators: dict = {}
     for repo in repos:
@@ -906,6 +944,11 @@ def board(repos: list[str], local: list[str], branch: str, pending: dict | None 
                                  "kicked": seen.get("kicked") or None, "can_kick": not seen.get("unsupported"),
                                  "every_minutes": keepalive.MINUTES}
             p["prs"] = open_prs(p["orchestrator"]["sweeps"])
+            if map_of:
+                try:   # the project's map: shown on its board, redrawn after merges (Maps.status)
+                    p["map"] = map_of(p["repo"])
+                except Exception as exc:
+                    errors.append(f"{p['repo']}: Karte: {exc}")
         p["tickets"] = sum(c["source"] == p["source"] for c in cards)
         p["running"] = sum(c["source"] == p["source"] and c["running"] for c in cards)
     return {"columns": [{"id": cid, "title": title} for cid, title in COLUMNS], "cards": cards, "errors": errors,
@@ -1224,7 +1267,6 @@ class Snapshot:
 def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict | None = None) -> None:
     conf = conf or {}
     min_free = float(conf.get("min_free_disk_gb", 15))
-    keepalive.start(repos, conf)
 
     def page() -> bytes:   # read on every request: a changed page shows without restarting the board
         return (ROOT / "factory" / "board.html").read_text().replace("__TOKEN__", token).encode()
@@ -1232,8 +1274,8 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
     pictures: dict = {}  # (source, number, file, hash) -> bytes: a picture never changes under its hash
     reading: set = set()   # tickets being read again in the background
     pending: dict = {}   # (source, number) -> when this board restarted the ticket
-    snap = Snapshot(lambda: board(repos, local, branch, pending, min_free))
-    snap.kick()   # ready before the first page asks
+    maps_box: list = []   # the maps need the settings below; the first answer may come before them
+    snap = Snapshot(lambda: board(repos, local, branch, pending, min_free, maps_box[0].status if maps_box else None))
     # The machine page: this machine's load and each runner's share, read every few seconds (factory/machine.py).
     cfg_cache: dict = {"at": 0.0, "cfg": None}
 
@@ -1252,6 +1294,9 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
     def runners_now() -> list[dict]:
         return (monitor.tick() or {}).get("runners") or []
     maps = Maps(branch, Path.home() / ".cache" / "software-factory" / "board", machine_cfg)
+    maps_box.append(maps)
+    snap.kick()   # ready before the first page asks
+    keepalive.start(repos, conf, maps.status)   # also starts a redraw of a map once its base branch has moved
     # The watch reads the same answer, so a notification costs no GitHub read of its own.
     watch.start(lambda: snap.get(max_age=float(conf.get("watch_seconds", 90)) / 2).value["cards"], conf)
 

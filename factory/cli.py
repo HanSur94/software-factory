@@ -234,6 +234,11 @@ def cmd_route(args) -> int:
     work_roles = [r for r in cfg["roles"] if r not in ("judge", "escalation")]
     out["work_install"] = " ".join(harness.install(cfg, work_roles))
     out["judge_install"] = " ".join(harness.install(cfg, ["judge"]))
+    # The orchestrator's sweep runs agents too, where they are switched on: the cartographer, the backlog planner
+    # and the PR agent, which reviews in the sweep when the project's factory.yml cannot start a review run.
+    helpers = [role for role, key in (("cartographer", "map"), ("backlog", "backlog")) if (cfg.get(key) or {}).get("enabled")]
+    helpers += ["pr_reviewer"] if pragent.settings(cfg)["mode"] != "off" else []
+    out["helper_install"] = " ".join(harness.install(cfg, helpers))
     _output(**out)
     return 0
 
