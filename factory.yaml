@@ -350,6 +350,11 @@ agent:
     gpt-6.2-astra: { input: 8.00, cached_input: 0.40, output: 40.00 }
     gpt-6.1-terra: { input: 1.00, cached_input: 0.05, output: 5.00 }
     gpt-6-luna: { input: 0.10, cached_input: 0.01, output: 0.50 }
+  # Vergleichslauf (python3 -m factory local --harness codex): Ein Ticket läuft ein zweites Mal, jede Station in
+  # diesem Harness. Hier steht, welches Modell eine Rolle dort bekommt; default gilt für jede Rolle ohne Zeile.
+  compare:
+    codex: { default: gpt-6.2-sol, planner: gpt-6.2-astra, plan_check: gpt-6.2-astra, reviewer: gpt-6.2-astra, judge: gpt-6.2-astra, escalation: gpt-6.2-astra, intake: gpt-6-luna, checks: gpt-6-luna }
+    claude: { default: claude-sonnet-5-5 }
   setting_sources: project         # keine Nutzer-Einstellungen, Hooks oder Plugins des Rechners
   strict_mcp: true
   # Sandbox für die Shell-Befehle der Agents (factory/sandbox.py). none: wie bisher, nur die Liste erlaubter

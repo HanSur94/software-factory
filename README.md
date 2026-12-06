@@ -214,6 +214,18 @@ overrides:
 - **Skills:** Codex has no Skill tool. The prompt says where the skill files are, and a run that reads a skill's file counts as having used it.
 - The model of a role must belong to its harness: `roles.reviewer.model: claude-opus-5-5` with `harness: codex` is refused.
 
+**Comparing two harnesses on one ticket.** A local run can build the same ticket a second time with every station in another CLI:
+
+```bash
+python3 -m factory local --repo . --issue 7 --issue-file issue.md                   # the ordinary run
+python3 -m factory local --repo . --issue 7 --issue-file issue.md --harness codex   # the same ticket, every station in Codex
+python3 -m factory board --local ~/.cache/software-factory/<repo>/state ~/.cache/software-factory/<repo>/compare/codex/state
+```
+
+- The comparison run is kept apart: its own state, worktree and plugin cache under `compare/<harness>/` in the project's workdir, and its own branch (`factory/codex/7-...`). Both results stay.
+- `agent.compare.<harness>` says which model each role gets there; `default` is for a role without a line. A role whose model already belongs to that harness keeps it.
+- The board's overview shows a card "Vergleich" for every ticket it finds in more than one of these folders: cost, time, tokens, tool calls, rework rounds and the verdicts of review and judge per run, and cost and time per station.
+
 A new harness is one module next to `claude.py` and one line in `factory/harness/__init__.py`.
 
 ### Skill packs and interface work

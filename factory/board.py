@@ -28,7 +28,7 @@ import yaml
 from . import boardversion, cleanup, config, connect, floormap, flowlog, keepalive, machine, overview, projectci, runners, settings, usage, watch
 from . import judge as judging
 from .config import ROOT
-from . import quality
+from . import compare, quality
 
 COLUMNS = [
     ("proposed", "Vorschlag"), ("queue", "Eingang"), ("plan", "Planung"), ("build", "Umsetzung"), ("verify", "Prüfung"),
@@ -103,6 +103,8 @@ def _front_matter(text: str | None) -> dict:
 def _model(name: str | None) -> str:
     if not name or name == "fake":
         return "Trockenlauf" if name else ""
+    if not name.startswith("claude-"):
+        return name   # another provider's model keeps its own name (gpt-6.2-sol), not Claude's way of writing one
     parts = name.removeprefix("claude-").split("-")
     return f"{parts[0].capitalize()} {'.'.join(parts[1:])}".strip()
 
@@ -187,7 +189,7 @@ def workflow(status: dict, ticket: dict, verdict: dict | None, events: list[dict
         runs = [{"model": _model(e.get("model")), "effort": e.get("effort", ""), "cost": e.get("cost_usd", 0.0),
                  "seconds": e.get("duration_s", 0.0), "ok": e.get("outcome") != "error", "round": e.get("round", 1),
                  "label": "Nacharbeit" if e["station"] == "rework" else ("Triage" if e["station"] == "triage" else ""),
-                 "task": e.get("task", ""),
+                 "task": e.get("task", ""), "harness": e.get("harness", ""),
                  # None = this run was made before skills were recorded
                  "skills_used": e.get("skills_used"), "skills_offered": e.get("skills_offered") or [],
                  "mcp_offered": e.get("mcp_offered") or [], "mcp_used": e.get("mcp_used") or [],
@@ -1222,6 +1224,7 @@ def board(repos: list[str], local: list[str], branch: str, pending: dict | None 
         p["running"] = sum(c["source"] == p["source"] and c["running"] for c in cards)
     return {"columns": [{"id": cid, "title": title} for cid, title in COLUMNS], "cards": cards, "errors": errors, "notes": notes,
             "projects": projects, "overview": overview.build(cards, projects),
+            "comparisons": compare.pairs(cards, local),   # a ticket that ran in more than one harness (factory/compare.py)
             "subscription": plan, "subscription_source": plan_source, "show_cost": _show_cost(), "updated": time.strftime("%H:%M:%S"),
             "disk": {"free_gb": round(watch.free_disk_gb(), 1), "min_gb": min_free_gb}}
 

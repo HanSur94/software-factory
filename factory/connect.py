@@ -147,8 +147,10 @@ def inspect(repo: str, base: str | None = None, board_repos: list[str] | None = 
          "command": f"gh secret set FACTORY_REVIEW_TOKEN --repo {repo}",
          "help": "Token einer GitHub App oder eines Bot-Kontos, nie dein eigenes. Damit zählen Freigabe und "
                  "Änderungswunsch der Factory; ohne ist ihr Review ein Kommentar."},
-        {"id": "secret", "title": "Zugang zu Claude als Secret", "ok": model, "manual": True,
-         "command": f"gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo {repo}"},
+        {"id": "secret", "title": "Zugang der Agents als Secret", "ok": model, "manual": True,
+         "command": f"gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo {repo}",
+         "help": "Für Stationen in Claude Code. Läuft eine Station in der Codex CLI, braucht sie dazu "
+                 f"`gh secret set CODEX_API_KEY --repo {repo}`."},
     ]
     try:   # nothing to connect, but worth knowing before the first ticket: does a pull request get any CI?
         listing = _api_list(f"repos/{repo}/contents/.github/workflows?ref={base}")

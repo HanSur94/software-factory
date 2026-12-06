@@ -214,6 +214,18 @@ overrides:
 - **Skills:** Codex hat kein Skill-Werkzeug. Der Prompt sagt, wo die Skill-Dateien liegen, und ein Lauf, der die Datei eines Skills liest, gilt als Lauf, der ihn benutzt hat.
 - Das Modell einer Rolle muss zu ihrem Harness gehören: `roles.reviewer.model: claude-opus-5-5` mit `harness: codex` wird abgelehnt.
 
+**Zwei Harnesse an einem Ticket vergleichen.** Ein lokaler Lauf kann dasselbe Ticket ein zweites Mal bauen, jede Station in einer anderen CLI:
+
+```bash
+python3 -m factory local --repo . --issue 7 --issue-file issue.md                   # der normale Lauf
+python3 -m factory local --repo . --issue 7 --issue-file issue.md --harness codex   # dasselbe Ticket, jede Station in Codex
+python3 -m factory board --local ~/.cache/software-factory/<repo>/state ~/.cache/software-factory/<repo>/compare/codex/state
+```
+
+- Der Vergleichslauf bleibt getrennt: eigener Stand, eigener Worktree und eigener Plugin-Cache unter `compare/<harness>/` im Arbeitsordner des Projekts, und ein eigener Branch (`factory/codex/7-...`). Beide Ergebnisse bleiben stehen.
+- `agent.compare.<harness>` sagt, welches Modell jede Rolle dort bekommt; `default` gilt für eine Rolle ohne eigene Zeile. Eine Rolle, deren Modell schon zu dem Harness gehört, behält es.
+- Die Übersicht des Boards zeigt eine Karte „Vergleich“ für jedes Ticket, das sie in mehr als einem dieser Ordner findet: Kosten, Zeit, Tokens, Werkzeug-Aufrufe, Nacharbeits-Runden und die Urteile von Review und Richter je Lauf, dazu Kosten und Zeit je Station.
+
 Ein neuer Harness ist ein Modul neben `claude.py` und eine Zeile in `factory/harness/__init__.py`.
 
 ### Skill-Pakete und Arbeit an Oberflächen
@@ -336,7 +348,7 @@ Am einfachsten über die Web-Oberfläche: im Board oben rechts „+ Projekt verb
 1. Repo eintragen (Name als `owner/name` oder die Adresse von GitHub; deine eigenen Repos werden vorgeschlagen) und „Prüfen" klicken. Die Seite zeigt, was schon da ist und was fehlt, und schlägt aus den Dateien des Repos Setup und Checks vor.
 2. Ziel-Branch, Runner und die Kommandos der Checks ansehen oder ändern, dann „Verbinden".
 3. Die Seite legt die Labels an, erlaubt Actions, Pull Requests zu öffnen, öffnet einen Pull Request mit Profil, Workflow und Ticket-Vorlage und nimmt das Projekt ins Board auf. Arbeitet das Projekt nicht auf dem Standard-Branch, kommt ein zweiter Pull Request dazu, der nur den Workflow auf den Standard-Branch bringt.
-4. Für dich bleibt: die Pull Requests mergen und den Zugang zu Claude als Secret eintragen. Die Seite zeigt das Kommando; den Token fasst sie nicht an.
+4. Für dich bleibt: die Pull Requests mergen und den Zugang der Agents als Secret eintragen (für Claude Code `CLAUDE_CODE_OAUTH_TOKEN`, für Stationen in der Codex CLI `CODEX_API_KEY`). Die Seite zeigt das Kommando; den Token fasst sie nicht an.
 
 Auf einen Branch, an dem gearbeitet wird, schreibt die Seite nie direkt. Ein verbundenes Projekt zeigt unter seinem Namen jederzeit denselben Stand („Stand neu prüfen"), und „aus dem Board nehmen" entfernt es wieder aus der Anzeige.
 
