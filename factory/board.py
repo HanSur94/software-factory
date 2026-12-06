@@ -265,6 +265,42 @@ NOTES = {
 }
 
 
+# ---- talking to GitHub ---------------------------------------------------------------
+# GitHub has hiccups: a 502 from its gateway, a timeout, a connection it resets. They pass within seconds, so a
+# call that reads tries again before the board shows an error. What is wrong for good fails at once.
+
+GH_WAITS = (1.0, 3.0)   # seconds before the second and the third try
+TEMPORARY = re.compile(r"HTTP 50[0234]\b|bad gateway|gateway time-?out|service unavailable|timed out|timeout|"
+                       r"connection reset|connection refused|unexpected EOF|TLS handshake|"
+                       r"secondary rate limit|abuse detection|submitted too quickly", re.I)
+NOT_ACCEPTED = re.compile(r"HTTP 50[0234]\b")   # GitHub answered that it did not take the request
+
+
+def temporary(error) -> bool:
+    return bool(TEMPORARY.search(str(error)))
+
+
+def gh(*args: str, retry: str = "read", timeout: float = 60, text: bool = True, input=None) -> subprocess.CompletedProcess:
+    """Run gh, trying again after a temporary error. retry: "read" for a call that may be repeated freely;
+    "unsent" for one that must not happen twice (starting a workflow): only an error that says GitHub did not
+    take the request is tried again, a timeout is not; "never" for a single try."""
+    proc = None
+    for wait in (*GH_WAITS, None):
+        try:
+            proc = subprocess.run(["gh", *args], text=text, capture_output=True, timeout=timeout, input=input)
+        except subprocess.TimeoutExpired:
+            empty = "" if text else b""
+            proc = subprocess.CompletedProcess(["gh", *args], 124, empty,
+                                               "gh: timed out" if text else b"gh: timed out")
+        if proc.returncode == 0 or wait is None or retry == "never":
+            break
+        error = proc.stderr if text else proc.stderr.decode(errors="replace")
+        if not (NOT_ACCEPTED.search(error) if retry == "unsent" else temporary(error)):
+            break
+        time.sleep(wait)
+    return proc
+
+
 def github_ticket_files(repo: str, branch: str, number: int) -> tuple[dict, dict]:
     return github_state_files(repo, branch, f"tickets/{number}")
 
@@ -272,9 +308,8 @@ def github_ticket_files(repo: str, branch: str, number: int) -> tuple[dict, dict
 def github_state_files(repo: str, branch: str, folder: str) -> tuple[dict, dict]:
     """The files of one folder on the state branch, and those of its subfolders."""
     owner, name = repo.split("/", 1)
-    proc = subprocess.run(["gh", "api", "graphql", "-f", f"query={TICKET_QUERY}", "-F", f"owner={owner}",
-                           "-F", f"name={name}", "-F", f"tree={branch}:{folder}"],
-                          text=True, capture_output=True, timeout=60)
+    proc = gh("api", "graphql", "-f", f"query={TICKET_QUERY}", "-F", f"owner={owner}",
+              "-F", f"name={name}", "-F", f"tree={branch}:{folder}")
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip()[-300:] or "gh api failed")
     files, dirs = {}, {}
@@ -431,9 +466,8 @@ def evidence_of(text: str | None) -> dict | None:
 
 
 def evidence_bytes(repo: str, branch: str, number: int, name: str) -> bytes:
-    proc = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw",
-                           f"repos/{repo}/contents/tickets/{number}/evidence/{name}?ref={branch}"],
-                          capture_output=True, timeout=60)
+    proc = gh("api", "-H", "Accept: application/vnd.github.raw",
+              f"repos/{repo}/contents/tickets/{number}/evidence/{name}?ref={branch}", text=False)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.decode(errors="replace").strip()[-300:] or "gh api failed")
     return proc.stdout
@@ -454,8 +488,8 @@ def floorplan_of(text: str | None) -> dict | None:
 
 def state_raw(repo: str, branch: str, path: str) -> bytes:
     """One file of the state branch, whole (the GraphQL text of a big file is cut)."""
-    proc = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw", f"repos/{repo}/contents/{path}?ref={branch}"],
-                          capture_output=True, timeout=120)
+    proc = gh("api", "-H", "Accept: application/vnd.github.raw", f"repos/{repo}/contents/{path}?ref={branch}",
+              text=False, timeout=120)
     if proc.returncode != 0:
         raise FileNotFoundError(proc.stderr.decode(errors="replace").strip()[-300:] or path)
     return proc.stdout
@@ -668,7 +702,7 @@ def ci_of_pull_requests(repo: str, numbers: list[int]) -> dict[int, dict]:
     owner, name = repo.split("/", 1)
     body = "\n".join(f"p{n}: pullRequest(number: {n}) {{ {CI_FIELDS} }}" for n in sorted(set(numbers)))
     query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {body} }} }}'
-    proc = subprocess.run(["gh", "api", "graphql", "-f", f"query={query}"], text=True, capture_output=True, timeout=60)
+    proc = gh("api", "graphql", "-f", f"query={query}")
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip()[-300:] or "gh api failed")
     data = json.loads(proc.stdout)["data"]["repository"]
@@ -714,7 +748,7 @@ def _load_folders(repo: str, oids: dict[int, str]) -> dict[int, dict]:
     body = "\n".join(f't{n}: object(oid: "{oid}") {{ ... on Tree {{ entries {{ name object {{ ... on Blob {{ text }} }} }} }} }}'
                      for n, oid in sorted(oids.items()))
     query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {body} }} }}'
-    proc = subprocess.run(["gh", "api", "graphql", "-f", f"query={query}"], text=True, capture_output=True, timeout=60)
+    proc = gh("api", "graphql", "-f", f"query={query}")
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip()[-300:] or "gh api failed")
     data = json.loads(proc.stdout)["data"]["repository"]
@@ -753,10 +787,9 @@ def ticket_folder_files(repo: str, folders: dict[int, str]) -> dict[int, dict]:
 def github_cards(repo: str, branch: str, extra: dict | None = None) -> list[dict]:
     """The cards of a project; with extra, also what its orchestrator recorded (extra["orchestrator"])."""
     owner, name = repo.split("/", 1)
-    proc = subprocess.run(["gh", "api", "graphql", "-f", f"query={QUERY}", "-F", f"owner={owner}", "-F", f"name={name}",
-                           "-F", f"tree={branch}:tickets", "-F", f"sweeps={branch}:orchestrator/sweeps",
-                           "-F", f"backlog={branch}:orchestrator/backlog"],
-                          text=True, capture_output=True, timeout=60)
+    proc = gh("api", "graphql", "-f", f"query={QUERY}", "-F", f"owner={owner}", "-F", f"name={name}",
+              "-F", f"tree={branch}:tickets", "-F", f"sweeps={branch}:orchestrator/sweeps",
+              "-F", f"backlog={branch}:orchestrator/backlog")
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip()[-300:] or "gh api failed")
     data = json.loads(proc.stdout)["data"]["repository"]
@@ -806,7 +839,7 @@ def issue_states(repo: str, numbers: list[int]) -> dict[int, dict]:
     body = "\n".join(f"i{n}: issueOrPullRequest(number: {n}) {{ ... on Issue {{ state stateReason }} }}"
                      for n in sorted(set(numbers)))
     query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {body} }} }}'
-    proc = subprocess.run(["gh", "api", "graphql", "-f", f"query={query}"], text=True, capture_output=True, timeout=60)
+    proc = gh("api", "graphql", "-f", f"query={query}")
     if not proc.stdout:
         raise RuntimeError(proc.stderr.strip()[-300:] or "gh api failed")
     data = (json.loads(proc.stdout).get("data") or {}).get("repository") or {}
@@ -945,17 +978,51 @@ def _page_token() -> str:
     return token
 
 
+LAST_GOOD: dict[str, dict] = {}   # project -> its cards and orchestrator as last loaded, and when
+_LAST_LOCK = threading.Lock()
+
+
+def stale_note(repo: str, error, at: float) -> str:
+    """What the board says about a project it shows from memory."""
+    code = re.search(r"HTTP (\d{3})", str(error))
+    what = f"GitHub antwortete {code.group(1)}" if code else "GitHub war nicht erreichbar"
+    return f"{repo}: {what} (vorübergehend); Stand {time.strftime('%H:%M', time.localtime(at))}"
+
+
+def project_cards(repo: str, branch: str) -> tuple[list[dict], dict | None, str | None, str | None]:
+    """(cards, orchestrator, note, error) of one project. When GitHub fails for now, the cards of the last good
+    load are shown, marked stale, with a quiet note; an error is for a project with nothing to show: the first
+    load failed, or the failure will not pass (no access, repository gone)."""
+    try:
+        extra: dict = {}
+        cards = [{**c, "source": f"gh:{repo}"} for c in github_cards(repo, branch, extra)]
+        with _LAST_LOCK:
+            # copies: the board marks cards it hands out (mark_restarts), and a stale look must not carry that on
+            LAST_GOOD[repo] = {"cards": [dict(c) for c in cards], "orchestrator": extra.get("orchestrator"), "at": time.time()}
+        return cards, extra.get("orchestrator"), None, None
+    except Exception as exc:
+        with _LAST_LOCK:
+            last = LAST_GOOD.get(repo)
+        if last is None or not temporary(exc):
+            return [], None, None, f"{repo}: {exc}"
+        return [{**c, "stale": True} for c in last["cards"]], last["orchestrator"], stale_note(repo, exc, last["at"]), None
+
+
 def board(repos: list[str], local: list[str], branch: str, pending: dict | None = None, min_free_gb: float = 15,
           map_of=None) -> dict:
-    cards, errors = [], []
+    cards, errors, notes, stale = [], [], [], set()
     orchestrators: dict = {}
+    with _LAST_LOCK:
+        for gone in [r for r in LAST_GOOD if r not in repos]:
+            del LAST_GOOD[gone]
     for repo in repos:
-        try:
-            extra: dict = {}
-            cards += [{**c, "source": f"gh:{repo}"} for c in github_cards(repo, branch, extra)]
-            orchestrators[repo] = extra.get("orchestrator")
-        except Exception as exc:
-            errors.append(f"{repo}: {exc}")
+        found, orchestrators[repo], note, error = project_cards(repo, branch)
+        cards += found
+        if note:
+            notes.append(note)
+            stale.add(repo)
+        if error:
+            errors.append(error)
     for index, path in enumerate(local):
         cards += [{**c, "source": f"local:{index}"} for c in local_cards(Path(path).expanduser())]
     cards.sort(key=lambda c: (c["last"] or {}).get("ts", ""), reverse=True)
@@ -980,6 +1047,7 @@ def board(repos: list[str], local: list[str], branch: str, pending: dict | None 
             p["orchestrator"] = {**(orchestrators.get(p["repo"]) or {"sweeps": [], "backlog_runs": []}),
                                  "kicked": seen.get("kicked") or None, "can_kick": not seen.get("unsupported"),
                                  "every_minutes": keepalive.MINUTES}
+            p["stale"] = p["repo"] in stale
             if map_of:
                 try:   # the project's map: shown on its board, redrawn after merges (Maps.status)
                     p["map"] = map_of(p["repo"])
@@ -987,7 +1055,7 @@ def board(repos: list[str], local: list[str], branch: str, pending: dict | None 
                     errors.append(f"{p['repo']}: Karte: {exc}")
         p["tickets"] = sum(c["source"] == p["source"] for c in cards)
         p["running"] = sum(c["source"] == p["source"] and c["running"] for c in cards)
-    return {"columns": [{"id": cid, "title": title} for cid, title in COLUMNS], "cards": cards, "errors": errors,
+    return {"columns": [{"id": cid, "title": title} for cid, title in COLUMNS], "cards": cards, "errors": errors, "notes": notes,
             "projects": projects, "overview": overview.build(cards, projects),
             "subscription": plan, "subscription_source": plan_source, "show_cost": _show_cost(), "updated": time.strftime("%H:%M:%S"),
             "disk": {"free_gb": round(watch.free_disk_gb(), 1), "min_gb": min_free_gb}}
@@ -1007,12 +1075,12 @@ def restart(repo: str, number: int) -> dict:
     workflow = Path(connect.WORKFLOW).name
     # An aborted ticket only runs again once its label is gone (pipeline.work stops at it).
     _gh_ok("api", "-X", "DELETE", f"repos/{repo}/issues/{number}/labels/{quote(ABORTED, safe='')}")
-    base = subprocess.run(["gh", "repo", "view", repo, "--json", "defaultBranchRef", "-q", ".defaultBranchRef.name"],
-                          text=True, capture_output=True, timeout=60)
+    base = gh("repo", "view", repo, "--json", "defaultBranchRef", "-q", ".defaultBranchRef.name")
     if base.returncode != 0 or not base.stdout.strip():
         raise RuntimeError(base.stderr.strip()[-300:] or f"{repo}: Standard-Branch nicht lesbar")
-    proc = subprocess.run(["gh", "workflow", "run", workflow, "--repo", repo, "--ref", base.stdout.strip(),
-                           "-f", f"issue={number}"], text=True, capture_output=True, timeout=60)
+    # Starting it twice would run the ticket twice: tried again only when GitHub said it did not take the request.
+    proc = gh("workflow", "run", workflow, "--repo", repo, "--ref", base.stdout.strip(), "-f", f"issue={number}",
+              retry="unsent")
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip()[-300:] or "gh workflow run failed")
     return {"ok": True, "message": f"#{number} ist neu angestoßen; der Lauf erscheint gleich auf GitHub."}
@@ -1070,11 +1138,12 @@ ABORT_REMOVES = ("factory:go", "factory:running", "factory:queued", "factory:wai
 
 
 def _gh_ok(*args: str) -> bool:
-    return subprocess.run(["gh", *args], text=True, capture_output=True, timeout=60).returncode == 0
+    """A call that changes something where doing it twice is harmless: a label, a cancel."""
+    return gh(*args).returncode == 0
 
 
 def _gh_json(*args: str):
-    proc = subprocess.run(["gh", *args], text=True, capture_output=True, timeout=60)
+    proc = gh(*args)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip()[-300:] or "gh failed")
     return json.loads(proc.stdout or "null")
