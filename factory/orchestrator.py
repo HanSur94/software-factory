@@ -8,6 +8,8 @@ a schedule in the project's caller workflow and repairs what no event reports:
 
 - a ticket whose run broke off (a runner that died, a cancelled run) is started again;
 - a ticket stopped by a fault of the machinery rather than of the work is started again;
+- a ticket whose issue carries a factory label but whose run died before it saved anything (no
+  status.json on the state branch) is started again, too;
 - a delivered ticket whose CI result never arrived is handled as if it had (a branch
   older than the CI relay, a lost dispatch);
 - a delivered ticket whose pull request GitHub reports as conflicting with its base goes back
@@ -190,6 +192,71 @@ def _rework_conflict(ctx, ticket_ctx, number: int, status: dict, room: list, don
     return True
 
 
+NEVER_SAVED = "kein Status: Lauf starb vor dem ersten Speichern"
+STARTS = ("go", "running", "waiting", "rework")   # labels that say a ticket is the factory's to work on
+RUN_STARTS_WITHIN = 10                              # minutes after its issue changed in which a run may be the ticket's
+
+
+def _never_ran(evs: list[dict]) -> bool:
+    """No run of the ticket has written an event: there are none, or only the orchestrator's restarts."""
+    return not any(e.get("outcome") != "auto_restart" for e in evs)
+
+
+def _unstarted(ctx, ticket_ctx, aborted: set, active: list[dict], stale: int, limit: int, done: dict,
+               decisions: list) -> int:
+    """Tickets the loop over the state branch cannot see: the issue carries a factory label, but no run ever
+    saved a status (the run died first), or only the orchestrator has written about it. After the grace period,
+    and when no run is at work that could be the ticket's, it is started again, as often as the restart limit
+    allows; after that it is stopped with the reason, for the owner. Returns how many it looked at."""
+    host, L = ctx.host, ctx.label
+    tickets = Path(ctx.store.tickets_dir())
+    labelled: dict[int, dict] = {}
+    for key in STARTS:
+        if key in ctx.cfg["human"]["labels"]:
+            for issue in host.open_issues(L(key)):
+                labelled.setdefault(issue["number"], issue)
+    looked = 0
+    for number, issue in sorted(labelled.items()):
+        if number in aborted or number in done["restarted"] or number in done["left"]:
+            continue
+        folder = tickets / str(number)
+        evs = events.read(folder) if folder.is_dir() else []
+        saved = (folder / "status.json").exists()
+        if saved and not _never_ran(evs):
+            continue   # a run of the ticket has written state: the loop over the state branch looks after it
+        if saved and json.loads((folder / "status.json").read_text()).get("stopped"):
+            continue   # left for the owner already
+        looked += 1
+        changed = issue.get("updated_at") or issue.get("created_at")
+        last = max(filter(None, [changed, evs[-1]["ts"] if evs else None]), default=None)
+        if _age_minutes(last) < stale:
+            continue   # a run that was just asked for needs a while before it saves
+        if any(-1 <= _age_minutes(changed) - _age_minutes(r["created_at"]) <= RUN_STARTS_WITHIN for r in active):
+            continue   # a run started right after the issue changed and is not finished: it may be this ticket's
+        t = ticket_ctx(number)
+        if t.status.get("auto_restarts", 0) >= limit:
+            t.status["stopped"], t.status["current"] = NEVER_SAVED, None
+            t.host.comment(f"**Orchestrator:** Das Ticket hat nach {limit} automatischen Neustarts noch keinen Stand "
+                           f"gespeichert ({NEVER_SAVED}). Es bleibt angehalten; das Label `{L('go')}` startet es neu.")
+            t.host.labels(add=[L("needs_human")], remove=[L("running"), L("go")])
+            t.emit("pipeline", "pipeline", outcome="stopped", detail=NEVER_SAVED)
+            t.save("stopped: no run ever saved a status")
+            done["left"].append(number)
+            decisions.append({"ticket": number, "action": "left",
+                              "why": f"{NEVER_SAVED}; hatte schon {limit} automatische Neustarts: bleibt für dich"})
+            continue
+        t.status["auto_restarts"] = t.status.get("auto_restarts", 0) + 1
+        nth = f"Neustart {t.status['auto_restarts']} von {limit}"
+        t.host.comment(f"**Orchestrator:** Zu diesem Ticket gibt es keinen gespeicherten Stand ({NEVER_SAVED}). "
+                       f"Es läuft neu an (automatischer {nth}).")
+        t.emit("pipeline", "pipeline", outcome="auto_restart", detail=NEVER_SAVED)
+        t.save("restarted by the orchestrator: no status yet")
+        t.host.dispatch(number)
+        done["restarted"].append(number)
+        decisions.append({"ticket": number, "action": "restarted", "why": f"{NEVER_SAVED} ({nth})"})
+    return looked
+
+
 def sweep(ctx, ticket_ctx) -> dict:
     """One look at every ticket. ticket_ctx(number) gives the context of one ticket to act on it."""
     from . import deliver
@@ -235,6 +302,8 @@ def sweep(ctx, ticket_ctx) -> dict:
             continue
         evs = events.read(d)
         last_ts = evs[-1]["ts"] if evs else None
+        if _never_ran(evs) and not status.get("stopped"):
+            continue   # only the orchestrator has written about it so far: _unstarted looks after it
         checked += 1
         labels = {L("running")} if number in running else set()
 
@@ -299,6 +368,7 @@ def sweep(ctx, ticket_ctx) -> dict:
                     done["ci"].append((number, outcome))
                     decisions.append({"ticket": number, "action": "ci", "why": "CI-Ergebnis nachgeholt: grün, gemergt"})
 
+    checked += _unstarted(ctx, ticket_ctx, aborted, active, stale, limit, done, decisions)
     done["started"] = start_queued(ctx, decisions)
     done["decisions"], done["checked"] = decisions, checked
     return done
