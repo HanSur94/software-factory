@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from . import contracts, events, evidence, floormap, prreview, split, summary
+from . import contracts, events, evidence, floormap, projectci, prreview, split, summary
 from .context import Ctx
 from . import aftermerge, mergelock
 
@@ -128,10 +128,13 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
         return "rework"
 
     ticket = contracts.read_json(ctx.run_dir / "ticket.json", "ticket")
+    ci = projectci.known(ctx)   # said in the pull request, on the board and by the merge rules
+    st["project_ci"] = None if ci is None else ("present" if ci else "none")
     url = host.open_pr(st["branch"], st["base_branch"] or host.default_branch(), ticket["title"], _pr_body(ctx, verdict))
     st["phase"], st["pr"] = "delivered", url
     _start_project_checks(ctx)
     _post_review(ctx, url)
+    _answer_human_review(ctx, url)
 
     held = ""
     if ctx.cfg["delivery"].get("auto_merge"):
@@ -396,6 +399,9 @@ def merge_blockers(ctx: Ctx, verdict: dict | None, ticket: dict) -> list[str]:
         reasons.append("das Review hat nicht freigegeben")
     if assumptions(ticket, _plan(ctx)) and not rules.get("allow_assumptions", False):
         reasons.append("die Factory hat Annahmen getroffen, die ein Mensch prüfen soll")
+    if ctx.status.get("project_ci") == "none" and not rules.get("allow_without_ci", False):
+        reasons.append("das Projekt hat keine CI auf Pull Requests: geprüft haben nur die Checks der Factory "
+                       "(auto_merge_rules.allow_without_ci erlaubt den Merge trotzdem)")
     if ticket.get("sensitive") and not rules.get("allow_sensitive", False):
         reasons.append("das Ticket ist als sensibel markiert")
     limit, lines = rules.get("max_changed_lines"), ctx.status.get("changed_lines")
@@ -583,6 +589,112 @@ def _merge_after_ci(ctx: Ctx) -> bool:
         _hold(ctx, reasons, waiting)
         ctx.save("merge waits for GitHub" if waiting else "merge held after CI")
     return not reasons
+
+
+HUMAN_REVIEW = {"changes_requested": "changes", "approved": "approve"}
+
+
+def human_review(ctx: Ctx, review_id: int | str) -> str:
+    """The owner submitted a review on the pull request of a delivered ticket.
+
+    "Request changes" sends the ticket back to the implementer with the review's text and its comments on lines as
+    findings, the same way a red CI does. An approval is only written down. Either way the review becomes an event
+    that says whether the factory's own review had come to the same verdict: the measure for promoting the review
+    station from advising to gating (pipeline.promote_after).
+
+    Reviews of other people, plain comments and a review that was handled before start nothing.
+    """
+    st, host, L = ctx.status, ctx.host, ctx.label
+    review = host.review(st["pr"], review_id) if st.get("pr") else None
+    if not review:
+        print(f"[factory] review {review_id} could not be read", flush=True)
+        return "ignored"
+    outcome = HUMAN_REVIEW.get(review["state"])
+    if outcome is None:   # a comment, or a review that was dismissed: the owner can comment freely
+        print(f"[factory] review {review_id} ignored: state {review['state']}", flush=True)
+        return "ignored"
+    if review["author"].lower() != str(getattr(host, "owner", "")).lower():
+        print(f"[factory] review {review_id} ignored: {review['author']} is not the owner of the repository", flush=True)
+        return "ignored"
+    evs = events.read(ctx.run_dir)
+    if any(e.get("kind") == "human" and str(e.get("review")) == str(review["id"]) for e in evs):
+        print(f"[factory] review {review_id} was handled before", flush=True)
+        return "ignored"
+
+    own = [e["outcome"] for e in evs if e.get("station") == "review" and e.get("kind") == "verdict"]
+    agrees = own[-1] == outcome if own and own[-1] in ("approve", "changes") else None
+    comments = [c for c in review["comments"] if c["text"].strip()]
+    said = {True: "wie das Review der Factory", False: f"anders als das Review der Factory ({own[-1] if own else '-'})",
+            None: "ohne Review der Factory zum Vergleich"}[agrees]
+    ctx.emit("human", "human", outcome=outcome, review=review["id"], agrees=agrees,
+             detail=f"{len(comments)} an Zeilen, {said}: {review['url']}"[:300])
+    if st.get("phase") != "delivered":   # written down, nothing more: the ticket is at work or done
+        ctx.save(f"review of the owner recorded in phase {st.get('phase')}")
+        return "recorded"
+    if outcome == "approve":
+        ctx.save("the owner approved the pull request")
+        return "approve"
+
+    st["human_findings"] = {"review": review["id"], "url": review["url"], "body": review["body"].strip(),
+                            "comments": [{"file": c["file"], "line": c["line"], "text": c["text"].strip(), "comment": c["id"]}
+                                         for c in comments]}
+    st["human_rounds"] = st.get("human_rounds", 0) + 1
+    limit = ctx.cfg["pipeline"]["max_rework_rounds"]
+    points = len(comments) + (1 if review["body"].strip() else 0)
+    if st["human_rounds"] > limit:
+        st["stopped"] = f"Dein Review verlangt auch nach {limit} Nacharbeitsrunden noch Änderungen"
+        st["stopped_at"] = host.comment(
+            f"**Factory angehalten:** Dein Review verlangt auch nach {limit} Nacharbeitsrunden noch Änderungen: "
+            f"{review['url']}\n\nDas Label `{L('go')}` (oder „Neu starten“ auf dem Board) startet eine weitere Runde "
+            "mit deinem letzten Review.")
+        st["phase"] = "rework_human"   # a restart takes the review's points up from here
+        host.labels(add=[L("needs_human")], remove=[L("review"), L("running")])
+        ctx.save("stopped: the owner's review keeps asking for changes")
+        return "stopped"
+    st["phase"], st["rework_rounds"] = "rework_human", 0
+    host.comment(f"**Dein Review verlangt Änderungen:** {review['url']}\n\nDas Ticket geht mit "
+                 f"{points} {'Punkt' if points == 1 else 'Punkten'} zur Nacharbeit zurück (Runde {st['human_rounds']} von "
+                 f"{limit}). Danach wird der Pull Request aktualisiert.")
+    host.labels(add=[L("running")], remove=[L("review")])
+    ctx.save("the owner's review sent the ticket back")
+    host.dispatch()
+    return "rework"
+
+
+def human_findings_text(findings: dict) -> str:
+    """The owner's review as findings for the implementer."""
+    parts = [f"The owner of the repository reviewed the pull request and requested changes ({findings.get('url', '')})."]
+    if findings.get("body"):
+        parts += ["", "The review says:", "", findings["body"]]
+    if findings.get("comments"):
+        parts += ["", "Comments on lines of the change:"]
+        for c in findings["comments"]:
+            where = f"`{c['file']}`" + (f":{c['line']}" if c.get("line") else "") if c.get("file") else "(no file)"
+            parts.append(f"- {where}: {c['text']}")
+    return "\n".join(parts)
+
+
+def _answer_human_review(ctx: Ctx, url: str) -> None:
+    """After the rework is pushed: say under each of the owner's comments which commit took it up. A reply GitHub
+    refuses is noted, not a reason to stop: the pull request is updated either way."""
+    from .hosts import HostError
+
+    st = ctx.status
+    findings = st.get("human_findings")
+    if not findings or st.get("human_answered") == findings.get("review") or not st.get("human_reworked"):
+        return
+    head = ctx.host.branch_head(st["branch"]) or ""
+    text = (f"In der Nacharbeit aufgenommen, Stand `{head[:7]}`." if head else "In der Nacharbeit aufgenommen.") \
+        + " Checks und Review der Factory sind danach neu gelaufen."
+    done = 0
+    for c in findings.get("comments") or []:
+        try:
+            ctx.host.reply_review_comment(url, c["comment"], text)
+            done += 1
+        except HostError as exc:
+            print(f"[factory] no reply under comment {c.get('comment')}: {str(exc)[:200]}", flush=True)
+    st["human_answered"], st["human_findings"], st["human_reworked"] = findings.get("review"), None, None
+    ctx.emit("pipeline", "pipeline", outcome="review_answered", detail=f"{done} Antworten unter deinen Kommentaren")
 
 
 def human_outcome(ctx: Ctx, merged: bool) -> None:

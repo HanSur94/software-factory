@@ -26,6 +26,7 @@
         "checks",
         "rework_judge",
         "rework_ci",
+        "rework_human",
         "rework_base",
         "judge",
         "delivered",
@@ -226,6 +227,18 @@
       "minimum": 0,
       "description": "How often the project's CI on the pull request sent the ticket back."
     },
+    "human_rounds": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How often the owner's review on the pull request (Request changes) sent the ticket back."
+    },
+    "human_findings": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "The owner's review that asked for changes: its text and its comments on lines (file, line, text, comment id), for the next rework and for the replies under the comments."
+    },
     "conflict_base": {
       "type": "string",
       "description": "The commit of the base the factory last merged in because GitHub reported the pull request as conflicting; the same conflict on the same base is not tried again."
@@ -246,6 +259,11 @@
       "type": "integer",
       "minimum": 0,
       "description": "How often the orchestrator started this ticket again after its run broke off."
+    },
+    "state_restarts": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How often the orchestrator started this ticket again after its state could not be pushed. Counted apart from auto_restarts: the contention is the factory's, not the ticket's."
     },
     "queued": {
       "type": [

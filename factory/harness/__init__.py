@@ -27,7 +27,9 @@ CAPABILITIES = {
     "slash_commands": "can start from a /plugin:command entry",
     "cost": "reports what a run cost in USD",
     "subscription": "reports how much of a subscription limit a run used",
+    "sandbox": "puts every shell command into the operating system's sandbox: limited writes, a network allowlist",
     "shell_hook": "runs a hook before each shell command, so RTK can shorten its output and heavy commands wait for a slot",
+    "mcp": "loads MCP servers for one run from a configuration file, limited to named tools",
 }
 
 
@@ -43,12 +45,17 @@ class Request:
     dirs: list[Path] = field(default_factory=list)          # further directories the run may read and write
     plugin_dirs: list[Path] = field(default_factory=list)   # skill packs to load
     tools: str = "read"                                     # read | write | run
+    sandbox: dict | None = None                             # limits for the run's shell commands (factory/sandbox.py)
     agent_commands: list[str] = field(default_factory=list)  # project commands allowed for write and run
+    extra_commands: list[str] = field(default_factory=list)  # the factory's own helpers and skill scripts, any tools
     sandboxed: bool = False                                 # a throwaway runner: no permission prompts needed
     command: str = ""                                       # the CLI to start; empty means the adapter's own
     settings: dict = field(default_factory=dict)            # the agent section of the configuration
     rtk_hook: str = ""                                      # the factory's hook before each shell call: RTK and the slots for heavy commands
     rtk_allowed: list[str] = field(default_factory=list)    # what the hook may rewrite to, allowed as well: rtk forms, the gate
+    mcp_config: Path | None = None                          # the role's MCP servers for this run (factory/mcp.py)
+    mcp_allowed: list[str] = field(default_factory=list)    # their tools the run may call, as mcp__<server>__<tool>
+    mcp_denied: list[str] = field(default_factory=list)     # their tools it may not: a read-only role, a read-only server
 
 
 @dataclass
@@ -73,6 +80,7 @@ class Reader:
         self.skills: list[str] = []        # skills the agent invoked, each once, in order of first use
         self.tools: dict[str, int] = {}    # tool name -> number of calls
         self.subagents = 0
+        self.blocked: list[str] = []       # what the sandbox refused: hosts, paths (factory/sandbox.py)
         self.noise: list[str] = []         # lines that are not the CLI's format: usually an error message
         self.context_peak = 0
         self.subscription: dict[str, dict] = {}

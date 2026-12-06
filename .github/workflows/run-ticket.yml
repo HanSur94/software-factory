@@ -33,6 +33,9 @@ on:
         required: false
       SCENARIOS_DEPLOY_KEY:
         required: false
+      # A second identity for the review on the factory's own pull request (README: "Reviews that count").
+      FACTORY_REVIEW_TOKEN:
+        required: false
 
 permissions: {}
 
@@ -249,4 +252,6 @@ jobs:
           command: deliver --repo . --issue ${{ inputs.issue }} --verdict judge-out/verdict.json
         env:
           FACTORY_GH_TOKEN: ${{ github.token }}
+          # Only this job gets it: it runs no agent, and project checks start with a scrubbed environment.
+          FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}
           FACTORY_CALLER_WORKFLOW: ${{ github.workflow_ref }}

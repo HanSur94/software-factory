@@ -24,6 +24,7 @@ class CheckResult:
     code: int
     seconds: float
     log: Path
+    timed_out: bool = False   # ended at its time limit: no test failed, the run was cut off
 
 
 TAIL = 20000          # characters of output kept in a published log
@@ -109,7 +110,7 @@ def _run(ctx: Ctx, name: str, command: str, cwd: Path, timeout_minutes: float, l
     if entry is not None:
         entry.update(state="ok" if code == 0 else "failed", seconds=seconds, code=code)
         _write_state(log_dir, state)
-    return CheckResult(name, code == 0, code, seconds, log)
+    return CheckResult(name, code == 0, code, seconds, log, timed_out.is_set())
 
 
 class DiskFull(Exception):
@@ -161,11 +162,24 @@ def run_all(ctx: Ctx, cwd: Path) -> list[CheckResult]:
     if setup is not None and not setup.ok:
         return [setup]
     results = []
+    # A check that ends at its time limit has not failed a test. On a machine several tickets share it is mostly
+    # the load: in one project 143 of 207 failed checks ended at the limit of a suite that takes 12 minutes alone,
+    # and each one cost a triage and a rework round that could not fix it. So such a check gets a second go first.
+    retries = int(ctx.cfg["verify"].get("retry_timed_out_checks", 1) or 0)
     for c in ctx.profile["checks"]:
-        results.append(_run(ctx, c["name"], c["run"], cwd, float(c.get("timeout_minutes", 10)), log_dir, state))
+        limit = float(c.get("timeout_minutes", 10))
+        result = _run(ctx, c["name"], c["run"], cwd, limit, log_dir, state)
+        while result.timed_out and retries > 0:
+            retries -= 1
+            ctx.emit("checks", "pipeline", outcome="check_retry", duration_s=result.seconds,
+                     detail=f"{c['name']}: Zeitlimit von {limit:g} Minuten erreicht, zweiter Versuch")
+            ctx.publish(every=0)
+            result = _run(ctx, c["name"], c["run"], cwd, limit, log_dir, state)
+        results.append(result)
         ctx.publish(every=0)
     for r in results:
-        ctx.emit("checks", "check", outcome="pass" if r.ok else "fail", detail=r.name, duration_s=r.seconds)
+        ctx.emit("checks", "check", outcome="pass" if r.ok else "fail", detail=r.name, duration_s=r.seconds,
+                 timed_out=True if r.timed_out else None)
     return results
 
 

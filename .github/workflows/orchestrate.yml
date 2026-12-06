@@ -55,6 +55,19 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           python-version: '3.12'
+      # The cartographer (map.enabled), the backlog planner (backlog.enabled) and the PR agent (when it reviews
+      # in the sweep) are agents. A GitHub-hosted runner has no agent CLI; without it the map is never drawn.
+      - id: route
+        if: runner.environment == 'github-hosted'
+        uses: HanSur94/software-factory@main
+        with:
+          command: route --repo .
+      - name: Agent CLIs
+        if: runner.environment == 'github-hosted' && steps.route.outputs.helper_install != ''
+        shell: bash
+        env:
+          PACKAGES: ${{ steps.route.outputs.helper_install }}
+        run: npm install --global --silent $PACKAGES
       - uses: HanSur94/software-factory@main
         with:
           command: orchestrate --repo .

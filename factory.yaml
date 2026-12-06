@@ -43,6 +43,7 @@ roles:
     prompt: stations/implementer.md
     rework_prompt: stations/rework.md
     tools: write
+    mcp: [pencil, open_design]       # MCP-Server (Abschnitt mcp unten); wirkt nur, wenn ein Projekt sie einschaltet
     budget_usd: 4.00
     timeout_minutes: 60
     skills:
@@ -50,12 +51,16 @@ roles:
       - superpowers:systematic-debugging
       - superpowers:verification-before-completion
       - simplify
+      - ui-ux-pro-max:ui-ux-pro-max
+      - frontend-design:frontend-design
     # Wann der Agent einen Skill lädt; ohne Eintrag lädt er ihn immer. Jeder geladene Skill kostet Kontext.
     skill_when:
       superpowers:test-driven-development: "when a task adds or changes behaviour that a test can pin down, before you write that code"
       superpowers:systematic-debugging: "only when a test, build or check fails and the cause is not obvious at a glance"
       superpowers:verification-before-completion: "once, right before you report your work as done"
       simplify: "once, when all your tasks are done and the checks pass, on your own diff; not for a change of a few lines"
+      ui-ux-pro-max:ui-ux-pro-max: "only when a task changes what a user sees or touches (a page, panel, component, layout, styles, on-screen text, animation), before you write that code; follow the project's existing look first and use the skill for what it leaves open; not for backend, CLI, data or tests"
+      frontend-design:frontend-design: "only when a task creates a new view or component or reshapes an existing one, before you write that code; not for a small fix to an existing view"
   checks:                          # Triage der Check-Logs; die Checks selbst laufen ohne Modell
     model: claude-haiku-5-5
     effort: low
@@ -68,10 +73,13 @@ roles:
     effort: high
     prompt: stations/reviewer.md
     tools: read
+    mcp: [pencil]                    # eine Rolle, die nur liest, bekommt nur die lesenden Werkzeuge
     budget_usd: 2.50
     timeout_minutes: 30
-    skills: [code-review]
+    skills: [code-review, "ui-ux-pro-max:ui-ux-pro-max"]
     sensitive_skills: [security-review]
+    skill_when:
+      ui-ux-pro-max:ui-ux-pro-max: "only when the diff changes what a user sees or touches; read the skill's references/quick-reference.md (you cannot run its search script) and check the diff against its accessibility and interaction rules (contrast, keyboard, focus, reduced motion, touch targets). A broken acceptance criterion or basic accessibility is blocking; taste is minor"
   pr_reviewer:                     # der PR-Agent (pr_agent unten): prüft Pull Requests, die keine Factory-Runde mehr hat
     model: claude-opus-5-5
     effort: high
@@ -93,6 +101,13 @@ roles:
     effort: high
     prompt: stations/scenario-writer.md
     tools: read
+    budget_usd: 1.00
+    timeout_minutes: 15
+  photographer:                    # Bilder einer Oberflächen-Änderung, die ohne Bilder kam (factory/evidence.py)
+    model: claude-sonnet-5-5
+    effort: low
+    prompt: stations/photographer.md
+    tools: run                       # startet die App und den Screenshot-Helfer, ändert nichts im Repo
     budget_usd: 1.00
     timeout_minutes: 15
   backlog:                         # schlägt neue Tickets vor, wenn die Factory nichts zu tun hat
@@ -159,6 +174,9 @@ verify:
   # Die Sitzung des Richters bleibt auf seinem Rechner (~/.software-factory/judge, nie auf GitHub). Das Board auf
   # demselben Rechner zeigt sie, sobald das Ticket fertig ist: Vorher könnte eine neue Runde die Szenarien lernen.
   keep_judge_sessions: true
+  # Ein Check, der an seinem Zeitlimit endet, läuft so oft noch einmal, bevor er als fehlgeschlagen zählt: Auf einem
+  # Rechner, den sich mehrere Tickets teilen, ist das meist die Last und kein Test. 0 schaltet es ab.
+  retry_timed_out_checks: 1
   limits: { max_changed_lines: 400 }
 
 # ---- Bild-Belege (factory/evidence.py) ----------------------------------------
@@ -173,6 +191,9 @@ evidence:
   max_kb: 600                      # größere PNGs werden JPEG
   reviewer_sees: true              # der Reviewer schaut sich die Bilder an (je Bild etwa 1.500 Tokens)
   judge_sees: true                 # der Richter auch
+  # Berührt eine Runde die Oberfläche (evidence.ui_paths im Projektprofil, sonst Dateiart und Ordner) und kam kein
+  # Bild, startet der Fotograf einmal je Ticket die App und macht welche. Kommt dann keins, sagen es Board und PR.
+  ask_when_missing: true
 
 # ---- Sicherheit und Budgets --------------------------------------------------
 limits:
@@ -248,6 +269,9 @@ delivery:
     allow_sensitive: false         # als sensibel markierte Tickets bleiben beim Menschen
     require_judge: true            # false: merged auch ohne Richter-Szenarien, wenn die CI grün ist
     allow_assumptions: false       # true: auch Tickets mit eigenen Annahmen (questions: assume)
+    # Hat ein Projekt keine CI auf Pull Requests (kein Workflow mit on: pull_request, keine verlangten Checks),
+    # prüfen nur die Checks der Factory. false: ein solcher Pull Request bleibt beim Menschen; true: er wird gemergt.
+    allow_without_ci: false
   # Wie oft die Factory einen Merge-Konflikt ihres Pull Requests mit der Basis selbst auflöst (je neuem Stand
   # der Basis eine Runde); danach bleibt er für dich.
   max_conflict_rounds: 3
@@ -314,8 +338,45 @@ agent:
   version: latest                  # Version des Standard-Harness auf dem Runner (agent.versions.<harness> für andere)
   setting_sources: project         # keine Nutzer-Einstellungen, Hooks oder Plugins des Rechners
   strict_mcp: true
+  # Sandbox für die Shell-Befehle der Agents (factory/sandbox.py). none: wie bisher, nur die Liste erlaubter
+  # Befehle begrenzt sie. native: Jeder Befehl läuft in der Sandbox des Betriebssystems (Seatbelt auf macOS,
+  # bubblewrap auf Linux): Schreiben nur im Worktree, im Ticket-Ordner, im Temp-Ordner und in sandbox_write,
+  # Netz nur zu den Hosts der Standardliste und aus network.allow. Was blockiert wurde, steht am Lauf im Board.
+  sandbox: none
+  sandbox_required: false          # true: ein Lauf bricht ab, wenn der Runner keine Sandbox bauen kann
+  sandbox_write:                   # Caches der Paketmanager; ohne sie scheitern Installationen in der Sandbox
+    - "~/.npm"
+    - "~/.cache"
+    - "~/Library/Caches"
+    - "~/.cargo"
+    - "~/.gradle"
+    - "~/.m2"
+    - "~/.nuget"
+  network:
+    defaults: true                 # Paket-Registries, GitHub, die Modell-API (DEFAULT_ALLOW in factory/sandbox.py)
+    allow: []                      # weitere Hosts des Projekts: example.com, *.example.com, example.com:8443
+    local: true                    # Befehle dürfen Ports auf diesem Rechner öffnen und ansprechen (Test-Server)
   env_passthrough: []
   rtk: true                        # RTK (Rust Token Killer) kürzt die Ausgaben der Shell-Befehle; wirkt nur, wo rtk installiert ist
+
+# ---- MCP-Server für einzelne Rollen (factory/mcp.py) ----------------------------
+# Werkzeuge, die es nur als MCP-Server gibt, etwa Design-Dateien. Alles hier ist freiwillig: Ein Server ist aus, bis
+# ein Projekt ihn einschaltet (Einstellungsseite oder overrides im Profil), und eine Rolle bekommt nur die Server,
+# die sie unter roles.<rolle>.mcp nennt. Vor jedem Lauf wird der Server kurz gestartet und nach seinen Werkzeugen
+# gefragt. Fehlt das Programm oder antwortet es nicht, läuft das Ticket ohne ihn; Board und Ereignis sagen es.
+mcp:
+  pencil:                          # .pen-Design-Dateien (pen.dev); braucht die Desktop-App auf dem Runner
+    enabled: false
+    command: /Applications/Pen.app/Contents/Resources/app.asar.unpacked/out/mcp-server-darwin-arm64
+    args: ["--app", "desktop", "--agent", "claudeCodeCLI"]
+    tools: read                      # read: nur Werkzeuge, die nichts ändern. write: alle, für Rollen, die schreiben dürfen
+    note: "The ticket or the plan may name a .pen design file in the repository. Read it with these tools (never with Read or grep: the files are encrypted) and build to it. Do not change the design unless the ticket asks for it."
+  open_design:                     # Open Design (nexu-io/open-design); braucht den laufenden OD-Daemon
+    enabled: false
+    command: od                      # auf macOS ist `od` oft /usr/bin/od: dann den vollen Pfad aus der App eintragen
+    args: ["mcp"]
+    tools: read
+    note: "Open Design holds design systems and design files of this project. When the ticket names one, read it through these tools and build to it."
 
 # ---- Skill-Packs, auf einen Commit festgenagelt --------------------------------
 plugins:
@@ -326,6 +387,17 @@ plugins:
   floorplan:                       # der Grundriss eines Projekts (factory/floormap.py); braucht Node 18+
     repo: haydenschmitty/floorplan
     ref: 94f81b463b7617e06d873ac71323ce71644c8399
+    enabled: true
+  ui-ux-pro-max:                   # UI/UX-Regeln, Paletten, Schriften, Barrierefreiheit (MIT); Implementierer und Review
+    repo: nextlevelbuilder/ui-ux-pro-max-skill
+    ref: 6bebbb93e759b849b259e86804f1b281aacd3ddc
+    enabled: true
+    commands:                        # das Suchskript des Skills; {dir} ist der Ordner des Plugins
+      - "python3 {dir}/.claude/skills/ui-ux-pro-max/scripts/search.py"
+  frontend-design:                 # eigenständige Gestaltung neuer Oberflächen (Anthropic, Apache-2.0)
+    repo: anthropics/claude-plugins-official
+    ref: 5f07a0a7df167885abcea9e612a338d33dc6992f
+    path: plugins/frontend-design    # das Plugin liegt in einem Ordner des Repos
     enabled: true
   egm:
     repo: google/elephant-goldfish-model
@@ -373,6 +445,8 @@ orchestrator:
 # Deutsch beschrieben) und hält sie nach jedem Merge aktuell; meist ohne Modell, nur neue Dateien beschreibt ein Agent.
 # Jedes Ticket legt nach grünen Checks seine Änderung darüber: Pull Request und Abschlussbericht zeigen die berührten
 # Teile als Diagramm, das Board die ganze Karte mit den markierten Dateien. Braucht Node 18+ auf dem Runner.
+# Nach einem Merge wartet die Karte nicht auf den Zeitplan: Das Board sieht, dass der Basis-Branch weiter ist als die
+# Karte, und stößt den Orchestrator dafür sofort an (factory/keepalive.py). Die Karte steht im Board des Projekts.
 map:
   enabled: true
   every_minutes: 60                # nach einem Fehlschlag frühestens so viel später noch einmal
