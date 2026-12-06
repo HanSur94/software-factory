@@ -59,7 +59,7 @@ def skill_dir(cfg: dict, workdir: Path) -> Path | None:
     if not (root / "skills" / "floorplan" / "scripts" / "build.mjs").exists():
         try:
             plugins.fetch({"plugins": {PLUGIN: spec}}, Path(workdir))
-        except (subprocess.CalledProcessError, OSError):
+        except (plugins.PluginError, subprocess.CalledProcessError, OSError):
             return None
     d = root / "skills" / "floorplan"
     return d if (d / "scripts" / "build.mjs").exists() else None

@@ -297,7 +297,10 @@ def cmd_board(args) -> int:
 
 
 def cmd_fetch_plugins(args) -> int:
-    print("[factory] plugins:", ", ".join(plugins.fetch(load_config(), workdir(Path(args.repo).resolve()))) or "none")
+    try:
+        print("[factory] plugins:", ", ".join(plugins.fetch(load_config(), workdir(Path(args.repo).resolve()))) or "none")
+    except plugins.PluginError as exc:   # the step fails with what broke, not with a traceback
+        raise SystemExit(f"[factory] {exc}") from exc
     return 0
 
 
