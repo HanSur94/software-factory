@@ -183,8 +183,8 @@
   @media (max-width: 640px) { .ov-feedlist li { grid-template-columns: 8px 70px minmax(0, 1fr); } .ov-feedlist li > .ov-meta { display: none; } }
 
   /* The overview has no line of its own; an unknown project shows only its notice */
-  body[data-view="home"] :is(#top, #orch, #attention, #flow, #done, #overview, #space),
-  body[data-view="missing"] :is(#top, #orch, #attention, #flow, #done, #overview, #space) { display: none !important; }
+  body[data-view="home"] :is(#top, #orch, #attention, #flow, #done, #map, #overview, #space),
+  body[data-view="missing"] :is(#top, #orch, #attention, #flow, #done, #map, #overview, #space) { display: none !important; }
 
   /* Disk: everything the project's runners keep on this machine */
   #space .sp-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); margin-bottom: 12px; }
@@ -472,6 +472,25 @@
   #panel .evimg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   #evview { max-width: min(96vw, 1700px); max-height: 94vh; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-lg);
     background: var(--bg, #111); color: var(--text, inherit); }
+  /* The project's map (factory/floormap.py): floorplan's own page, shown inside the board. */
+  #map .mapbody { border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; background: var(--surface-2); resize: vertical; height: min(78vh, 900px); min-height: 320px; }
+  #map iframe, #mapview iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; position: relative; }
+  /* Drawing a map takes the board a few seconds the first time: say so until the page is there. */
+  #map .mapbody, #mapview .mapframe { position: relative; }
+  #map .mapbody.loading::before, #mapview .mapframe.loading::before { content: "Die Karte wird gezeichnet …"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font: 13px var(--mono); }
+  .loading > iframe { opacity: 0; }
+  #map .mapnote { padding: 28px 20px; color: var(--muted); font-size: 13.5px; max-width: 70ch; }
+  #map .maptools { display: flex; gap: 8px; margin-left: auto; align-items: center; }
+  #map .hint.warn { color: var(--warn); } #map .hint.bad { color: var(--bad, var(--warn)); }
+  #mapview { width: min(97vw, 1900px); height: 94vh; max-width: none; max-height: none; padding: 0; border: 1px solid var(--line); border-radius: var(--r-lg);
+    background: var(--surface); color: var(--text); overflow: hidden; }
+  #mapview[open] { display: flex; flex-direction: column; }
+  #mapview::backdrop { background: rgba(0, 0, 0, .7); }
+  #mapview .mapbar { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); font: 600 12px var(--mono); }
+  #mapview .mapbar > * { white-space: nowrap; flex: none; }
+  #mapview .mapbar > span:first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #mapview .mapbar .spacer { flex: 1; }
+  #mapview .mapframe { flex: 1; min-height: 0; }
   #evview::backdrop { background: rgba(0, 0, 0, .7); }
   #evview img { max-width: 100%; max-height: calc(94vh - 80px); display: block; margin: 0 auto; cursor: zoom-out; }
   #evview .evcap { font: 12px var(--mono); color: var(--muted); margin: 8px 0; }
@@ -699,6 +718,7 @@
   <section id="attention" class="block" aria-labelledby="h-attention" hidden></section>
   <section id="flow" class="block" aria-labelledby="h-flow"></section>
   <section id="done" class="block" aria-labelledby="h-done"></section>
+  <section id="map" class="block" aria-labelledby="h-map" hidden></section>
   <details id="overview" class="block" hidden>
     <summary class="sectionhead"><h2>Zeiten, Verbrauch und Skills</h2><span class="hint" id="ov-hint"></span></summary>
     <p class="explain">Arbeitszeit = Summe der Stationen, Durchlauf = erstes bis letztes Ereignis samt Wartezeiten. Zeile anklicken für den Ablauf. Trockenläufe fehlen.</p>
@@ -1174,11 +1194,72 @@ function floorplanFold(c) {
   if (gone.length) d.append(el("div", "hintline", "Gelöscht: " + gone.map(x => x.path).join(", ")));
   if (other.length) d.append(el("div", "hintline", "Nicht auf der Karte: " + other.map(x => x.path).join(", ")));
   if (String(c.source || "").startsWith("gh:")) {
-    const a = el("a", "btn ghost", "Auf der Karte ansehen ↗"); a.href = `/map/${c.repo}?ticket=${c.number}`; a.target = "_blank"; a.rel = "noopener";
-    d.append(a);
+    const b = el("button", "btn ghost", "Auf der Karte ansehen"); b.type = "button";
+    b.title = "Die Karte des Projekts mit den Dateien dieses Tickets markiert";
+    b.onclick = () => openMap(c.repo, c.number, `Karte · #${c.number} ${c.title || ""}`);
+    d.append(b);
   }
   return d;
 }
+// The project's map, large, over the board: the whole map, or with one ticket's files marked.
+function openMap(repo, ticket, title) {
+  let dlg = document.getElementById("mapview");
+  if (!dlg) {
+    dlg = el("dialog"); dlg.id = "mapview";
+    dlg.onclick = e => { if (e.target === dlg) dlg.close(); };
+    // Escape closes the map only: the board's own Escape would close the ticket behind it too.
+    dlg.addEventListener("keydown", e => { if (e.key === "Escape") e.stopPropagation(); });
+    dlg.addEventListener("close", () => dlg.replaceChildren());   // the map's page stops with the dialog
+    document.body.append(dlg);
+  }
+  const src = `/map/${repo}` + (ticket ? `?ticket=${ticket}` : "");
+  dlg.setAttribute("aria-label", title);
+  const bar = el("div", "mapbar"), close = el("button", null, "Schließen"); close.type = "button"; close.onclick = () => dlg.close();
+  bar.append(el("span", null, title), el("span", "spacer"), link(src, "Eigener Tab ↗"), close);
+  const box = el("div", "mapframe loading"), frame = el("iframe"); frame.title = title;
+  frame.onload = () => box.classList.remove("loading"); frame.src = src; box.append(frame);
+  dlg.replaceChildren(bar, box);
+  dlg.showModal(); close.focus();
+}
+// The map section of a project's board. floorplan's page is heavy, so the frame stays as it is across redraws
+// and loads again only when the map itself changed (another commit, another build).
+let mapShown = "";
+function drawMap() {
+  const sec = document.getElementById("map"), m = here && here.map;
+  sec.hidden = !(m && m.enabled);
+  if (sec.hidden) { sec.replaceChildren(); mapShown = ""; return; }
+  const old = sec.querySelector(".sectionhead"), h = el("div", "sectionhead"), h2 = el("h2", null, "Karte"); h2.id = "h-map";
+  h.append(h2);
+  const facts = [m.head ? "Stand " + m.head.slice(0, 7) : "", m.built ? "gezeichnet " + ago(m.built) : "",
+                 m.files != null ? `${m.files} Dateien in ${m.parts} Teilen` : ""].filter(Boolean).join(" · ");
+  h.append(el("span", "hint", facts || "noch nicht gezeichnet"));
+  if (m.error) { const e = el("span", "hint bad", "Letzter Versuch schlug fehl"); e.title = m.error; h.append(e); }
+  else if (m.stale) h.append(el("span", "hint warn", "Der Basis-Branch ist weiter; die Karte wird neu gezeichnet"));
+  else if (m.head) h.append(el("span", "hint", "aktuell"));
+  const shut = foldable(sec, h, "map");
+  if (!shut && m.head) {
+    const tools = el("span", "maptools"), big = el("button", "btn ghost", "Groß ansehen"); big.type = "button";
+    big.onclick = e => { e.stopPropagation(); openMap(here.repo, null, `Karte · ${here.name}`); };
+    tools.append(big); h.append(tools);
+  }
+  old ? old.replaceWith(h) : sec.prepend(h);
+  let body = sec.querySelector(".mapbody");
+  const want = shut ? "" : m.head ? `${here.repo}@${m.head}:${m.built}` : "none:" + here.repo + (m.error || "");
+  if (shut) { if (body) body.remove(); mapShown = ""; return; }
+  if (body && mapShown === want) return;
+  if (!body) { body = el("div", "mapbody"); sec.append(body); }
+  mapShown = want;
+  if (!m.head) {
+    body.classList.remove("loading");
+    body.replaceChildren(el("div", "mapnote", "Für dieses Projekt gibt es noch keine Karte. Der Orchestrator zeichnet sie bei seinem nächsten Lauf; das Board stößt ihn dafür an."
+      + (m.error ? " Letzter Versuch: " + m.error : "")));
+    return;
+  }
+  const frame = el("iframe"); frame.loading = "lazy"; frame.title = "Karte des Projekts " + here.name;
+  body.classList.add("loading"); frame.onload = () => body.classList.remove("loading"); frame.src = `/map/${here.repo}`;
+  body.replaceChildren(frame);
+}
+
 function showPicture(c, i) {
   let dlg = document.getElementById("evview");
   if (!dlg) {
@@ -1822,6 +1903,7 @@ function draw(columns) {
 
   // Finished tickets pile up, so they get a dense list instead of big cards, and a search over them.
   drawDone(of("done"));
+  drawMap();
   overview();
   drawSpace();
   const actTop = document.querySelector("#panel .act")?.scrollTop || 0;
@@ -2108,7 +2190,7 @@ function scopeHead(projects) {
   }
   box.append(el("h1", null, here.name), el("span", "owner", here.owner));
   if (here.url) box.append(link(here.url, "GitHub ↗"));
-  if (here.source.startsWith("gh:")) box.append(link(`/map/${here.repo}`, "Karte des Projekts ↗"));
+  if (here.map && here.map.enabled) { const a = el("a", null, "Karte"); a.href = "#map"; a.title = "Zur Karte des Projekts weiter unten"; box.append(a); }
   if (here.source.startsWith("gh:")) box.append(cleanupButton(here));
   document.title = `${here.name} · Software Factory`;
 }

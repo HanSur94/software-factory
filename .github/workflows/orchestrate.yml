@@ -13,7 +13,7 @@ on:
       base:
         type: string
         default: ''
-    # Only the backlog planner (backlog.enabled) calls a model in this workflow.
+    # Only the cartographer (map.enabled) and the backlog planner (backlog.enabled) call a model in this workflow.
     secrets:
       ANTHROPIC_API_KEY:
         required: false
@@ -52,6 +52,19 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           python-version: '3.12'
+      # The cartographer (map.enabled) and the backlog planner (backlog.enabled) are agents. A GitHub-hosted
+      # runner has no agent CLI; without it the map of the project is never drawn.
+      - id: route
+        if: runner.environment == 'github-hosted'
+        uses: HanSur94/software-factory@main
+        with:
+          command: route --repo .
+      - name: Agent CLIs
+        if: runner.environment == 'github-hosted' && steps.route.outputs.helper_install != ''
+        shell: bash
+        env:
+          PACKAGES: ${{ steps.route.outputs.helper_install }}
+        run: npm install --global --silent $PACKAGES
       - uses: HanSur94/software-factory@main
         with:
           command: orchestrate --repo .
