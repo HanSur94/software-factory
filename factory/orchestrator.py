@@ -424,11 +424,14 @@ def record(ctx, trigger_text: str, decisions: list, checked: int = 0, started_at
     now = _now()
     helpers = dict(helpers or {})
     prs = helpers.pop("prs", None)   # the open pull requests the PR agent looks after, as cards for the board
+    pr_mode = helpers.pop("pr_mode", None)   # merge, review or off: how the PR agent is set for this project
     server, repo, run = (os.environ.get(k, "") for k in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID"))
     entry = {"schema": "sweep/1", "ts": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "trigger": trigger_text, "prs": prs,
              "seconds": round(time.time() - started_at, 1) if started_at else None,
              "run_url": f"{server}/{repo}/actions/runs/{run}" if server and repo and run else None,
              "decisions": decisions, "checked": checked, "capacity": capacity(ctx), "helpers": helpers or {}}
+    if pr_mode is not None:
+        entry["pr_mode"] = pr_mode
     if ci is not None:   # whether pull requests of the project get CI at all: the board says so (factory/projectci.py)
         entry["ci"] = ci
     name = now.strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3) + ".json"

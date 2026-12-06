@@ -12,7 +12,7 @@ from factory import board, i18n, machine
 
 FACTORY = Path(i18n.__file__).parent
 TRANSLATED = ["machine.html"]                       # pages with <html data-i18n>: they show no text of their own
-READERS = ["machine.html", "theme.js", "machine.py"]   # every file that names a key
+READERS = ["machine.html", "theme.js", "machine.py", "board.html"]   # every file that names a key
 KEY = re.compile(r"""["'`]((?:%s)\.[\w.-]*)["'`]""" % "|".join(sorted({k.split(".")[0] for k in i18n.catalog("de")})))
 
 

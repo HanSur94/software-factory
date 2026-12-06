@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import re
+import shutil
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +28,7 @@ from .context import Ctx, new_status
 
 BOTS = re.compile(r"\[bot\]$|^(dependabot|renovate|github-actions)", re.I)
 REVIEW_TIMEOUT_MIN = 45   # a requested review that has not reported by then is requested again
+LOG_KEEP = 50             # entries of the agent's log kept per pull request (pr.json "log")
 
 
 def _now() -> float:
@@ -267,6 +270,21 @@ def store_record(d: Path, record: dict) -> None:
     (Path(d) / "pr.json").write_text(json.dumps(record, ensure_ascii=False, indent=1) + "\n")
 
 
+def run_url() -> str | None:
+    """The GitHub run this process is part of, as the orchestrator's sweep records it."""
+    server, repo, run = (os.environ.get(k, "") for k in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID"))
+    return f"{server}/{repo}/actions/runs/{run}" if server and repo and run else None
+
+
+def note(record: dict, action: str, head: str | None, why: str, **more) -> dict:
+    """Add one entry to the agent's own log of this pull request (record["log"], newest last), which the board
+    shows. action is requested, reviewed, merged, would_merge, held or budget. Returns the record."""
+    entry = {"ts": _iso(_now()), "action": action, "head": (head or "")[:7], "why": str(why)[:300], "run_url": run_url()}
+    entry.update({k: v for k, v in more.items() if v is not None})
+    record["log"] = [*(record.get("log") or []), entry][-LOG_KEEP:]
+    return record
+
+
 def records(store) -> dict[int, dict]:
     root = Path(store.tickets_dir()).parent / "prs"
     out = {}
@@ -320,6 +338,10 @@ def review(ctx: Ctx, pr: dict, files: list[str]) -> dict:
     record = load(ctx.run_dir)
     prefix = ctx.cfg["delivery"]["branch_prefix"]
     kind = author_kind(pr, getattr(host, "owner", ""), prefix)
+    earlier = ctx.run_dir / "review.md"
+    if earlier.exists() and record.get("rounds"):   # each round's review stays readable: reviews/r1.md, r2.md, ...
+        (ctx.run_dir / "reviews").mkdir(exist_ok=True)
+        shutil.copyfile(earlier, ctx.run_dir / "reviews" / f"r{int(record['rounds'])}.md")
     wt, base = checkout(ctx, number, head, pr["base"]["ref"])
     try:
         pr_md, rules_md, out = ctx.run_dir / "pr.md", ctx.run_dir / "rules.md", ctx.run_dir / "review.md"
@@ -344,6 +366,11 @@ def review(ctx: Ctx, pr: dict, files: list[str]) -> dict:
             record["resolved_threads"] = resolved
     ctx.emit("pr_reviewer", "verdict", outcome=found["verdict"], detail=f"{len(found['blocking'])} blockierend, "
              f"{len(found.get('needs_human') or [])} für dich, {record['event']}")
+    round_usd = ctx.status.get("spent_usd", 0.0) - ctx.status.get("budget_base", 0.0)
+    note(record, "reviewed", head, f"Runde {record['rounds']}: {found['verdict']}, {len(found['blocking'])} blockierend, "
+         f"{len(found.get('needs_human') or [])} für dich ({record['event']})", verdict=found["verdict"],
+         blocking=len(found["blocking"]), needs_human=len(found.get("needs_human") or []),
+         minor=len(found.get("minor") or []), round=record["rounds"], spent_usd=round(max(round_usd, 0.0), 4))
     store_record(ctx.run_dir, record)
     ctx.save(f"PR #{number} reviewed: {found['verdict']}")
     return record
@@ -438,6 +465,8 @@ def run(ctx: Ctx, number: int) -> str:
         outcome = "already reviewed"
     elif budget_reason(ctx):   # nothing is marked as requested: the sweep asks again once there is budget
         print(f"[factory] PR #{number} not reviewed now: {budget_reason(ctx)}", flush=True)
+        if note_budget(pctx.run_dir, pr["head"]["sha"], budget_reason(ctx)):
+            pctx.save(f"PR #{number} waits for the budget")
         return "budget"
     else:
         # Said before the review starts, so a sweep meanwhile does not start a second one for the same head.
@@ -467,12 +496,14 @@ def try_merge(ctx: Ctx, pctx: Ctx, number: int, now: float | None = None) -> str
         why = "; ".join(reasons)
         if record.get("held") != why:
             record["held"] = why
+            note(record, "held", head, why)
             store_record(pctx.run_dir, record)
             pctx.save(f"PR #{number} held")
         return "held: " + why
     if conf["dry_run"]:
         if record.get("would_merge") != head:
             record["would_merge"] = head
+            note(record, "would_merge", head, "würde jetzt mergen (Probelauf)")
             host.comment_on(number, "**PR-Agent (Probelauf):** Würde jetzt mergen. Review, Checks und Regeln sind erfüllt.")
             store_record(pctx.run_dir, record)
             pctx.save(f"PR #{number} would merge")
@@ -484,10 +515,12 @@ def try_merge(ctx: Ctx, pctx: Ctx, number: int, now: float | None = None) -> str
     if error is not None:
         why = f"GitHub hat den Merge abgelehnt: {error}"
         record["held"] = why
+        note(record, "held", head, why)
         store_record(pctx.run_dir, record)
         pctx.save(f"PR #{number} merge refused")
         return "held: " + why
     record.update({"merged_at": _iso(_now()), "merged_head": head, "held": None})
+    note(record, "merged", head, f"gemergt ({conf['merge']['method']}), {len(checks)} Checks grün")
     store_record(pctx.run_dir, record)
     pctx.emit("pr_agent", "pipeline", outcome="merged", detail=pr.get("html_url"))
     pctx.save(f"PR #{number} merged by the PR agent")
@@ -542,6 +575,7 @@ def sweep(ctx: Ctx, decisions: list, review_now=None) -> dict:
                 done["open"].append(card(pr, record, kind, "das Review läuft"))
             elif no_money:
                 done["open"].append(card(pr, record, kind, "wartet auf das Tagesbudget"))
+                note_budget(pr_dir(ctx.store, number), head, no_money)   # saved with the sweep's record
                 if not said:   # once per sweep, however many pull requests wait
                     said = True
                     done["held"].append(number)
@@ -584,6 +618,21 @@ def request_review(ctx: Ctx, number: int, head: str, record: dict, review_now=No
     record = {**load(pctx.run_dir), "number": number, "requested_head": head, "requested_at": _iso(_now())}
     store_record(pctx.run_dir, record)
     pctx.save(f"PR #{number} review requested")
+    how = _start_review(ctx, number, review_now)
+    # Written after the start, so it says how; an inline review has logged its verdict by now, so the request
+    # goes in before it.
+    fresh = load(pctx.run_dir)
+    note(fresh, "requested", head, f"neuer Stand {head[:7]}: {how}")
+    log = fresh["log"]
+    reviewed = next((i for i in range(len(log) - 2, -1, -1) if log[i]["action"] == "reviewed" and log[i]["head"] == head[:7]
+                     and log[i]["ts"] >= record["requested_at"]), None)
+    if reviewed is not None:
+        log.insert(reviewed, log.pop())
+    store_record(pctx.run_dir, fresh)
+    return how
+
+
+def _start_review(ctx: Ctx, number: int, review_now=None) -> str:
     try:
         ctx.host.run_workflow(ctx.host.caller_workflow(), ctx.host.default_branch(), {"pr": str(number)})
         return "Review-Lauf gestartet"
@@ -595,3 +644,13 @@ def request_review(ctx: Ctx, number: int, head: str, record: dict, review_now=No
             return "im Lauf des Orchestrators geprüft (factory.yml kennt noch keine Eingabe pr)"
         except Exception as inner:   # one review that failed must not stop the sweep
             return f"Review fehlgeschlagen: {str(inner)[:150]}"
+
+
+def note_budget(d: Path, head: str | None, why: str) -> bool:
+    """Log that a review waits for the daily budget, once per head and reason. True when it wrote."""
+    record = load(d)
+    last = next((e for e in reversed(record.get("log") or []) if e.get("action") == "budget"), None)
+    if last and last.get("head") == (head or "")[:7] and last.get("why") == why[:300]:
+        return False
+    store_record(d, note(record, "budget", head, why))
+    return True

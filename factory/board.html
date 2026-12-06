@@ -705,6 +705,16 @@
   .prcard { display: block; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface);
     color: var(--text); text-decoration: none; }
   .prcard:hover { border-color: var(--accent); text-decoration: none; }
+  .prcard.on { border-color: var(--accent); background: var(--card-hover); }
+  #panel .prcards .list { grid-template-columns: 1fr; }
+  /* The PR agent: its strip sits under the orchestrator's, its drawer and each pull request's are built the same way */
+  .projbar + .prstrip, .pausedstrip + .prstrip, .nocistrip + .prstrip { margin-top: -6px; }
+  .dec.nopr { grid-template-columns: 22px minmax(0, 1fr); }
+  .dec code { font: 12px var(--mono); color: var(--text-2); overflow-wrap: anywhere; }
+  .decs.plain { padding: 0; }
+  .sweep.round .decs .eyebrow { margin: 10px 0 2px; }
+  .sweep.round .decs > .eyebrow:first-child { margin-top: 4px; }
+  #panel .crumb .linkbtn { padding: 0; border: none; background: none; font: inherit; color: var(--accent); cursor: pointer; }
   .prcard .top { display: flex; gap: 8px; align-items: baseline; font: 12px var(--mono); color: var(--muted); }
   .prcard .top .who { margin-left: auto; white-space: nowrap; }
   .prcard .name { margin: 4px 0 6px; font-size: 13.5px; font-weight: 500; overflow-wrap: anywhere; }
@@ -981,7 +991,7 @@ function tone(c) {
   return "";
 }
 
-const pick = c => () => { selected = key(c) === selected ? null : key(c); station = null; orchOpen = false; draw(); };
+const pick = c => () => { selected = key(c) === selected ? null : key(c); station = null; orchOpen = false; prShut(); draw(); };
 
 function card(c, where) {
   const box = el("button", "card" + (c.running ? " running" : "") + tone(c) + (key(c) === selected ? " selected" : ""));
@@ -1669,6 +1679,7 @@ function toolGroup(items, live) {
 function detail() {
   const box = document.getElementById("detail");
   if (orchOpen && backlogRun && here && here.orchestrator) return backlogDetail(here);
+  if (prSel != null && prRun && here && here.pr_agent) return prDetail(here);
   const c = cards.find(x => key(x) === selected);
   const open = !!(c && station);
   document.body.classList.toggle("sessions", open);
@@ -1926,7 +1937,8 @@ function draw(columns) {
     if (!here.paused) bar.append(projectStop(here));
     orch.append(bar);
   }
-  if (here && here.prs && here.prs.length) orch.append(prCards(here.prs));
+  if (here && here.orchestrator && here.pr_agent && (here.pr_agent.mode || here.pr_agent.known || (here.prs || []).length))
+    orch.append(prAgentStrip(here));
 
   // Needs you: everything that stands still until a person acts, most urgent first.
   const att = document.getElementById("attention"); att.replaceChildren();
@@ -1970,6 +1982,7 @@ function draw(columns) {
   const actTop = document.querySelector("#panel .act")?.scrollTop || 0;
   const top = document.getElementById("panel").scrollTop;
   if (orchOpen && here && here.orchestrator) orchPanel(here);
+  else if ((prOpen || prSel != null) && here && here.pr_agent) prSel != null ? prPanel(here, prSel) : prAgentPanel(here);
   else panel(cards.find(c => key(c) === selected));   // open sections come back by themselves (folds)
   document.getElementById("panel").scrollTop = top;
   const act = document.querySelector("#panel .act"); if (act) act.scrollTop = actTop;
@@ -2068,11 +2081,11 @@ const sinceMin = ts => (Date.now() - Date.parse(ts)) / 60000;
 const PR_AUTHOR = { owner: "von dir", bot: "Bot", collaborator: "Mitarbeit", factory: "Factory" };
 function prCards(prs) {
   const box = el("section", "prcards"); box.setAttribute("aria-label", "Pull Requests beim PR-Agenten");
-  box.append(el("h3", null, "Pull Requests beim PR-Agenten (" + prs.length + ")"));
   const list = el("div", "list");
   for (const pr of prs) {
-    const a = el("a", "prcard"); a.href = pr.url || "#"; a.target = "_blank"; a.rel = "noopener";
-    a.title = "Nur Review, keine weiteren Stationen. Öffnet den Pull Request auf GitHub.";
+    const a = el("a", "prcard" + (prSel === pr.number ? " on" : "")); a.href = pr.url || "#"; a.target = "_blank"; a.rel = "noopener";
+    a.title = tx("pragent.card.title");
+    a.onclick = e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); prShow(pr.number); };
     const top = el("div", "top"); top.append(el("span", null, "PR #" + pr.number), el("span", null, pr.head || ""));
     top.append(el("span", "who", PR_AUTHOR[pr.author] || pr.login || ""));
     a.append(top, el("div", "name", pr.title || "Pull Request " + pr.number), el("div", "verdict " + pr.state, pr.text));
@@ -2086,6 +2099,237 @@ function prCards(prs) {
   return box;
 }
 
+// ---- the PR agent: a strip under the orchestrator's, its drawer, and one drawer per pull request ------------
+// The agent writes its own log into each pull request's pr.json (factory/pragent.py note()); the board merges
+// them (board.pr_agent). One pull request opens with every round's review and the reviewer's sessions (/api/pr).
+const tx = (key, values) => window.sfI18n.t(key, values), txn = (key, n, values) => window.sfI18n.tn(key, n, values);
+let prOpen = false, prSel = null, prRun = false;
+const prData = {};
+const PR_MARK = { requested: ["◎", "acc"], reviewed: ["✓", "ok"], merged: ["✓", "ok"], would_merge: ["✓", "ok"],
+                  held: ["‖", "warn"], budget: ["$", "warn"] };
+const PR_VERDICT = { approve: "ok", changes: "bad" };
+const prShut = () => { prOpen = false; prSel = null; prRun = false; };
+const prShow = n => { orchOpen = false; backlogRun = null; selected = null; station = null; prOpen = true; prSel = n; prRun = false; shown = ""; draw(); };
+const prMoney = v => MONEY && v ? usd(v) : "";
+
+// How the agent is doing. It works inside the orchestrator's runs, so it is late when they are; a run whose
+// agent failed says so.
+function prHealth(p) {
+  const a = p.pr_agent, sweep = (p.orchestrator.sweeps || [])[0], line = sweep && (sweep.helpers || {}).pr_agent;
+  if (a.mode === "off") return { word: tx("pragent.health.off"), tone: "", led: "" };
+  if (line && line.startsWith("Fehler")) return { word: tx("pragent.health.failed", { why: line.slice(8) }), tone: "bad", led: "bad" };
+  const o = orchHealth(p.orchestrator);
+  if (o.tone === "warn") return { word: tx("pragent.health.late", { ago: ago(sweep.ts) }), tone: "warn", led: "warn" };
+  return a.mode ? { word: tx("pragent.health.ok"), tone: "ok", led: "ok" } : { word: tx("pragent.health.unknown"), tone: "", led: "" };
+}
+
+function prAgentStrip(p) {
+  const a = p.pr_agent, prs = p.prs || [], h = prHealth(p), last = a.log[0];
+  const b = el("button", "orchstrip prstrip" + (prOpen ? " on" : "")); b.type = "button";
+  b.onclick = () => { const open = !prOpen; orchOpen = false; backlogRun = null; selected = null; station = null; prShut(); prOpen = open; draw(); };
+  b.append(el("span", "led " + h.led), el("b", null, tx("pragent.name")));
+  if (a.mode) b.append(el("span", "chip", tx("pragent.mode." + a.mode)));
+  b.append(el("span", "what", last ? tx("pragent.strip.last", { what: tx("pragent.action." + last.action), pr: last.pr, ago: ago(last.ts) })
+                                   : tx("pragent.strip.none")), el("span", "grow"));
+  const waiting = prs.filter(x => x.state === "waiting").length, yours = prs.filter(x => x.state === "yours" || x.state === "changes").length;
+  if (prs.length) b.append(el("span", "chip", txn("pragent.chip.open", prs.length)));
+  if (waiting) b.append(el("span", "chip", txn("pragent.chip.waiting", waiting)));
+  if (yours) b.append(el("span", "chip warn", txn("pragent.chip.yours", yours)));
+  if (MONEY && a.today.spent_usd) b.append(el("span", "chip", tx("pragent.chip.today", { usd: usd(a.today.spent_usd) })));
+  b.append(el("span", "chev", "›"));
+  return b;
+}
+
+// One row of the agent's log. withPr: the log of every pull request names which one.
+function prRow(x, withPr) {
+  const [mark, tone] = PR_MARK[x.action] || ["·", ""];
+  const row = el("div", "dec" + (withPr ? "" : " nopr"));
+  row.append(el("span", "mark " + tone, mark));
+  if (withPr) { const num = el("button", "linkbtn", "#" + x.pr); num.type = "button"; num.onclick = () => prShow(x.pr); row.append(num); }
+  const what = el("span");
+  what.append(el("b", null, tx("pragent.action." + x.action)), " · " + x.why);
+  const facts = [withPr ? x.title : "", x.head ? tx("pragent.head", { head: x.head }) : "", prMoney(x.spent_usd),
+                 withPr ? "" : new Date(x.ts).toLocaleString("de-DE", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" })].filter(Boolean);
+  const more = el("span", "muted", facts.join(" · "));
+  if (x.run_url) { more.append(facts.length ? " · " : ""); more.append(link(x.run_url, tx("pragent.run") + " ↗")); }
+  what.append(more);
+  row.append(what);
+  return row;
+}
+
+// The log of every pull request, newest first. What one run did stays together: entries of the same run.
+function prLog(box, log) {
+  const groups = [];
+  for (const x of log) {
+    const g = groups[groups.length - 1];
+    if (g && x.run_url && g[0].run_url === x.run_url) g.push(x); else groups.push([x]);
+  }
+  let lone = null;
+  groups.forEach((g, i) => {
+    if (g.length === 1) {   // nothing to fold: the row itself, with its time
+      if (!lone) { lone = el("div", "decs plain"); box.append(lone); }
+      const row = prRow(g[0], true);
+      row.querySelector(".muted").prepend(hhmm(g[0].ts) + " · ");
+      lone.append(row);
+      return;
+    }
+    lone = null;
+    const id = "prlog-" + g[0].ts + "-" + g[0].pr, d = el("details", "sweep");
+    d.open = id in folds ? folds[id] : i < 3;   // the newest runs open
+    d.ontoggle = () => { folds[id] = d.open; };
+    const sm = el("summary"), count = {};
+    g.forEach(x => { count[x.action] = (count[x.action] || 0) + 1; });
+    sm.append(el("b", null, hhmm(g[g.length - 1].ts)), el("span", "muted", ago(g[0].ts)));
+    for (const [a, n] of Object.entries(count)) sm.append(el("span", "chip " + (PR_MARK[a] || ["", ""])[1], `${n} ${tx("pragent.action." + a)}`));
+    const list = el("div", "decs"); g.forEach(x => list.append(prRow(x, true)));
+    d.append(sm, list); box.append(d);
+  });
+}
+
+function prAgentPanel(p) {
+  const box = document.getElementById("panel"); box.replaceChildren();
+  document.body.classList.add("open");
+  document.body.classList.remove("sessions");
+  const a = p.pr_agent, prs = p.prs || [], h = prHealth(p);
+  const close = el("button", "close", "ESC ✕"); close.type = "button"; close.title = tx("pragent.close"); close.onclick = () => { prShut(); draw(); };
+  box.append(close, el("div", "crumb", p.name + " · " + tx("pragent.name")), el("h2", null, tx("pragent.name")));
+  box.append(el("p", null, tx("pragent.lead." + (a.mode === "review" ? "review" : "merge"))));
+  const st = el("div", "status"), pill = el("span", "pill " + h.tone); pill.append(el("span", "led " + h.led), h.word); st.append(pill);
+  if (a.mode) st.append(el("span", "when", tx("pragent.mode." + a.mode)));
+  box.append(st);
+  const newest = a.log.find(x => x.run_url);
+  if (newest) { const links = el("div", "links"); links.append(link(newest.run_url, tx("pragent.lastrun") + " ↗")); box.append(links); }
+  const stats = el("div", "stats");
+  stats.append(stat(tx("pragent.stat.open"), String(prs.length)), stat(tx("pragent.stat.reviews"), String(a.today.reviews)),
+               stat(tx("pragent.stat.merged"), String(a.today.merged)),
+               MONEY ? stat(tx("pragent.stat.cost"), usd(a.today.spent_usd)) : stat(tx("pragent.stat.held"), String(a.today.held)));
+  box.append(stats);
+
+  if (prs.length) {
+    const d = fold("pragent-open", txn("pragent.open.head", prs.length), prs.length <= 5);
+    d.append(prCards(prs)); box.append(d);
+  } else box.append(el("div", "hintline", tx("pragent.open.none")));
+
+  box.append(el("h3", null, tx("pragent.log.head")));
+  if (a.log.length) prLog(box, a.log);
+  else box.append(el("div", "hintline", a.mode === "off" ? tx("pragent.log.off") : tx("pragent.log.none")));
+}
+
+// One pull request: the agent's verdict, every round's review, its session and its log.
+function prPanel(p, n) {
+  const box = document.getElementById("panel");
+  const k = p.source + "#" + n, card = (p.prs || []).find(x => x.number === n) || {};
+  if (!prData[k] || (!prData[k].loading && Date.now() - prData[k].at > 30000)) {   // fresh with the board's refresh
+    const keep = prData[k];
+    prData[k] = { ...(keep || {}), loading: !keep, at: Date.now() };
+    fetch(`/api/pr?source=${encodeURIComponent(p.source)}&number=${n}`).then(r => r.json())
+      .then(d => { prData[k] = { ...d, at: Date.now() }; }).catch(e => { prData[k] = { error: e.message, at: Date.now() }; })
+      .finally(() => { if (prSel === n) { shown = ""; draw(); } });
+  }
+  const d = prData[k];
+  const top = box.scrollTop, wasOpen = {};
+  box.querySelectorAll("details[data-id]").forEach(x => { wasOpen[x.dataset.id] = x.open; });
+  box.replaceChildren();
+  document.body.classList.add("open");
+  const record = (d && d.record) || {}, log = [...(record.log || [])].reverse();
+  const back = el("button", "close", "ESC ✕"); back.type = "button"; back.title = tx("pragent.back"); back.onclick = () => { prSel = null; prRun = false; draw(); };
+  const crumb = el("div", "crumb"), up = el("button", "linkbtn", tx("pragent.name")); up.type = "button"; up.onclick = back.onclick;
+  crumb.append(p.name + " · ", up, ` · PR #${n}`);
+  box.append(back, crumb, el("h2", null, card.title || record.title || `Pull Request #${n}`));
+  const st = el("div", "status");
+  if (card.state) { const pill = el("span", "pill " + ({ approved: "ok", changes: "bad", yours: "warn" }[card.state] || "")); pill.append(el("span", "led " + ({ approved: "ok", changes: "bad", yours: "warn" }[card.state] || "")), card.text); st.append(pill); }
+  else if (record.merged_at) { const pill = el("span", "pill ok"); pill.append(el("span", "led ok"), tx("pragent.pr.merged", { ago: ago(record.merged_at) })); st.append(pill); }
+  const who = [PR_AUTHOR[card.author || record.author] || card.login, card.head ? tx("pragent.head", { head: card.head }) : ""].filter(Boolean).join(" · ");
+  if (who) st.append(el("span", "when", who));
+  box.append(st);
+  if (card.note) box.append(el("p", "hintline", card.note));
+  else if (record.held && !record.merged_at && card.state !== "waiting") box.append(el("p", "hintline", tx("pragent.pr.held", { why: record.held })));
+
+  const links = el("div", "links");
+  if (card.url || record.url) links.append(link(card.url || record.url, tx("pragent.pr.github") + " ↗"));
+  const asked = record.requested_head && card.head && record.requested_head.startsWith(card.head)
+    && Date.now() - Date.parse(record.requested_at || 0) < 45 * 60000;   // pragent.REVIEW_TIMEOUT_MIN
+  if (card.state === "waiting" && !asked && d && !d.loading) {
+    const go = el("button", "", tx("pragent.review.now")); go.type = "button";
+    const why = p.paused ? tx("pragent.review.paused") : !p.pr_agent.can_review ? tx("pragent.review.unsupported") : "";
+    go.title = why || tx("pragent.review.title"); go.disabled = !!why;
+    go.onclick = async () => {
+      go.disabled = true; go.textContent = tx("pragent.review.busy");
+      try {
+        const answer = await fetch("/api/pr-review", { method: "POST", headers: { "Content-Type": "application/json", "X-Factory-Token": TOKEN },
+                                                       body: JSON.stringify({ source: p.source, number: n }) });
+        if (answer.status === 403) { alert("Die Seite ist veraltet, weil das Board neu gestartet wurde. Sie lädt jetzt neu."); return location.reload(); }
+        const res = await answer.json();
+        go.textContent = res.error ? tx("pragent.review.failed") : tx("pragent.review.done");
+        if (res.error) alert(res.error);
+      } catch (e) { go.textContent = tx("pragent.review.failed"); alert(e.message); }
+    };
+    links.append(go);
+  }
+  if (d && (d.runs || []).length) {
+    const s = el("button", prRun ? "on" : "", tx("pragent.session") + " ›"); s.type = "button";
+    s.onclick = () => { prRun = !prRun; shown = ""; draw(); };
+    links.append(s);
+  }
+  box.append(links);
+
+  const stats = el("div", "stats");
+  stats.append(stat(tx("pragent.stat.rounds"), String(record.rounds || card.rounds || 0)),
+               stat(MONEY ? tx("pragent.stat.cost.pr") : tx("pragent.stat.reviewed"), MONEY ? usd(record.spent_usd || card.spent_usd) : (record.reviewed_at ? ago(record.reviewed_at) : "–")));
+  box.append(stats);
+
+  if (!d || d.loading) { box.append(el("div", "hint", tx("pragent.loading"))); return; }
+  if (d.error) { box.append(el("div", "hint", tx("pragent.failed", { why: d.error }))); return; }
+
+  box.append(el("h3", null, tx("pragent.review.head")));
+  if (!d.rounds.length) box.append(el("div", "hintline", tx("pragent.review.none")));
+  d.rounds.forEach((r, i) => {
+    const id = `pr-${k}-r${r.round}`, sec = el("details", "sweep round"); sec.dataset.id = id;
+    sec.open = id in wasOpen ? wasOpen[id] : i === 0;
+    const sm = el("summary");
+    sm.append(el("b", null, tx("pragent.round", { n: r.round })), el("span", "chip " + (PR_VERDICT[r.verdict] || ""), tx("pragent.verdict." + (r.verdict || "none"))));
+    const facts = [r.head ? tx("pragent.head", { head: r.head }) : "", r.blocking.length ? txn("pragent.count.blocking", r.blocking.length) : "",
+                   r.needs_human.length ? txn("pragent.count.yours", r.needs_human.length) : "", prMoney(r.spent_usd), r.ts ? ago(r.ts) : ""].filter(Boolean);
+    sm.append(el("span", "muted", facts.join(" · ")));
+    sec.append(sm);
+    const body = el("div", "decs");
+    const points = (title, items, tone) => {
+      if (!items.length) return;
+      body.append(el("div", "eyebrow", title));
+      items.forEach(f => {
+        const row = el("div", "dec nopr"); row.append(el("span", "mark " + tone, tone === "bad" ? "!" : tone === "warn" ? "?" : "·"));
+        const what = el("span");
+        if (f.file) what.append(el("code", null, f.file + (f.line ? ":" + f.line : "")), " ");
+        what.append(String(f.text || "")); row.append(what); body.append(row);
+      });
+    };
+    points(tx("pragent.points.blocking"), r.blocking, "bad");
+    points(tx("pragent.points.yours"), r.needs_human, "warn");
+    points(tx("pragent.points.minor"), r.minor, "");
+    if (r.summary) body.append(prose(r.summary.replace(/^#\s+Review\s*\n/, "")));
+    if (r.run_url) { const l = el("div", "hintline"); l.append(link(r.run_url, tx("pragent.run") + " ↗")); body.append(l); }
+    sec.append(body); box.append(sec);
+  });
+
+  box.append(el("h3", null, tx("pragent.log.pr")));
+  if (log.length) { const list = el("div", "decs plain"); log.forEach(x => list.append(prRow(x, false))); box.append(list); }
+  else box.append(el("div", "hintline", tx("pragent.log.none.pr")));
+  box.scrollTop = top;
+}
+
+// The reviewer's session, in the pane where stations show theirs.
+function prDetail(p) {
+  const box = document.getElementById("detail"), d = prData[p.source + "#" + prSel];
+  document.body.classList.add("sessions");
+  const stamp = "pr/" + p.source + "/" + prSel + "/" + (picked[p.repo + "#pr-" + prSel + "/" + station] ?? "") + "/" + JSON.stringify((d || {}).runs || []).length;
+  if (stamp === shown) return;
+  shown = stamp; box.replaceChildren();
+  const close = el("button", "close", "✕"); close.type = "button"; close.title = tx("pragent.close"); close.onclick = () => { prRun = false; shown = ""; draw(); };
+  box.append(close, el("div", "crumb", `${p.name} · ${tx("pragent.name")} · PR #${prSel}`), el("h2", null, tx("pragent.session")));
+  if (!d || !(d.runs || []).length) { box.append(el("div", "hint", tx("pragent.session.none"))); return; }
+  session(box, { repo: p.repo, number: "pr-" + prSel, source: p.source }, d);
+}
+
 function orchHealth(o) {
   const last = o.sweeps[0];
   if (!last) return { word: "Noch kein Lauf aufgezeichnet", tone: "", led: "" };
@@ -2097,7 +2341,7 @@ function orchHealth(o) {
 function orchStrip(p) {
   const o = p.orchestrator, last = o.sweeps[0], h = orchHealth(o);
   const b = el("button", "orchstrip" + (orchOpen ? " on" : "")); b.type = "button";
-  b.onclick = () => { orchOpen = !orchOpen; backlogRun = null; selected = null; station = null; draw(); };
+  b.onclick = () => { orchOpen = !orchOpen; backlogRun = null; selected = null; station = null; prShut(); draw(); };
   b.append(el("span", "led " + h.led), el("b", null, "Orchestrator"));
   const when = !last ? "hat noch nichts aufgezeichnet" :
     `lief ${ago(last.ts)} · ${last.trigger}` + (o.every_minutes ? ` · nächster spätestens ${new Date(Date.parse(last.ts) + o.every_minutes * 60000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : "");
@@ -2117,11 +2361,11 @@ function sweepFold(p, sw, i) {
   sm.append(el("b", null, new Date(sw.ts).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })),
             el("span", "muted", sw.trigger + (sw.seconds ? ` · ${dur(sw.seconds)}` : "")));
   const count = {}; sw.decisions.forEach(x => { count[x.action] = (count[x.action] || 0) + 1; });
-  for (const [a, n] of Object.entries(count)) sm.append(el("span", "chip " + (ACTION[a] || ["", "", ""])[2], `${n} ${(ACTION[a] || ["", a])[1]}`));
-  if (!sw.decisions.length) sm.append(el("span", "chip", "nichts zu tun"));
+  for (const [a, n] of Object.entries(count).filter(([a]) => !a.startsWith("pr_"))) sm.append(el("span", "chip " + (ACTION[a] || ["", "", ""])[2], `${n} ${(ACTION[a] || ["", a])[1]}`));
+  if (!sw.decisions.some(x => !x.action.startsWith("pr_"))) sm.append(el("span", "chip", "nichts zu tun"));
   d.append(sm);
   const list = el("div", "decs");
-  for (const x of sw.decisions) {
+  for (const x of sw.decisions.filter(x => !x.action.startsWith("pr_"))) {   // the PR agent's are in its own log
     const [mark, , tone] = ACTION[x.action] || ["·", x.action, ""];
     const row = el("div", "dec"), num = el("button", "linkbtn", "#" + x.ticket); num.type = "button";
     const target = x.action.startsWith("pr_") ? null : cards.find(c => c.number === x.ticket);
@@ -2134,7 +2378,15 @@ function sweepFold(p, sw, i) {
   }
   if (sw.checked) list.append(el("div", "hintline", `${sw.checked} Tickets angesehen` + (sw.decisions.length ? "" : ", bei keinem war etwas zu tun") + "."));
   const helpers = Object.entries(sw.helpers || {});
-  helpers.forEach(([k, v]) => list.append(el("div", "hintline", `${k === "backlog" ? "Backlog-Planer" : k === "map" ? "Kartograf" : k === "pr_agent" ? "PR-Agent" : k}: ${v}`)));
+  helpers.forEach(([k, v]) => {
+    const line = el("div", "hintline", `${k === "backlog" ? "Backlog-Planer" : k === "map" ? "Kartograf" : k === "pr_agent" ? "PR-Agent" : k}: ${v}`);
+    if (k === "pr_agent" && p.pr_agent) {   // its own drawer says what it did
+      const go = el("button", "linkbtn", " " + tx("pragent.open") + " ›"); go.type = "button";
+      go.onclick = () => { orchOpen = false; backlogRun = null; prOpen = true; draw(); };
+      line.append(go);
+    }
+    list.append(line);
+  });
   if (sw.run_url) { const l = el("div", "hintline"); l.append(link(sw.run_url, "Lauf auf GitHub ↗")); list.append(l); }
   d.append(list);
   return d;
@@ -2197,7 +2449,7 @@ function orchPanel(p) {
     quiet = [];
   };
   o.sweeps.forEach((sw, i) => {
-    if (!sw.decisions.length && i > 0) { quiet.push(sw); return; }
+    if (!sw.decisions.some(x => !x.action.startsWith("pr_")) && i > 0) { quiet.push(sw); return; }
     flushQuiet(); box.append(sweepFold(p, sw, i));
   });
   flushQuiet();
@@ -2799,7 +3051,7 @@ function go(url, push) {
   if (push) history.pushState(null, "", target.pathname + target.hash);
   const moved = scopeOf(target.pathname) !== SCOPE;
   SCOPE = scopeOf(target.pathname);
-  if (moved) { selected = null; station = null; orchOpen = false; backlogRun = null; scrollTo(0, 0); }
+  if (moved) { selected = null; station = null; orchOpen = false; backlogRun = null; prShut(); scrollTo(0, 0); }
   if (lastData) render(lastData);
   refresh();
 }
@@ -2814,7 +3066,8 @@ document.addEventListener("click", e => {
 addEventListener("popstate", () => go(location.href, false));
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
-  if (station) station = null; else if (backlogRun) backlogRun = null; else if (selected) selected = null; else if (orchOpen) orchOpen = false; else return;
+  if (station) station = null; else if (backlogRun) backlogRun = null; else if (prRun) prRun = false; else if (prSel != null) prSel = null;
+  else if (selected) selected = null; else if (orchOpen) orchOpen = false; else if (prOpen) prOpen = false; else return;
   draw();
 });
 refresh(); setInterval(refresh, 8000);
