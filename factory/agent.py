@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import harness as harnesses
+from . import prices
 from . import rtk as rtks
 from .config import sandboxed
 
@@ -91,9 +92,9 @@ def run_agent(
     ac = cfg.get("agent", {})
     h = harnesses.for_role(cfg, role)
     box = sandboxed()
-    if not box and "tool_allowlist" not in h.capabilities:
-        return AgentResult(False, error=f"{h.label} cannot be limited to named commands, so it only runs on a "
-                                        "sandboxed runner", model=model, harness=h.name)
+    if not box and not h.capabilities & {"tool_allowlist", "own_sandbox"}:
+        return AgentResult(False, error=f"{h.label} cannot be limited to named commands and has no sandbox of its "
+                                        "own, so it only runs on a sandboxed runner", model=model, harness=h.name)
     default = harnesses.name_for({"agent": ac}, role) == h.name   # agent.command names the default harness's CLI
     req = harnesses.Request(
         prompt=prompt, cwd=cwd, model=model, effort=effort, budget_usd=budget_usd, fallback=rc.get("fallback"),
@@ -125,7 +126,7 @@ def run_agent(
 
     def send_prompt():   # in a thread, so a long prompt cannot block while the agent already writes output
         try:
-            proc.stdin.write(prompt)
+            proc.stdin.write(h.prompt(req))
             proc.stdin.close()
         except (BrokenPipeError, OSError):
             pass
@@ -147,6 +148,8 @@ def run_agent(
     duration = time.time() - started
 
     end = stream.final(model)
+    if "cost" not in h.capabilities:   # a CLI that reports tokens only: the price table says what they cost
+        end.cost_usd = prices.cost(cfg, model, end.tokens)
     seen = dict(skills=stream.skills, turns=end.turns, tool_calls=sum(stream.tools.values()),
                 subagents=stream.subagents, tools=stream.tools, tokens=end.tokens, context_peak=stream.context_peak,
                 context_window=end.context_window, subscription=stream.subscription,

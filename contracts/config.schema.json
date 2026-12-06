@@ -627,6 +627,32 @@
         "version": {
           "$ref": "#/$defs/cli_version"
         },
+        "codex": {
+          "description": "Settings of the Codex CLI harness.",
+          "type": "object",
+          "properties": {
+            "network": {
+              "description": "Commands in the sandbox of a run may reach the network. No effect on a throwaway runner.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "prices": {
+          "description": "USD per one million tokens by model, for a harness that reports tokens but no cost.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "input": { "type": "number", "minimum": 0 },
+              "cached_input": { "type": "number", "minimum": 0 },
+              "cache_write": { "type": "number", "minimum": 0 },
+              "output": { "type": "number", "minimum": 0 }
+            },
+            "required": ["input", "output"],
+            "additionalProperties": false
+          }
+        },
         "versions": {
           "description": "Version per harness; agent.version pins the default harness.",
           "type": "object",

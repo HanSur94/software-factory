@@ -105,6 +105,7 @@ jobs:
       # Die kleinen Steuer-Jobs auf eigenen Runnern statt auf GitHubs, etwa alles auf einem Mac:
       # runner: '["factory-mac"]'
     secrets:
+      CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       SCENARIOS_DEPLOY_KEY: ${{ secrets.SCENARIOS_DEPLOY_KEY }}
@@ -143,6 +144,7 @@ jobs:
     #   base: develop
     # The backlog planner, the cartographer and the PR agent need these.
     secrets:
+      CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}
@@ -168,6 +170,7 @@ jobs:
       # base: develop
       # runner: '["factory-mac"]'
     secrets:
+      CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}

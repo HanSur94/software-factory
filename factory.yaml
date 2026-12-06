@@ -289,6 +289,15 @@ agent:
   harness: claude                  # Agent-CLI (factory/harness); eine Rolle kann mit roles.<rolle>.harness abweichen
   command: claude                  # Programm des Standard-Harness
   version: latest                  # Version des Standard-Harness auf dem Runner (agent.versions.<harness> für andere)
+  codex:
+    network: false                 # Codex CLI: Befehle in der Sandbox eines Laufs dürfen ins Netz (ohne Wirkung auf Wegwerf-Runnern)
+  # USD je 1 Mio. Tokens, für ein Harness, das Tokens meldet, aber keine Kosten (Codex). Listenpreise von OpenAI,
+  # Standardtarif bis 272K Kontext, gelesen im Dezember 2026: vor dem ersten Lauf prüfen.
+  prices:
+    gpt-6.2-sol: { input: 2.00, cached_input: 0.10, output: 10.00 }
+    gpt-6.2-astra: { input: 8.00, cached_input: 0.40, output: 40.00 }
+    gpt-6.1-terra: { input: 1.00, cached_input: 0.05, output: 5.00 }
+    gpt-6-luna: { input: 0.10, cached_input: 0.01, output: 0.50 }
   setting_sources: project         # keine Nutzer-Einstellungen, Hooks oder Plugins des Rechners
   strict_mcp: true
   env_passthrough: []

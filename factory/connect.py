@@ -123,7 +123,7 @@ def inspect(repo: str, base: str | None = None, board_repos: list[str] | None = 
         may_open = _api("GET", f"repos/{repo}/actions/permissions/workflow").get("can_approve_pull_request_reviews")
     except (SettingsError, ValueError):
         secrets, may_open = None, None
-    model = None if secrets is None else bool(secrets & {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"})
+    model = None if secrets is None else bool(secrets & settings.harness.all_auth_env())
     steps = [
         {"id": "labels", "title": "Labels der Factory", "ok": all(n in have for n, _, _ in LABELS)},
         {"id": "permission", "title": "Actions dürfen Pull Requests öffnen", "ok": may_open},
