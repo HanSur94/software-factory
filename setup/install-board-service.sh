@@ -2,6 +2,10 @@
 # Runs the factory board as a launchd service on this Mac: it starts at login, restarts when it
 # dies and keeps running when the terminal that started it closes. Run it again after moving the
 # repository; `--remove` takes the service away.
+#
+# Run it from a clean clone of main that only the board uses, not from the checkout you develop in:
+# the board updates itself from its app bar (git merge --ff-only origin/main, then a restart), and it
+# does that only for a clean checkout of main.
 set -euo pipefail
 
 LABEL="com.software-factory.board"
@@ -46,3 +50,13 @@ PLIST
 
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "Board läuft als Dienst $LABEL (Log: $LOG)."
+
+# The board can only update itself in a clean checkout of main: say so now, not when an update is due.
+BRANCH="$(git -C "$REPO" symbolic-ref --short -q HEAD || true)"
+MAIN="$(git -C "$REPO" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || true)"
+MAIN="${MAIN:-main}"
+if [ "$BRANCH" != "$MAIN" ] || [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+  echo "Hinweis: $REPO ist kein sauberer Checkout von $MAIN (Branch: ${BRANCH:-keiner})."
+  echo "Das Board zeigt dann an, wenn es veraltet ist, kann sich aber nicht selbst aktualisieren."
+  echo "Am einfachsten läuft es aus einem eigenen Klon: git clone <url> ~/software-factory-board"
+fi

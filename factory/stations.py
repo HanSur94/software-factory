@@ -35,7 +35,7 @@ def _fill(text: str, values: dict) -> str:
     return _PLACEHOLDER.sub(lambda m: str(values[m.group(1)]), text)
 
 
-def commands_note(ctx: Ctx, rc: dict) -> str:
+def commands_note(ctx: Ctx, rc: dict, extra: list[str] = ()) -> str:
     """Without a sandbox the agent may start only some programs; everything else is refused. Agents that did not
     know concluded that a tool was broken ("the Unity editor could not be started") when it was only not allowed,
     and an available one (tools/ci/unity.sh) went unused."""
@@ -45,6 +45,7 @@ def commands_note(ctx: Ctx, rc: dict) -> str:
     allowed = list(READ_ONLY_COMMANDS)
     if rc.get("tools", "read") in ("write", "run"):
         allowed += list(ctx.profile.get("agent_commands") or [])
+    allowed += [c for c in extra if c]
     return ("\n## Programs you can start here\n\n"
             "This run has no sandbox. Besides reading and editing files, only these commands run; any other is "
             "refused. A refused command means not allowed, not broken: use one of these instead.\n\n"
@@ -93,6 +94,19 @@ def skills_note(rc: dict, usable: list[str], h) -> str:
             + h.skill_instruction(bool(when)))
 
 
+def station_skills(ctx: Ctx, rc: dict, sensitive: bool = False) -> tuple[list[str], list[str], list[str]]:
+    """What a role gets from the skill packs: the packs to load, the skills to offer, the pack scripts it may start.
+
+    A pack that is switched off or was not fetched drops out, and with it its skills. A pack's scripts (a skill
+    that searches its design data) go only to roles that may write: such a script can save files, and a read-only
+    role works from the skill's texts."""
+    loaded = [n for n in plugins.needed_by(rc) if plugins.available(ctx.cfg, ctx.workdir, n)]
+    skills = list(rc.get("skills") or []) + (list(rc.get("sensitive_skills") or []) if sensitive else [])
+    usable = [s for s in skills if ":" not in s or s.split(":", 1)[0] in loaded]
+    scripts = plugins.commands(ctx.cfg, ctx.workdir, loaded) if rc.get("tools", "read") in ("write", "run") else []
+    return loaded, usable, scripts
+
+
 def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out: Path | None, loader, *,
                 readonly: bool, station: str | None = None, model: str | None = None,
                 effort: str | None = None, extra_dirs: tuple = (), sensitive: bool = False,
@@ -108,10 +122,11 @@ def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out
     if not model and rc.get("fallback"):
         attempts.append((rc["fallback"], rc.get("effort")))
 
-    loaded = [n for n in plugins.needed_by(rc) if plugins.available(ctx.cfg, ctx.workdir, n)]
-    skills = list(rc.get("skills") or []) + (list(rc.get("sensitive_skills") or []) if sensitive else [])
-    usable = [s for s in skills if ":" not in s or s.split(":", 1)[0] in loaded]
-    prompt = render(template, values, ctx.cfg.get("prompts")) + commands_note(ctx, rc) + evidence.note(ctx, role)
+    loaded, usable, scripts = station_skills(ctx, rc, sensitive)
+    # The factory's own helpers a run may start besides the project's commands: the scripts of the skill packs it
+    # loads and, for the roles that take pictures, the screenshot helper.
+    extra = scripts + evidence.commands(ctx, role)
+    prompt = render(template, values, ctx.cfg.get("prompts")) + commands_note(ctx, rc, extra) + evidence.note(ctx, role)
     h = harnesses.for_role(ctx.cfg, role)
     prompt += skills_note(rc, usable, h)
     entry = rc.get("entry") or ""
@@ -160,8 +175,8 @@ def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out
                     ctx.cfg, ctx.profile, role, prompt + repair, cwd, model=attempt_model, effort=attempt_effort,
                     budget_usd=min(float(rc.get("budget_usd", 2.0)), ctx.budget_left(), budget_cap or float("inf")),
                     dirs=[ctx.run_dir, *extra_dirs, *evidence.dirs(ctx, role)], env_extra=evidence.env(ctx, role),
-                    plugin_dirs=[plugins.plugin_root(ctx.workdir) / n for n in loaded], on_tool=on_tool,
-                    on_event=on_event,
+                    plugin_dirs=[plugins.plugin_dir(ctx.cfg, ctx.workdir, n) for n in loaded], on_tool=on_tool,
+                    on_event=on_event, extra_commands=extra,
                 )
             ctx.spend(result.cost_usd)
             ctx.emit(name, "agent", model=result.model or attempt_model, effort=attempt_effort, harness=result.harness or h.name,
@@ -169,9 +184,12 @@ def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out
                      outcome="ok" if result.ok else "error", detail=None if result.ok else result.error[:200],
                      skills_offered=usable, skills_used=result.skills, turns=result.turns,
                      tool_calls=result.tool_calls, subagents=result.subagents, tools=result.tools, runtime=where,
+                     sandbox=result.sandbox or None,
                      tokens=result.tokens or None, context_peak=result.context_peak or None,
                      context_window=result.context_window or None, subscription=result.subscription or None,
-                     rtk=result.rtk or None, seq=seq, task=task)
+                     rtk=result.rtk or None, seq=seq, task=task,
+                     mcp_offered=result.mcp.get("offered") or None, mcp_missing=result.mcp.get("missing") or None,
+                     mcp_used=result.mcp.get("used") if result.mcp.get("offered") else None)
             _log(ctx, name, result, seq)
             if readonly and not gitops.is_clean(cwd):
                 gitops.discard_changes(cwd)
@@ -286,6 +304,10 @@ def rework(ctx: Ctx, cwd: Path, source: str, findings: str, escalate: bool) -> N
                 "conflict so that both sides keep working: the base's change and this ticket's change. Read what the "
                 "base changed (`git log -p HEAD..MERGE_HEAD -- <file>`) before you choose; never just take one side "
                 "wholesale. Remove every conflict marker, leave the result uncommitted and do not abort the merge.")
+    elif source == "human":
+        hint = ("These findings are the owner's review of the pull request. Take up every point. Where a point is a "
+                "question, answer it in your notes; where you decide against a point, say why in your notes instead of "
+                "ignoring it. Do not change anything the review did not ask for.")
     elif source == "ci":
         hint = ("These findings come from the project's own CI on the pull request: workflows that need a machine "
                 "you do not have here (a licensed engine, a GPU). You cannot run them. Read the log for the first real error, "
@@ -303,7 +325,10 @@ def rework(ctx: Ctx, cwd: Path, source: str, findings: str, escalate: bool) -> N
 
 def triage(ctx: Ctx, cwd: Path, failed: list) -> str:
     out = ctx.run_dir / "triage.md"
-    values = {"failed": _bullets(f"{r.name} (exit code {r.code}): log at {r.log}" for r in failed), "out": out}
+    # A check cut off at its time limit, twice: say so, or the triage looks for a failing test that is not there.
+    cut = ", it ended at its time limit twice: no test failed, look for a hang or say the suite is too slow"
+    values = {"failed": _bullets(f"{r.name} (exit code {r.code}{cut if getattr(r, 'timed_out', False) else ''}): "
+                                 f"log at {r.log}" for r in failed), "out": out}
     _, text = run_station(ctx, "checks", ctx.cfg["roles"]["checks"]["prompt"], values, cwd, out,
                           contracts.read_text, readonly=True, station="triage")
     return text
@@ -343,6 +368,23 @@ def _evidence_note(ctx: Ctx) -> str:
             "Evidence that none of them can produce (a screenshot of a running game, a manual playtest, a tool that "
             "is not listed) is never blocking: list it under `minor` as \"needs a human: ...\". Blocking evidence "
             "names the command that produces it.\n")
+
+
+def photograph(ctx: Ctx, cwd: Path, files: list[str]) -> str:
+    """Pictures of an interface change that came without any: start the app, take screenshots into the evidence
+    inbox. Returns why it could not, or "" when it saved some (evidence.ensure collects them)."""
+    if "photographer" not in ctx.cfg["roles"]:
+        return "keine Rolle photographer konfiguriert"
+    out = ctx.run_dir / "photographer.md"
+    values = {"ticket_path": ctx.run_dir / "ticket.json", "plan_path": ctx.run_dir / "plan.md",
+              "base": ctx.status["base_sha"], "files": _bullets(f"`{f}`" for f in files), "out": out,
+              "inbox": evidence.inbox(ctx), "shot": evidence.shot_command(),
+              "view_hint": evidence.view_hint(ctx) or "(the profile says nothing; find it in the repository)"}
+    _, report = run_station(ctx, "photographer", ctx.cfg["roles"]["photographer"]["prompt"], values, cwd, out,
+                            contracts.read_text, readonly=True)
+    if any(evidence.inbox(ctx).iterdir()):
+        return ""
+    return " ".join(str(report or "").split())[:400] or "keine Bilder gespeichert"
 
 
 def review(ctx: Ctx, cwd: Path, ticket: dict) -> dict:

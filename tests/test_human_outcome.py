@@ -20,7 +20,7 @@ class Host:
 
 def _ctx():
     host, seen = Host(), []
-    ctx = SimpleNamespace(host=host, label=lambda name: "factory:" + name,
+    ctx = SimpleNamespace(host=host, status={}, label=lambda name: "factory:" + name,
                           emit=lambda *a, **k: seen.append(k.get("outcome")), save=lambda note: None)
     return ctx, host, seen
 

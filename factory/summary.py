@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from . import contracts, events, evidence, floormap, machine
+from . import contracts, events, evidence, floormap, machine, projectci
 
 MODES = {"advisory": "beratend", "gate": "Tor", "off": "aus"}
 LIMIT = 60000   # GitHub takes 65 536 characters in a comment
@@ -57,6 +57,8 @@ def proof_rows(ctx, verdict: dict | None, review: dict | None, evs: list[dict], 
     e = last("ci")
     if e:
         rows.append(f"| CI des Projekts | Tor | {'grün' if e['outcome'] == 'pass' else 'rot'}: {e.get('detail', '')} |")
+    elif ctx.status.get("project_ci") == "none":
+        rows.append(f"| CI des Projekts | – | {projectci.NONE} |")
     return rows
 
 

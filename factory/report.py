@@ -24,6 +24,7 @@ def summarize(cfg: dict, tickets: dict) -> dict:
     per_station = defaultdict(lambda: {"runs": 0, "cost": 0.0, "seconds": 0.0})
     per_ticket = {}
     agreement = {s: {"agree": 0, "total": 0} for s in POSITIVE}
+    owner_reviews = {"agree": 0, "total": 0}
     for name, evs in tickets.items():
         cost = 0.0
         for e in evs:
@@ -36,6 +37,12 @@ def summarize(cfg: dict, tickets: dict) -> dict:
             if e["station"] == "judge" and e["kind"] == "verdict":
                 cost += e.get("cost_usd", 0.0)
         human = [e["outcome"] for e in evs if e["kind"] == "human" and e.get("outcome") in ("merged", "closed")]
+        # The owner's own reviews on the pull request (deliver.human_review): each one says whether the factory's
+        # review had reached the same verdict. Counted on their own, next to the merge-or-close measure below.
+        for e in evs:
+            if e["kind"] == "human" and e.get("outcome") in ("approve", "changes") and e.get("agrees") is not None:
+                owner_reviews["total"] += 1
+                owner_reviews["agree"] += int(bool(e["agrees"]))
         per_ticket[name] = {"cost": round(cost, 2), "outcome": human[-1] if human else "offen"}
         if human:
             for station, good in POSITIVE.items():
@@ -51,7 +58,9 @@ def summarize(cfg: dict, tickets: dict) -> dict:
             "mode": cfg["pipeline"]["modes"].get(station, "gate"), "tickets": a["total"], "agreement": rate,
             "ready": rate is not None and a["total"] >= rule["tickets"] and rate >= rule["agreement"],
         }
-    return {"stations": dict(per_station), "tickets": per_ticket, "promotion": promote, "rule": rule}
+    return {"stations": dict(per_station), "tickets": per_ticket, "promotion": promote, "rule": rule,
+            "owner_reviews": {**owner_reviews, "agreement": owner_reviews["agree"] / owner_reviews["total"]
+                              if owner_reviews["total"] else None}}
 
 
 def render(summary: dict) -> str:
@@ -67,4 +76,8 @@ def render(summary: dict) -> str:
         rate = "-" if p["agreement"] is None else f"{p['agreement']:.0%}"
         hint = "  -> kann auf gate gestellt werden" if p["ready"] and p["mode"] == "advisory" else ""
         lines.append(f"  {station:<11} Modus {p['mode']:<9} Übereinstimmung {rate:>4} über {p['tickets']} Tickets{hint}")
+    owner = summary.get("owner_reviews") or {}
+    if owner.get("total"):
+        lines += ["", f"Deine Reviews auf Pull Requests: {owner['total']}, davon {owner['agree']} mit demselben Urteil wie "
+                      f"das Review der Factory ({owner['agreement']:.0%})"]
     return "\n".join(lines)

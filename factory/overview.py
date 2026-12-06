@@ -8,6 +8,8 @@ from __future__ import annotations
 import subprocess
 from datetime import datetime, timedelta, timezone
 
+from . import quality
+
 DAYS = 14
 FEED = 30
 
@@ -102,6 +104,20 @@ def stats(cards: list[dict], now: datetime, days: int = DAYS) -> dict:
             "lead_hours": round(median, 1) if median is not None else None, "rtk_saved": rtk_saved}
 
 
+def quality_of(cards: list[dict]) -> dict:
+    """First-pass rate, merge rate and what sent tickets back (factory/quality.py). A ticket GitHub shows as merged
+    counts as merged even when its history has no merge event. A split ticket is counted through its parts."""
+    tickets = []
+    for c in cards:
+        q = (c.get("workflow") or {}).get("quality")
+        if not q or c.get("parts"):
+            continue
+        if merged(c) and q["outcome"] != "merged":
+            q = {**q, "outcome": "merged", "delivered": True, "first_pass": not q["reworks"]}
+        tickets.append(q)
+    return quality.summarize(tickets)
+
+
 def feed(cards: list[dict], projects: list[dict], limit: int = FEED) -> list[dict]:
     """The newest things that happened across all projects, newest first."""
     items = []
@@ -144,4 +160,6 @@ def build(cards: list[dict], projects: list[dict], now: datetime | None = None) 
     now = now or datetime.now(timezone.utc)
     for p in projects:
         p["stats"] = stats([c for c in cards if c["source"] == p["source"]], now)
-    return {"stats": stats(cards, now), "feed": feed(cards, projects), "runners": runners()}
+        p["quality"] = quality_of([c for c in cards if c["source"] == p["source"]])
+    return {"stats": stats(cards, now), "feed": feed(cards, projects), "runners": runners(),
+            "quality": quality_of(cards)}

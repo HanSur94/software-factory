@@ -72,6 +72,27 @@
         "type": "string"
       }
     },
+    "mcp_offered": {
+      "description": "MCP servers the run was started with.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "mcp_missing": {
+      "description": "MCP servers of the role that were left out of the run, each with the reason.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "mcp_used": {
+      "description": "MCP tools the agent called, as server/tool.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "turns": {
       "type": "integer"
     },
@@ -91,6 +112,30 @@
     "runtime": {
       "description": "Where the station ran.",
       "type": "object"
+    },
+    "sandbox": {
+      "description": "The sandbox of the run's shell commands (factory/sandbox.py): mode native or unavailable (with why), and what it refused (blocked: hosts and paths; more: how many further).",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "native",
+            "unavailable"
+          ]
+        },
+        "why": {
+          "type": "string"
+        },
+        "blocked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "more": {
+          "type": "integer"
+        }
+      }
     },
     "tokens": {
       "description": "input, output, cache_read, cache_write",
@@ -117,6 +162,17 @@
     "task": {
       "description": "Task of the plan this run worked on.",
       "type": "string"
+    },
+    "timed_out": {
+      "type": "boolean",
+      "description": "A check that ended at its time limit, not at a failing test."
+    },
+    "categories": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "description": "Blocking findings of a review by kind (correctness, tests, scope, style, security, other)."
     }
   }
 }
