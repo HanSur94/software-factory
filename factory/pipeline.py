@@ -102,7 +102,7 @@ def base_point(ctx: Ctx, wt: Path) -> str:
     return gitops.git(wt, "merge-base", "HEAD", base, check=False) if base else ""
 
 
-AFTER_IMPLEMENT = ("checks", "rework_judge", "rework_ci", "rework_base", "judge")
+AFTER_IMPLEMENT = ("checks", "rework_judge", "rework_ci", "rework_human", "rework_base", "judge")
 
 
 def _lost_work(ctx: Ctx, branch: str) -> None:
@@ -200,6 +200,7 @@ def _resume(ctx: Ctx, issue: dict) -> bool:
         # Any other stop in phase judge (the state could not be saved, the judge job died, a gate without a
         # verdict) left nothing to rework: the ticket stays there and goes to the judge again.
         st["stopped"], st["budget_base"], st["rework_rounds"], st["ci_rounds"] = None, st["spent_usd"], 0, 0
+        st["human_rounds"] = 0
         st.pop("open_findings", None)
         st.pop("review_stalled", None)
     return True
@@ -450,6 +451,16 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
             # The project's CI was red on the pull request (deliver.ci_result): fix it, then the same way as before.
             _rework(ctx, wt, "ci", st.get("ci_findings") or "The project's CI failed on the pull request.")
             st["ci_findings"] = None
+            st["phase"] = "checks"
+
+        elif phase == "rework_human":
+            # The owner requested changes on the pull request (deliver.human_review): their points go to the
+            # implementer, then checks and review run again and the pull request is updated.
+            from . import deliver
+            findings = st.get("human_findings")
+            if findings:
+                _rework(ctx, wt, "human", deliver.human_findings_text(findings))
+                st["human_reworked"] = True   # deliver answers under the owner's comments once the push is out
             st["phase"] = "checks"
 
         elif phase == "rework_base":

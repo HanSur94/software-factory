@@ -37,6 +37,7 @@ PHASES = {
     "intake": ("queue", "Eingang"), "plan": ("plan", "Planer"), "plan_check": ("plan", "Plan-Prüfung"),
     "implement": ("build", "Implementierer"), "rework_judge": ("build", "Nacharbeit nach dem Richter"),
     "rework_ci": ("build", "Nacharbeit nach der CI"),
+    "rework_human": ("build", "Nacharbeit nach deinem Review"),
     "rework_base": ("build", "löst den Merge-Konflikt mit der Basis"),
     "checks": ("verify", "Checks und Review"), "judge": ("verify", "Richter"),
     "delivered": ("review", "wartet auf deinen Merge"), "merged": ("done", "automatisch gemergt"),
@@ -81,7 +82,7 @@ STATIONS = [
     ("checks", "Checks", ("checks", "triage")), ("review", "Review", ("reviewer", "review")),
     ("judge", "Richter", ("judge",)), ("deliver", "Auslieferung", ("pipeline",)),
 ]
-PHASE_INDEX = {"intake": 0, "plan": 1, "plan_check": 2, "implement": 3, "rework_judge": 3, "rework_ci": 3, "rework_base": 3, "checks": 4, "judge": 6,
+PHASE_INDEX = {"intake": 0, "plan": 1, "plan_check": 2, "implement": 3, "rework_judge": 3, "rework_ci": 3, "rework_human": 3, "rework_base": 3, "checks": 4, "judge": 6,
                "delivered": 8, "merged": 8, "rejected": 0, "split": 3}
 CURRENT_INDEX = {"intake": 0, "planner": 1, "plan_check": 2, "implementer": 3, "rework": 3, "checks": 4, "triage": 4,
                  "reviewer": 5, "judge": 6}
