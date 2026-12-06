@@ -26,6 +26,7 @@ class Github:
         self.files = lambda n: {"status.json": json.dumps({"ticket": n, "phase": "delivered"})}
         monkeypatch.setattr(board.subprocess, "run", self.run)
         monkeypatch.setattr(board, "_FOLDER_FILES", {})
+        monkeypatch.setattr(board, "GH_WAITS", ())   # one try per query: what a failed query does is the subject here
 
     def run(self, argv, **kw):
         query = next(a for a in argv if a.startswith("query="))

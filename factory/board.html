@@ -16,6 +16,10 @@
   body.open main.page { margin-right: min(460px, 100vw); }
   #errors:not(:empty) { margin: 0 0 14px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--bad) 35%, transparent); background: var(--bad-dim);
     border-radius: var(--r); color: var(--bad); font: 12px var(--mono); }
+  /* A project shown from memory while GitHub has a hiccup: a quiet line, not the red box. */
+  #notes:not(:empty) { margin: 0 0 14px; color: var(--muted, var(--dim)); font: 12px var(--mono); }
+  #notes div + div { margin-top: 2px; }
+  .item.stale .card { opacity: .72; }
 
   /* Top: counters on the left, the subscription quota on the right */
   #top { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 12px; margin-bottom: 26px; }
@@ -691,6 +695,7 @@
 </header>
 <main class="page">
   <div id="errors"></div>
+  <div id="notes" role="status"></div>
   <nav id="projects" aria-label="Projekte"></nav>
   <div id="scope"></div>
   <section id="home" class="block" aria-labelledby="h-home"></section>
@@ -974,7 +979,8 @@ function loadMeters(c) {
 
 // A ticket that waits for a person, with the link that lets them act right away.
 function item(c, where) {
-  const wrap = el("div", "item"); wrap.append(card(c, where));
+  const wrap = el("div", c.stale ? "item stale" : "item"); wrap.append(card(c, where));
+  if (c.stale) wrap.title = "Stand der letzten gelungenen Abfrage: GitHub antwortet gerade nicht";
   // A pull request is always the first and main link: it is where a person acts.
   const go = [[c.pr_url, c.column === "review" ? `${prText(c.pr_url).replace(" ↗", "")} öffnen ↗` : prText(c.pr_url), true],
               [c.issue_url, "Issue ↗", !c.pr_url]].filter(x => x[0]);
@@ -2560,6 +2566,8 @@ function render(data) {
     }
     // Errors of other projects do not belong on this project's board.
     document.getElementById("errors").textContent = data.errors.filter(e => !here || e.startsWith(here.repo + ":")).join(" · ");
+    const notes = document.getElementById("notes"); notes.replaceChildren();
+    for (const note of (data.notes || []).filter(n => !here || n.startsWith(here.repo + ":"))) notes.append(el("div", null, note));
     if (!here) document.title = "Software Factory";
   }
 }
