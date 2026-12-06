@@ -206,13 +206,14 @@ def test_prompts_render_with_the_values_the_stations_pass():
     from factory.stations import _PLACEHOLDER
     known = {
         "intake.md": {"issue_number", "issue_title", "issue_body", "owner_comments", "out", "needs_info_rule"},
-        "planner.md": {"ticket_path", "out", "feedback_block", "ticket", "questions_rule"},
-        "plan-check.md": {"ticket_path", "plan_path", "size", "out"},
+        "planner.md": {"ticket_path", "out", "feedback_block", "ticket", "questions_rule", "criteria_rule"},
+        "plan-check.md": {"ticket_path", "plan_path", "size", "out", "criteria_lens"},
         "implementer.md": {"ticket_path", "plan_path", "task_id", "task_title", "task_goal", "task_acceptance",
-                           "task_files", "checks", "notes_path"},
-        "rework.md": {"ticket_path", "plan_path", "source", "findings", "source_hint", "checks", "notes_path"},
+                           "task_files", "checks", "notes_path", "self_review"},
+        "rework.md": {"ticket_path", "plan_path", "source", "findings", "source_hint", "checks", "notes_path", "self_review"},
         "triage.md": {"failed", "out"},
-        "reviewer.md": {"ticket_path", "plan_path", "base", "out", "sensitive_block", "earlier_review", "evidence_note"},
+        "reviewer.md": {"ticket_path", "plan_path", "base", "out", "sensitive_block", "earlier_review", "evidence_note",
+                        "review_checklist"},
         "judge.md": {"manifest_path", "out", "judge_notes", "checks_passed"},
         "scenario-writer.md": {"issue_path", "out", "count"},
     }
