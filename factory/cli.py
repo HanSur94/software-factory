@@ -13,7 +13,7 @@ from pathlib import Path
 
 import yaml
 
-from . import backlog, contracts, deliver as delivery, floormap, gitops, harness, judge as judging, machine, orchestrator, pipeline, plugins, pragent, report
+from . import backlog, contracts, deliver as delivery, floormap, gitops, harness, judge as judging, machine, orchestrator, pipeline, plugins, pragent, projectci, report
 from .config import check, deep_merge, load_config, workdir
 from .context import Ctx, new_status
 from .hosts import GitHubHost, LocalHost
@@ -189,7 +189,8 @@ def cmd_orchestrate(args) -> int:
             helpers["map"] = f"Fehler: {exc}"[:300]
             print(f"[factory] floor plan: {exc}", flush=True)
     try:
-        orchestrator.record(ctx, orchestrator.trigger(), done["decisions"], done["checked"], started_at, helpers, prune=True)
+        orchestrator.record(ctx, orchestrator.trigger(), done["decisions"], done["checked"], started_at, helpers, prune=True,
+                            ci=projectci.known(ctx))
     except Exception as exc:   # the board misses one record; the sweep itself did its work
         print(f"[factory] could not record the sweep: {exc}", flush=True)
     return 0

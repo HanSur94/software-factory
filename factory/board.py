@@ -25,7 +25,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 import yaml
 
-from . import cleanup, config, connect, floormap, flowlog, keepalive, machine, overview, runners, settings, usage, watch
+from . import cleanup, config, connect, floormap, flowlog, keepalive, machine, overview, projectci, runners, settings, usage, watch
 from . import judge as judging
 from .config import ROOT
 
@@ -636,6 +636,7 @@ def card(repo: str, number: int, files: dict, issue: dict | None, url_base: str 
         "questions": questions, "proposals": proposals,
         "title": ticket.get("title") or (issue or {}).get("title") or f"Ticket {number}",
         "round": status.get("round", 1), "spent": status.get("spent_usd", 0.0),
+        "no_ci": status.get("project_ci") == "none",   # delivered into a project without CI on pull requests
         "running": not aborted and ("factory:running" in labels or (issue is None and bool(status.get("current")))),
         "aborted": aborted,
         "verdict": None if not verdict or verdict.get("passed") is None else {
@@ -718,6 +719,11 @@ def ci_of_pull_requests(repo: str, numbers: list[int]) -> dict[int, dict]:
     return out
 
 
+def without_ci(sweeps: list[dict]) -> bool:
+    """True when the newest sweep that looked found no CI on the project's pull requests (newest first)."""
+    return next((s["ci"] is False for s in sweeps if "ci" in s), False)
+
+
 def ci_station(card: dict, ci: dict | None) -> dict:
     """The project's CI as the last station of a ticket: what GitHub ran on its pull request."""
     station = {"id": "ci", "title": "CI des Projekts", "runs": [], "cost": 0.0, "seconds": 0.0, "checks": [], "summary": ""}
@@ -733,7 +739,8 @@ def ci_station(card: dict, ci: dict | None) -> dict:
     if ci is None:
         return {**station, "state": "pending", "summary": "Stand der CI nicht abrufbar"}
     if not checks:
-        return {**station, "state": "skipped", "summary": "keine CI-Läufe auf diesem Pull Request"}
+        return {**station, "state": "skipped", "summary": projectci.NONE if card.get("no_ci") else
+                "keine CI-Läufe auf diesem Pull Request"}
     count = lambda *states: sum(c["state"] in states for c in checks)
     ok, bad, busy = count("ok"), count("failed", "cancelled"), count("running", "waiting")
     parts = [f"{ok} von {len(checks)} grün"] + ([f"{bad} rot"] if bad else []) + ([f"{busy} laufen"] if busy else [])
@@ -1044,6 +1051,8 @@ def board(repos: list[str], local: list[str], branch: str, pending: dict | None 
         if p["source"].startswith("gh:"):
             seen = keepalive.STATE.get(p["repo"]) or {}
             p["paused"] = project_paused(p["repo"])
+            # What the newest sweep found out; a project the orchestrator has not looked at yet says nothing.
+            p["no_ci"] = without_ci((orchestrators.get(p["repo"]) or {}).get("sweeps") or [])
             p["orchestrator"] = {**(orchestrators.get(p["repo"]) or {"sweeps": [], "backlog_runs": []}),
                                  "kicked": seen.get("kicked") or None, "can_kick": not seen.get("unsupported"),
                                  "every_minutes": keepalive.MINUTES}

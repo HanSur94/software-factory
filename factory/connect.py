@@ -15,7 +15,7 @@ import subprocess
 
 import yaml
 
-from . import config, contracts, settings
+from . import config, contracts, projectci, settings
 from .config import ROOT, deep_merge
 from .settings import REPO, SettingsError
 
@@ -59,6 +59,17 @@ def _api(method: str, path: str, body: dict | None = None) -> dict:
     args = ["api", "-X", method, path] + (["--input", "-"] if body is not None else [])
     out = _gh(*args, stdin=json.dumps(body) if body is not None else None)
     return json.loads(out) if out.strip() else {}
+
+
+def _api_list(path: str) -> list:
+    """A listing; empty when GitHub has nothing at that path (a repository without workflows answers 404)."""
+    try:
+        found = _api("GET", path)
+    except SettingsError as exc:
+        if "404" in str(exc) or "Not Found" in str(exc):
+            return []
+        raise
+    return found if isinstance(found, list) else []
 
 
 def my_repos() -> list[str]:
@@ -133,6 +144,13 @@ def inspect(repo: str, base: str | None = None, board_repos: list[str] | None = 
         {"id": "secret", "title": "Zugang zu Claude als Secret", "ok": model, "manual": True,
          "command": f"gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo {repo}"},
     ]
+    try:   # nothing to connect, but worth knowing before the first ticket: does a pull request get any CI?
+        listing = _api_list(f"repos/{repo}/contents/.github/workflows?ref={base}")
+        texts = {f["name"]: base64.b64decode(_api("GET", f"repos/{repo}/contents/{f['path']}?ref={base}")["content"]).decode()
+                 for f in listing if f.get("type") == "file" and f["name"].endswith((".yml", ".yaml"))}
+        ci = projectci.workflows(texts)
+    except (SettingsError, ValueError, KeyError):
+        ci = None
     for item, target in ((steps[2], base), (steps[3], default)):   # a file that waits in an open pull request
         waiting = next((p["url"] for p in open_prs if p["baseRefName"] == target), None)
         if waiting and not item["ok"]:
@@ -141,7 +159,7 @@ def inspect(repo: str, base: str | None = None, board_repos: list[str] | None = 
             "can_admin": data["viewerPermission"] == "ADMIN", "default_branch": default, "base": base,
             "branches": sorted(n["name"] for n in data["refs"]["nodes"]),
             "suggestion": suggest({e["name"] for e in (data["root"] or {}).get("entries") or []}),
-            "steps": steps, "pull_requests": [{"url": p["url"], "base": p["baseRefName"]} for p in open_prs],
+            "ci": ci, "steps": steps, "pull_requests": [{"url": p["url"], "base": p["baseRefName"]} for p in open_prs],
             "connected": all(s["ok"] for s in steps if not s.get("manual"))}
 
 
