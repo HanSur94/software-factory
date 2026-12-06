@@ -62,7 +62,7 @@ class AgentResult:
 def redact(text: str) -> str:
     """Take credentials out of anything that is written down. An agent that prints its
     environment must not put the model token into the ticket's history."""
-    for key in (*sorted(harnesses.all_auth_env()), "FACTORY_GH_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+    for key in (*sorted(harnesses.all_auth_env()), "FACTORY_GH_TOKEN", "FACTORY_REVIEW_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
         value = os.environ.get(key) or ""
         if len(value) >= 8 and not value.startswith("http"):
             text = text.replace(value, "[entfernt]")

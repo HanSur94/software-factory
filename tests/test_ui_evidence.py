@@ -69,6 +69,7 @@ def test_fetch_checks_out_the_pinned_commit_and_of_a_collection_only_the_packs_f
 
 def test_a_pack_that_cannot_be_fetched_is_left_out_and_the_others_still_come(tmp_path, monkeypatch, capsys):
     ui, ui_ref = upstream(tmp_path, "ui", {"skills/a/SKILL.md": "# a\n"})
+    monkeypatch.setattr(plugins.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(plugins, "source", lambda spec: str(tmp_path / "upstream" / spec["repo"]))
     cfg = {"plugins": {"gone": {"repo": "nowhere", "ref": "0" * 40, "enabled": True},
                        "wrong-commit": {"repo": "ui", "ref": "1" * 40, "enabled": True},

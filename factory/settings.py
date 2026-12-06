@@ -22,6 +22,9 @@ HEADER = ("# Von der Einstellungsseite geschrieben (python3 -m factory board, da
           "# Enthält nur, was von factory.yaml abweicht. Gilt für alle Projekte; ein Projekt\n"
           "# kann einzelne Werte in seinem Profil überschreiben.\n")
 SECRETS = {"SCENARIOS_DEPLOY_KEY": "Lesezugriff des Richters auf das Szenarien-Repo"}
+# Secrets a project works without. The page shows them as a choice, not as a gap.
+OPTIONAL_SECRETS = {"FACTORY_REVIEW_TOKEN": "zweite Identität für Reviews (GitHub App oder Bot-Konto, nie dein eigenes "
+                                            "Token): Freigabe und Änderungswunsch der Factory zählen dann"}
 
 
 def models() -> list[str]:
@@ -241,7 +244,9 @@ def read_project(repo: str) -> dict:
                 {"name": name, "purpose": purpose, "set": name in present, "updated": present.get(name, "")}
                 for name, purpose in needed.items()
                 # without a scenarios repository the judge needs no key, so a missing one is not a gap
-                if name != "SCENARIOS_DEPLOY_KEY" or (profile.get("judge") or {}).get("scenarios_repo")]}
+                if name != "SCENARIOS_DEPLOY_KEY" or (profile.get("judge") or {}).get("scenarios_repo")] + [
+                {"name": name, "purpose": purpose, "set": name in present, "updated": present.get(name, ""), "optional": True}
+                for name, purpose in OPTIONAL_SECRETS.items()]}
 
 
 def save_project(repo: str, overrides: dict, sha: str) -> dict:

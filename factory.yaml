@@ -262,6 +262,9 @@ delivery:
     allow_sensitive: false         # als sensibel markierte Tickets bleiben beim Menschen
     require_judge: true            # false: merged auch ohne Richter-Szenarien, wenn die CI grün ist
     allow_assumptions: false       # true: auch Tickets mit eigenen Annahmen (questions: assume)
+    # Hat ein Projekt keine CI auf Pull Requests (kein Workflow mit on: pull_request, keine verlangten Checks),
+    # prüfen nur die Checks der Factory. false: ein solcher Pull Request bleibt beim Menschen; true: er wird gemergt.
+    allow_without_ci: false
   # Wie oft die Factory einen Merge-Konflikt ihres Pull Requests mit der Basis selbst auflöst (je neuem Stand
   # der Basis eine Runde); danach bleibt er für dich.
   max_conflict_rounds: 3
@@ -377,6 +380,8 @@ orchestrator:
 # Deutsch beschrieben) und hält sie nach jedem Merge aktuell; meist ohne Modell, nur neue Dateien beschreibt ein Agent.
 # Jedes Ticket legt nach grünen Checks seine Änderung darüber: Pull Request und Abschlussbericht zeigen die berührten
 # Teile als Diagramm, das Board die ganze Karte mit den markierten Dateien. Braucht Node 18+ auf dem Runner.
+# Nach einem Merge wartet die Karte nicht auf den Zeitplan: Das Board sieht, dass der Basis-Branch weiter ist als die
+# Karte, und stößt den Orchestrator dafür sofort an (factory/keepalive.py). Die Karte steht im Board des Projekts.
 map:
   enabled: true
   every_minutes: 60                # nach einem Fehlschlag frühestens so viel später noch einmal

@@ -494,6 +494,9 @@
             },
             "allow_assumptions": {
               "type": "boolean"
+            },
+            "allow_without_ci": {
+              "type": "boolean"
             }
           }
         },

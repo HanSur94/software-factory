@@ -301,6 +301,10 @@ def rework(ctx: Ctx, cwd: Path, source: str, findings: str, escalate: bool) -> N
                 "conflict so that both sides keep working: the base's change and this ticket's change. Read what the "
                 "base changed (`git log -p HEAD..MERGE_HEAD -- <file>`) before you choose; never just take one side "
                 "wholesale. Remove every conflict marker, leave the result uncommitted and do not abort the merge.")
+    elif source == "human":
+        hint = ("These findings are the owner's review of the pull request. Take up every point. Where a point is a "
+                "question, answer it in your notes; where you decide against a point, say why in your notes instead of "
+                "ignoring it. Do not change anything the review did not ask for.")
     elif source == "ci":
         hint = ("These findings come from the project's own CI on the pull request: workflows that need a machine "
                 "you do not have here (a licensed engine, a GPU). You cannot run them. Read the log for the first real error, "

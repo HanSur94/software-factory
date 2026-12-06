@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="/theme.css">
 <script src="/theme.js"></script>
+<script src="/version.js" defer data-reload="ask"></script>
 <style>
   body { padding-bottom: 84px; }
   .layout { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 28px; max-width: 1280px; padding: 22px 20px 0; }
@@ -201,6 +202,8 @@ function sections() {
     { path: ["delivery", "auto_merge_rules", "max_changed_lines"], label: "Höchstens geänderte Zeilen", type: "number", min: 1, step: 1, help: "Größere Änderungen bleiben bei dir." },
     { path: ["delivery", "auto_merge_rules", "min_scenarios"], label: "Mindestens Szenarien beim Richter", type: "number", min: 0, step: 1 },
     { path: ["delivery", "auto_merge_rules", "allow_sensitive"], label: "Sensible Tickets automatisch mergen", type: "select", options: ONOFF },
+    { path: ["delivery", "auto_merge_rules", "allow_without_ci"], label: "Auch ohne CI des Projekts automatisch mergen", type: "select", options: ONOFF,
+      help: "Hat ein Projekt keine CI auf Pull Requests, haben nur die Checks der Factory geprüft. Aus: ein solcher Pull Request bleibt bei dir." },
     { path: ["delivery", "max_conflict_rounds"], label: "Merge-Konflikte selbst auflösen, höchstens", type: "number", min: 0, step: 1, help: "Ändert die Basis dieselben Zeilen wie ein offener Pull Request der Factory, arbeitet sie den neuen Stand selbst ein und prüft neu, eine Runde je neuem Stand der Basis. Danach bleibt der Konflikt bei dir. 0: nie selbst." },
     { path: ["delivery", "review_on_pr"], label: "Review im Pull Request", type: "select", options: ONOFF, help: "Die Befunde des Reviewers als Review im Pull Request: blockierende Punkte als Kommentare an ihren Zeilen, der Rest im Text des Reviews. Aus: Sie stehen nur in der Beschreibung des Pull Requests." },
     { path: ["delivery", "closing_summary"], label: "Abschlussbericht ins Issue", type: "select", options: ONOFF, help: "Nach dem Merge: Auftrag, Umsetzung, Nachweise (Checks, Review, Richter, CI), Bild-Belege und Aufwand als Kommentar im Issue." },
@@ -411,7 +414,7 @@ function project(p) {
   else {
     const list = el("ul", "plain");
     for (const s of p.secrets) {
-      const li = el("li"); li.append(el("span", s.set ? "ok" : "bad", s.set ? "✓ gesetzt" : "✗ fehlt"), " ", el("code", null, s.name), " · " + s.purpose
+      const li = el("li"); li.append(el("span", s.set ? "ok" : s.optional ? "muted" : "bad", s.set ? "✓ gesetzt" : s.optional ? "– nicht gesetzt, freiwillig" : "✗ fehlt"), " ", el("code", null, s.name), " · " + s.purpose
         + (s.updated ? " · geändert am " + new Date(s.updated).toLocaleDateString("de-DE") : ""));
       list.append(li);
     }
@@ -651,14 +654,16 @@ function connectView() {
   const list = el("ul", "plain");
   for (const x of info.steps) {
     const li = el("li");
-    const mark = x.ok ? ["ok", "✓"] : x.ok === null ? ["muted", "?"] : x.pull_request ? ["wait", "…"] : ["bad", "✗"];
+    const mark = x.ok ? ["ok", "✓"] : x.ok === null ? ["muted", "?"] : x.pull_request ? ["wait", "…"] : x.optional ? ["muted", "–"] : ["bad", "✗"];
     li.append(el("span", mark[0], mark[1] + " "), x.title);
     if (x.pull_request) { li.append(" · wartet auf deinen Merge: "); li.append(prLink(x.pull_request)); }
     if (x.ok === null) li.append(" · ließ sich gerade nicht lesen");
     if (x.manual && x.ok === false) { li.append(" · trägst du selbst ein: ", el("code", null, x.command)); }
+    if (x.help && !x.ok) li.append(el("div", "muted", x.help));
     list.append(li);
   }
   state.append(list);
+  if (info.ci && !info.ci.length) state.append(el("div", "help", "Dieses Projekt hat keine CI auf Pull Requests: kein Workflow startet, wenn ein Pull Request geöffnet wird. Die Factory prüft dann nur mit den Checks aus dem Profil, und automatisch gemergt wird nur mit auto_merge_rules.allow_without_ci. Ein Workflow mit on: pull_request, der die Tests startet, schließt die Lücke."));
   if (!info.can_admin) state.append(el("div", "bad", "Dir fehlen in diesem Repo die Rechte eines Besitzers; verbinden kann nur, wer Labels, Einstellungen und Workflows ändern darf."));
   if (info.steps.find(x => x.id === "board").ok) {
     const off = el("button", "linkbtn", "aus dem Board nehmen"); off.type = "button";
@@ -727,7 +732,7 @@ function connectView() {
     const rest = [];
     const waitingPrs = info.steps.filter(x => x.pull_request).map(x => x.pull_request);
     if (waitingPrs.length) rest.push("die offenen Pull Requests mergen (bei zweien zuerst den auf den Ziel-Branch)");
-    if (info.steps.some(x => x.manual && x.ok === false)) rest.push("den Zugang zu Claude als Secret eintragen");
+    if (info.steps.some(x => x.manual && !x.optional && x.ok === false)) rest.push("den Zugang zu Claude als Secret eintragen");
     act.append(el("p", null, rest.length ? "Es bleibt für dich: " + rest.join(", dann ") + ". Danach startet das Label factory:go an einem Issue ein Ticket."
       : "Alles ist da. Das Label factory:go an einem Issue startet ein Ticket."));
     if (waitingPrs.length) { const bar = el("div", "row"); [...new Set(waitingPrs)].forEach(u => { const a = prLink(u); a.className = "btn primary"; bar.append(a); }); act.append(bar); }

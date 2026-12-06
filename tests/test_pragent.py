@@ -301,7 +301,9 @@ def test_review_mode_never_merges(tmp_path):
     host = Host([p])
     ctx = sweep_ctx(tmp_path, host, mode="review")
     pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p))
-    assert pragent.sweep(ctx, []) == {"reviews": [], "merged": [], "held": []} and host.merged == []
+    done = pragent.sweep(ctx, [])
+    assert (done["reviews"], done["merged"], done["held"]) == ([], [], []) and host.merged == []
+    assert [(c["number"], c["state"]) for c in done["open"]] == [(7, "approved")]     # on the board all the same
 
 
 def test_a_factory_pull_request_merged_by_the_agent_ends_its_ticket(tmp_path, monkeypatch):
