@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from . import Final, Harness, Reader, Request
+from .. import sandbox as sandboxes
 
 # Without a sandbox the file tools stay inside the working directories, and only
 # these commands run without a human saying yes.
@@ -28,6 +29,14 @@ def rtk_settings(hook: str) -> str:
     """--settings for one run: RTK's hook before every Bash call (factory/rtk.py)."""
     return json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
         {"type": "command", "command": hook, "timeout": 20}]}]}})
+
+
+def run_settings(req: Request) -> str:
+    """--settings for one run: RTK's hook and the sandbox of its shell commands, in one object. "" when neither."""
+    out = json.loads(rtk_settings(req.rtk_hook)) if req.rtk_hook else {}
+    if req.sandbox:
+        out["sandbox"] = req.sandbox
+    return json.dumps(out) if out else ""
 
 
 def describe(name: str, args: dict, cwd: str) -> str:
@@ -106,6 +115,7 @@ class Stream(Reader):
                 if isinstance(body, list):
                     body = "\n".join(str(part.get("text") or "") for part in body
                                      if isinstance(part, dict) and part.get("type") == "text")
+                self.blocked += sandboxes.blocked(str(body or ""))   # before the text is cut: the note is at its end
                 happened.append({"type": "result", "text": str(body or "")[:1500], "error": bool(block.get("is_error"))})
         return happened
 
@@ -136,6 +146,7 @@ class Claude(Harness):
     package = "@anthropic-ai/claude-code"
     capabilities = frozenset({"budget_cap", "fallback_model", "effort", "tool_allowlist", "plugins", "skill_tool",
                               "slash_commands", "cost", "subscription", "shell_hook", "mcp"})
+    capabilities = capabilities | {"sandbox"}
     auth_env = frozenset({"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"})
     env_keep = frozenset({"CLAUDE_CONFIG_DIR"})
     secrets = {"CLAUDE_CODE_OAUTH_TOKEN": "Zugang der Agents zu Claude (aus `claude setup-token`)"}
@@ -155,8 +166,8 @@ class Claude(Harness):
             cmd += ["--mcp-config", str(req.mcp_config)]
         if s.get("strict_mcp", True):
             cmd += ["--strict-mcp-config"]
-        if req.rtk_hook:
-            cmd += ["--settings", rtk_settings(req.rtk_hook)]
+        if run_settings(req):
+            cmd += ["--settings", run_settings(req)]
         for d in req.dirs:
             cmd += ["--add-dir", str(d)]
         for d in req.plugin_dirs:

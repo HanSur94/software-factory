@@ -444,6 +444,28 @@ python3 -m pytest -q
 - Every ticket has a budget; when it is used up, the ticket stops.
 - Docker is not used. On GitHub every job runs in a fresh virtual machine that is thrown away afterwards; locally the factory runs without a sandbox in a separate worktree.
 
+### A sandbox for the agent's commands
+
+The list `agent_commands` says which programs an agent may start. It does not say what those programs do: a test runner runs any code. On a runner that is not thrown away (a Mac mini, a Unity machine) that code could write anywhere and talk to any host. `agent.sandbox: native` closes that:
+
+```yaml
+agent:
+  sandbox: native                     # none (default) | native
+  sandbox_required: true              # fail the run when this runner cannot build the sandbox
+  sandbox_write: ["~/.npm", "Library"]  # caches and folders besides the worktree; relative: in the worktree
+  network:
+    allow: ["api.example.com", "*.example.org"]   # on top of the default list
+    # defaults: false                 # only the hosts named here
+```
+
+- **Writing** works only in the run's worktree, the ticket's folder, the temporary folder and the folders in `sandbox_write`. Reading is not limited.
+- **The network** goes through a proxy that lets through only hosts on the list. The default list holds the model API, GitHub and the package registries of npm, PyPI, crates.io, Go, RubyGems, Maven, Gradle, NuGet and Unity. Everything else is refused.
+- **What was refused** is in the run's event and on the board, in the step's facts: "Von der Sandbox blockiert: example.org:443". A project that needs the host adds it to `network.allow`.
+
+The agent CLI builds the sandbox with the operating system's own means: Seatbelt on macOS (built in), bubblewrap and socat on Linux (`apt-get install bubblewrap socat`). A runner without them runs the command without a sandbox and the board says "Sandbox: verlangt, aber nicht aktiv"; with `sandbox_required` the run fails instead. Only Claude Code has this sandbox today; a station on another harness says so on the board.
+
+Limits: the sandbox holds the shell commands and everything they start. The CLI's own file tools and MCP servers are not inside; those stay under the CLI's permission rules. Hosts are matched by name, the content of a connection is not inspected. Check a runner once with a real run: `FACTORY_SANDBOX_LIVE=1 python3 -m pytest tests/test_sandbox.py -k live`.
+
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Status

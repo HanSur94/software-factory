@@ -105,16 +105,18 @@ def _model(name: str | None) -> str:
     return f"{parts[0].capitalize()} {'.'.join(parts[1:])}".strip()
 
 
-def _where(runtime: dict | None) -> str:
-    """Where a station ran, in words."""
+def _where(runtime: dict | None, sandbox: dict | None = None) -> str:
+    """Where a station ran, in words. `sandbox` is the run's own record (agent.sandbox: native)."""
     if not runtime:
         return ""
     box = "in einem Container" if runtime.get("container") else "kein Docker"
+    native = (sandbox or {}).get("mode") == "native"
+    boxed = ", Befehle in der Sandbox des Betriebssystems" if native else ""
     if runtime.get("host") == "github-hosted":
-        return f"GitHub-Runner, frische VM ({runtime.get('os', '')}), {box}, Job {runtime.get('job', '')}"
+        return f"GitHub-Runner, frische VM ({runtime.get('os', '')}), {box}, Job {runtime.get('job', '')}{boxed}"
     if runtime.get("host") == "self-hosted":
-        return f"eigener Runner {runtime.get('runner', '')} ({runtime.get('os', '')}), {box}, Job {runtime.get('job', '')}"
-    return f"dieser Rechner ({runtime.get('os', '')}), {box}, ohne Sandbox"
+        return f"eigener Runner {runtime.get('runner', '')} ({runtime.get('os', '')}), {box}, Job {runtime.get('job', '')}{boxed}"
+    return f"dieser Rechner ({runtime.get('os', '')}), {box}{boxed or ', ohne Sandbox'}"
 
 
 def workflow(status: dict, ticket: dict, verdict: dict | None, events: list[dict], files: dict, finished: str | None) -> dict:
@@ -182,8 +184,9 @@ def workflow(status: dict, ticket: dict, verdict: dict | None, events: list[dict
                  "mcp_offered": e.get("mcp_offered") or [], "mcp_used": e.get("mcp_used") or [],
                  "mcp_missing": e.get("mcp_missing") or {},
                  "turns": e.get("turns", 0), "subagents": e.get("subagents", 0),
-                 "tools": e.get("tools") or {}, "where": _where(e.get("runtime")), "runner": (e.get("runtime") or {}).get("runner") or "",
+                 "tools": e.get("tools") or {}, "where": _where(e.get("runtime"), e.get("sandbox")), "runner": (e.get("runtime") or {}).get("runner") or "",
                  "tokens": e.get("tokens") or None, "context_peak": e.get("context_peak") or 0,
+                 "sandbox": e.get("sandbox") or None,   # the sandbox of the run's commands, and what it refused
                  "context_window": e.get("context_window") or 0, "subscription": e.get("subscription") or {},
                  "rtk": e.get("rtk") or None, "ts": e["ts"]}
                 for e in source]

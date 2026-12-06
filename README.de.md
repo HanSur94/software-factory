@@ -439,6 +439,28 @@ python3 -m pytest -q
 - Jedes Ticket hat ein Budget; ist es aufgebraucht, hält das Ticket an.
 - Docker wird nicht benutzt. Auf GitHub läuft jeder Job in einer frischen virtuellen Maschine, die danach verworfen wird; lokal läuft die Factory ohne Sandbox in einem eigenen Worktree.
 
+### Eine Sandbox für die Befehle des Agenten
+
+Die Liste `agent_commands` sagt, welche Programme ein Agent starten darf. Sie sagt nicht, was diese Programme tun: Ein Testläufer führt beliebigen Code aus. Auf einem Runner, der nicht verworfen wird (ein Mac mini, eine Unity-Maschine), könnte dieser Code überall schreiben und mit jedem Host sprechen. `agent.sandbox: native` schließt das:
+
+```yaml
+agent:
+  sandbox: native                     # none (Vorgabe) | native
+  sandbox_required: true              # der Lauf scheitert, wenn dieser Runner die Sandbox nicht bauen kann
+  sandbox_write: ["~/.npm", "Library"]  # Caches und Ordner neben dem Worktree; relativ: im Worktree
+  network:
+    allow: ["api.example.com", "*.example.org"]   # zusätzlich zur Standardliste
+    # defaults: false                 # nur die hier genannten Hosts
+```
+
+- **Schreiben** geht nur im Worktree des Laufs, im Ordner des Tickets, im temporären Ordner und in den Ordnern aus `sandbox_write`. Lesen ist nicht begrenzt.
+- **Das Netz** läuft über einen Proxy, der nur Hosts von der Liste durchlässt. Die Standardliste enthält die Modell-API, GitHub und die Paketquellen von npm, PyPI, crates.io, Go, RubyGems, Maven, Gradle, NuGet und Unity. Alles andere wird abgelehnt.
+- **Was abgelehnt wurde**, steht im Ereignis des Laufs und auf dem Board bei den Fakten des Schritts: „Von der Sandbox blockiert: example.org:443“. Braucht ein Projekt den Host, trägt es ihn in `network.allow` ein.
+
+Die Agenten-CLI baut die Sandbox mit den Mitteln des Betriebssystems: Seatbelt auf macOS (eingebaut), bubblewrap und socat auf Linux (`apt-get install bubblewrap socat`). Ein Runner ohne sie führt den Befehl ohne Sandbox aus, und das Board sagt „Sandbox: verlangt, aber nicht aktiv“; mit `sandbox_required` scheitert der Lauf stattdessen. Diese Sandbox hat heute nur Claude Code; eine Station mit einem anderen Harness sagt das auf dem Board.
+
+Grenzen: Die Sandbox umfasst die Shell-Befehle und alles, was sie starten. Die eigenen Datei-Werkzeuge der CLI und MCP-Server sind nicht darin; für sie gelten weiter die Berechtigungsregeln der CLI. Hosts werden nach Namen geprüft, der Inhalt einer Verbindung nicht. Einen Runner prüft man einmal mit einem echten Lauf: `FACTORY_SANDBOX_LIVE=1 python3 -m pytest tests/test_sandbox.py -k live`.
+
 ## Stand
 
 Umgesetzt sind unbeaufsichtigte Läufe mit Holdout-Richter und der Dark-Modus mit Auto-Merge. Er ist je Projekt einzuschalten und läuft in einem Testprojekt.
