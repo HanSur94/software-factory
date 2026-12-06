@@ -754,6 +754,14 @@
             "additionalProperties": false
           }
         },
+        "compare": {
+          "description": "For a comparison run (factory local --harness NAME): the model each role gets in that harness; default is for a role without a line.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/$defs/model" }
+          }
+        },
         "versions": {
           "description": "Version per harness; agent.version pins the default harness.",
           "type": "object",

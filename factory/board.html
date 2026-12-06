@@ -176,7 +176,7 @@
   .ov-quality table { border-collapse: collapse; width: 100%; font: 12px var(--mono); margin-top: 4px; }
   .ov-quality th { text-align: left; font-weight: 500; color: var(--muted); padding: 4px 10px 4px 0; }
   .ov-quality td { padding: 4px 10px 4px 0; border-top: 1px solid var(--line); color: var(--text-2); white-space: nowrap; }
-  .ov-quality td:first-child { color: var(--text); } .ov-quality .ov-qwrap { overflow-x: auto; }
+  .ov-quality td:first-child { color: var(--text); } .ov-compare th[scope="row"] { color: var(--text); padding-right: 18px; } .ov-compare td { white-space: normal; } .ov-quality .ov-qwrap { overflow-x: auto; }
   .ov-quality .ov-qline { font-size: 12.5px; color: var(--text-2); margin: 0 0 6px; } .ov-quality .ov-qline b { color: var(--text); font-weight: 600; }
   #quality { margin: 0 0 22px; } body[data-view="home"] #quality, body[data-view="missing"] #quality { display: none; }
   .ov-axis { display: flex; justify-content: space-between; font: 12px var(--mono); color: var(--muted); margin-top: 4px; }
@@ -2872,6 +2872,35 @@ function qualityCard(projects, data) {
   return box;
 }
 
+// A ticket that ran in more than one agent CLI (factory/compare.py, `factory local --harness codex`): its runs side
+// by side. Money is shown here whatever board.show_cost says: what a run costs is what the comparison is for.
+function compareCards(data) {
+  return (data.comparisons || []).map(c => {
+    const box = card_("ov-quality ov-compare", `Vergleich: #${c.number} ${c.title}`, null);
+    const wrap = el("div", "ov-qwrap"), t = el("table"), head = el("tr");
+    head.append(el("td"));
+    for (const r of c.runs) { const th = el("th", null, r.harness || "noch kein Lauf"); th.scope = "col"; th.title = r.models.join(", "); head.append(th); }
+    t.append(head);
+    const row = (label, cell) => {
+      const tr = el("tr"), h = el("th", null, label); h.scope = "row"; tr.append(h);
+      for (const r of c.runs) tr.append(el("td", null, cell(r)));
+      t.append(tr);
+    };
+    row("Stand", r => r.step || "–");
+    row("Kosten", r => usd(r.cost));
+    row("Arbeitszeit der Stationen", r => dur(r.work_seconds));
+    row("Tokens Eingabe", r => toks(r.tokens_in));
+    row("Tokens Ausgabe", r => toks(r.tokens_out));
+    row("Werkzeug-Aufrufe", r => num(r.tool_calls));
+    row("Nacharbeits-Runden", r => String(r.reworks));
+    row("Review", r => r.review || "–");
+    row("Richter", r => r.judge || "–");
+    for (const st of c.stations) row(st.title, r => { const s = r.stations[st.id]; return s && [usd(s.cost), dur(s.seconds)].filter(v => v !== "–").join(", ") || "–"; });
+    wrap.append(t); box.append(wrap);
+    return box;
+  });
+}
+
 // On a project's own board the same card, for that project alone, above the table of all tickets.
 function projectQuality(projects) {
   let host = document.getElementById("quality");
@@ -2963,6 +2992,7 @@ function home(projects, all, data) {
   box.append(projectsCard(projects, all));
   const pair2 = el("div", "ov-pair"); pair2.append(throughputCard(data)); const q = quotaCard(data); if (q) pair2.append(q); box.append(pair2);
   const quality = qualityCard(projects, data); if (quality) box.append(quality);
+  for (const c of compareCards(data)) box.append(c);
   box.append(feedCard(projects, data));
 }
 

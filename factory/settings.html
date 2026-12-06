@@ -759,7 +759,7 @@ function connectView() {
     const rest = [];
     const waitingPrs = info.steps.filter(x => x.pull_request).map(x => x.pull_request);
     if (waitingPrs.length) rest.push("die offenen Pull Requests mergen (bei zweien zuerst den auf den Ziel-Branch)");
-    if (info.steps.some(x => x.manual && !x.optional && x.ok === false)) rest.push("den Zugang zu Claude als Secret eintragen");
+    if (info.steps.some(x => x.manual && !x.optional && x.ok === false)) rest.push("den Zugang der Agents als Secret eintragen");
     act.append(el("p", null, rest.length ? "Es bleibt für dich: " + rest.join(", dann ") + ". Danach startet das Label factory:go an einem Issue ein Ticket."
       : "Alles ist da. Das Label factory:go an einem Issue startet ein Ticket."));
     if (waitingPrs.length) { const bar = el("div", "row"); [...new Set(waitingPrs)].forEach(u => { const a = prLink(u); a.className = "btn primary"; bar.append(a); }); act.append(bar); }
