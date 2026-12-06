@@ -197,6 +197,9 @@
         },
         "pr_reviewer": {
           "$ref": "#/$defs/role"
+        },
+        "photographer": {
+          "$ref": "#/$defs/role"
         }
       }
     },
@@ -672,6 +675,19 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "path": {
+            "type": "string",
+            "description": "Folder of the plugin inside the repository, when it is not the top.",
+            "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9_./-]+$"
+          },
+          "commands": {
+            "type": "array",
+            "description": "Scripts of the pack that a run which loads it and may write may start; {dir} is the plugin folder.",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         }
       }
@@ -752,6 +768,10 @@
         },
         "judge_sees": {
           "type": "boolean"
+        },
+        "ask_when_missing": {
+          "type": "boolean",
+          "description": "An interface change without pictures gets the photographer once per ticket."
         }
       }
     },

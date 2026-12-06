@@ -111,7 +111,7 @@
       }
     },
     "evidence": {
-      "description": "The project's capture command: it writes pictures of fixed views into $FACTORY_EVIDENCE_OUT. The factory runs it once on the base (before) and after every green round on the ticket branch (after); same file names make a pair.",
+      "description": "The project's capture command: it writes pictures of fixed views into $FACTORY_EVIDENCE_OUT. The factory runs it once on the base (before) and after every green round on the ticket branch (after); same file names make a pair. ui_paths and view help the factory picture interface changes without a capture command.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -126,6 +126,19 @@
         "before": {
           "type": "boolean",
           "description": "Also capture the base, for before/after pairs (default true)."
+        },
+        "ui_paths": {
+          "type": "array",
+          "description": "Globs of the files users see (web/src/**). An interface change without pictures gets the photographer. Without it: interface file kinds (.css, .tsx, .vue …) and script files in folders like web/, ui/, components/.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "view": {
+          "type": "string",
+          "description": "How to see the project running, for implementer and photographer: the command that starts it and the address to open.",
+          "minLength": 1
         }
       }
     }

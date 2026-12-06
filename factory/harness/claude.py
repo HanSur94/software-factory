@@ -13,12 +13,15 @@ ALWAYS_ALLOWED = ["Agent", "Task", "Skill", "TodoWrite"]
 FILE_TOOLS = ("Read", "Edit", "Write", "MultiEdit", "NotebookEdit")
 
 
-def shell_commands(tools: str, agent_commands: list[str]) -> list[str]:
-    return list(READ_ONLY_COMMANDS) + (list(agent_commands) if tools in ("write", "run") else [])
+def shell_commands(tools: str, agent_commands: list[str], extra_commands: list[str] = ()) -> list[str]:
+    """Project commands only for roles that may run them; the factory's helpers (a screenshot, a skill's search
+    script) for every role that was given them."""
+    return (list(READ_ONLY_COMMANDS) + (list(agent_commands) if tools in ("write", "run") else [])
+            + [c for c in extra_commands if c])
 
 
-def allowed_tools(tools: str, agent_commands: list[str], extra: list[str] = ()) -> list[str]:
-    return list(ALWAYS_ALLOWED) + [f"Bash({c}:*)" for c in [*shell_commands(tools, agent_commands), *extra]]
+def allowed_tools(tools: str, agent_commands: list[str], extra: list[str] = (), extra_commands: list[str] = ()) -> list[str]:
+    return list(ALWAYS_ALLOWED) + [f"Bash({c}:*)" for c in [*shell_commands(tools, agent_commands, extra_commands), *extra]]
 
 
 def rtk_settings(hook: str) -> str:
@@ -160,11 +163,11 @@ class Claude(Harness):
             cmd += ["--permission-mode", "bypassPermissions"]
         else:
             cmd += ["--permission-mode", "acceptEdits", "--allowedTools",
-                    *allowed_tools(req.tools, req.agent_commands, req.rtk_allowed)]
+                    *allowed_tools(req.tools, req.agent_commands, req.rtk_allowed, req.extra_commands)]
         return cmd
 
     def shell_prefixes(self, req: Request) -> list[str]:
-        return shell_commands(req.tools, req.agent_commands)
+        return shell_commands(req.tools, req.agent_commands, req.extra_commands)
 
     def reader(self, cwd: Path | str = "") -> Stream:
         return Stream(cwd)

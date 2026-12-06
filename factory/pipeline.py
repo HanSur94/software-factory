@@ -592,7 +592,9 @@ def _checks_and_review(ctx: Ctx, wt: Path) -> None:
         if failed:
             _rework(ctx, wt, "checks", stations.triage(ctx, wt, failed))
             continue
-        evidence.gather(ctx, wt)   # before the review, so the reviewer sees this round's pictures
+        # Before the review, so the reviewer sees this round's pictures. An interface change without any gets the
+        # photographer once per ticket; what is still missing then is said on the board and in the pull request.
+        evidence.ensure(ctx, wt, evidence.gather(ctx, wt), lambda files: stations.photograph(ctx, wt, files))
         floormap.overlay(ctx, wt)  # where on the project's floor plan this change lies (never stops the ticket)
         mode = ctx.mode("review")
         if mode == "off":

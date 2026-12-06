@@ -172,6 +172,18 @@ Ein Harness ohne Befehls-Freigaben läuft nur auf einem Sandbox-Runner (`FACTORY
 
 Ein neuer Harness ist ein Modul neben `claude.py` und eine Zeile in `factory/harness/__init__.py`.
 
+### Skill-Pakete und Arbeit an Oberflächen
+
+Ein Skill-Paket ist ein Git-Repository, festgelegt auf einen Commit (`plugins.<name>.repo`, `ref`). Eine Station lädt nur die Pakete, deren Skills sie nennt (`roles.<rolle>.skills`, als `paket:skill`), und `roles.<rolle>.skill_when` sagt, wann der Agent einen Skill liest, denn jeder gelesene Skill kostet Kontext.
+
+- **Ein Paket in einem Ordner eines größeren Repositorys:** `path: plugins/frontend-design`. Nur dieser Ordner wird ausgecheckt und geladen.
+- **Ein Paket mit eigenen Skripten:** `commands`, mit `{dir}` für den Ordner des Pakets. Ein Lauf, der das Paket lädt und schreiben darf, darf sie starten; eine Rolle, die nur liest, arbeitet mit den Texten des Skills.
+- **Ein Paket, das ausgeschaltet ist oder sich nicht holen ließ,** fällt weg: Seine Skills werden nicht angeboten, das Ticket läuft ohne sie. `skills_offered` und `skills_used` im Agent-Ereignis und auf dem Board zeigen, was ein Lauf hatte.
+
+Zwei Pakete sind für Tickets, die eine Oberfläche ändern: `ui-ux-pro-max` (Stile, Paletten, Schriftpaare, Regeln für UX und Barrierefreiheit, mit lokalem Suchskript) und `frontend-design` (Gestaltung neuer Ansichten). Der Implementierer liest sie nur, wenn eine Aufgabe ändert, was ein Nutzer sieht, und hält sich zuerst an das Aussehen des Projekts. Das Review liest die Regeln von `ui-ux-pro-max` nur, wenn der Diff die Oberfläche ändert: Ein verletztes Akzeptanzkriterium oder grundlegende Barrierefreiheit (Kontrast, Tastatur, Fokus, reduzierte Bewegung) blockiert, Geschmack ist ein kleiner Befund. Beide Pakete lassen sich auf der Einstellungsseite je Projekt ausschalten.
+
+Eine Änderung an der Oberfläche braucht Bilder. Der Implementierer bekommt einen Screenshot-Helfer (`factory/shot.py`, braucht Playwright oder ein Chrome auf dem Runner). Ändert eine Runde Dateien der Oberfläche und kam kein Bild, startet die Station Fotograf einmal je Ticket die App und macht welche (`evidence.ask_when_missing`). Kommt auch dann keins, sagen es Board und Pull Request. Ein Projekt hilft mit zwei Zeilen im Profil: `evidence.ui_paths` (Globs der Dateien, die Nutzer sehen; ohne sie entscheiden Dateiart und Ordner wie `web/` oder `components/`) und `evidence.view` (der Befehl, der die App startet, und die Adresse zum Öffnen).
+
 ## Dark-Modus
 
 Ein Projekt wird dark, indem sein Profil die Prüfstationen zu Toren macht und den Auto-Merge einschaltet:

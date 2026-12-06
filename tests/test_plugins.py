@@ -77,13 +77,12 @@ def test_a_fetch_that_fails_once_does_not_stop_the_run(pack, monkeypatch):
     assert pack.waits == [2.0] and (pack.dest / "SKILL.md").read_text() == "three\n"
 
 
-def test_a_clone_that_keeps_failing_stops_with_the_pack_the_repo_and_the_commit(pack, monkeypatch):
+def test_a_clone_that_keeps_failing_leaves_the_pack_out_and_names_pack_repo_and_commit(pack, monkeypatch, capsys):
     calls = failing(monkeypatch, 10 ** 6)
-    with pytest.raises(plugins.PluginError) as stop:
-        plugins.fetch(pack.cfg(), pack.work)
-    message = str(stop.value)
-    assert "Plugin pack" in message and "acme/pack" in message and pack.refs[1][:12] in message
-    assert "Could not resolve host" in message and "3 Versuchen" in message
+    assert plugins.fetch(pack.cfg(), pack.work) == []       # integration of #36 and #38: tried again, then left out
+    message = capsys.readouterr().out.strip().splitlines()[-1]
+    assert "plugin pack not fetched" in message and "acme/pack" in message and pack.refs[1][:12] in message
+    assert "Could not resolve host" in message and "3 tries" in message
     assert calls.count("clone") == 3 and pack.waits == [2.0, 6.0] and not pack.dest.exists()
 
 
@@ -98,9 +97,10 @@ def test_a_pack_that_is_switched_off_is_not_fetched(pack):
     assert plugins.fetch(pack.cfg(enabled=False), pack.work) == [] and not pack.dest.exists()
 
 
-def test_the_command_ends_with_what_broke_not_with_a_traceback(pack, monkeypatch, tmp_path):
+def test_the_command_says_what_broke_and_goes_on(pack, monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(cli, "load_config", lambda: pack.cfg())
     monkeypatch.setattr(cli, "workdir", lambda repo: pack.work)
     failing(monkeypatch, 10 ** 6)
-    with pytest.raises(SystemExit, match="Plugin pack .acme/pack @ "):
-        cli.main(["fetch-plugins", "--repo", str(tmp_path)])
+    assert cli.main(["fetch-plugins", "--repo", str(tmp_path)]) == 0
+    said = capsys.readouterr().out
+    assert "plugin pack not fetched" in said and "acme/pack @ " in said and "[factory] plugins: none" in said

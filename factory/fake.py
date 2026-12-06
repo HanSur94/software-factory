@@ -30,6 +30,8 @@ def run(role: str, values: dict, cwd: Path, out: Path | None) -> None:
         marker = Path(cwd) / "FACTORY_DRYRUN.md"
         previous = marker.read_text() if marker.exists() else "# Dry run\n"
         marker.write_text(previous + f"\n- pass {previous.count(chr(10) + '- pass') + 1}\n")
+    elif role == "photographer":
+        out.write_text("Dry run: no pictures taken.\n")
     elif role == "checks":
         out.write_text("Dry run: no triage.\n")
     elif role in ("reviewer", "pr_reviewer"):
