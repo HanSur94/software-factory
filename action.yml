@@ -13,6 +13,7 @@ inputs:
 outputs:
   status: { description: Outcome of the stage, value: "${{ steps.run.outputs.status }}" }
   branch: { description: Ticket branch, value: "${{ steps.run.outputs.branch }}" }
+  wave: { description: Tasks of a wave to run one job each for as a JSON list, value: "${{ steps.run.outputs.wave }}" }
   work_runner: { description: runs-on of the work job as JSON, value: "${{ steps.run.outputs.work_runner }}" }
   work_sandboxed: { description: 1 on throwaway runners, value: "${{ steps.run.outputs.work_sandboxed }}" }
   judge_runner: { description: runs-on of the judge job as JSON, value: "${{ steps.run.outputs.judge_runner }}" }

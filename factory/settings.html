@@ -180,6 +180,8 @@ function sections() {
     { path: ["pipeline", "modes", "review"], label: "Review", type: "select", options: MODE },
     { path: ["pipeline", "modes", "judge"], label: "Richter", type: "select", options: MODE },
     { path: ["pipeline", "parallel_tasks"], label: "Arbeiter gleichzeitig je Ticket", type: "number", min: 1, max: 8, step: 1, help: "Unabhängige Tasks laufen gleichzeitig, jeder in einem eigenen Ordner. 1: alle nacheinander." },
+    { path: ["pipeline", "distributed_workers"], label: "Arbeiter auf mehrere Runner verteilen", type: "select", options: ONOFF, help: "An: Eine Welle läuft als ein Job je Task, jeder auf einem eigenen Runner, sobald mindestens zwei Runner frei sein können. Aus: alle Arbeiter im selben Job." },
+    { path: ["pipeline", "worker_runners"], label: "Eigene Runner für Arbeiter-Jobs", type: "number", min: 0, max: 64, step: 1, help: "Nur für eigene Runner, wenn die Factory deren Liste nicht lesen darf. 0: unbekannt, die Welle läuft im Arbeits-Job." },
     { path: ["pipeline", "split_tickets"], label: "Große Tickets in Teil-Tickets aufteilen", type: "select", options: ONOFF, help: "An: Schätzt der Planer mehr Zeilen als die Grenze darunter, wird jeder Task ein eigenes Ticket mit eigenem Pull Request; Teile mit Abhängigkeiten warten, bis ihre Vorgänger gemergt sind. Aus: Das Ticket wird als ein Pull Request gebaut, wie groß es auch ist." },
     { path: ["pipeline", "split_above_lines"], label: "… ab geschätzt mehr als … geänderten Zeilen", type: "number", min: 1, step: 50 },
     { path: ["pipeline", "max_plan_rounds"], label: "Planungsrunden höchstens", type: "number", min: 1, step: 1 },

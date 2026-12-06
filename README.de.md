@@ -93,10 +93,15 @@ Sind die Arbeiter einer Welle fertig, setzt das Skript ihre Commits nacheinander
 
 Parallele Arbeiter verkürzen den Durchlauf. Kosten sparen sie nicht, und das Abo-Kontingent verbrauchen sie schneller.
 
-Auf GitHub sind das vier Jobs mit unterschiedlichen Rechten (`.github/workflows/run-ticket.yml`):
+**Auf mehreren Runnern.** Alle Arbeiter einer Welle laufen in einem Job auf einem Rechner; dessen Kerne, Arbeitsspeicher oder eine Unity-Lizenz begrenzen, wie breit eine Welle sein kann. Mit `pipeline.distributed_workers: true` gibt der Arbeits-Job die Welle stattdessen ab: Der Workflow startet einen Job je Task, jeden auf einem eigenen Runner. Ein Arbeiter-Job checkt den Ticket-Branch aus, wie er steht, arbeitet seinen Task ab und pusht seinen Commit auf einen eigenen Branch (`<Ticket-Branch>--<Task>`). Ein letzter Job setzt die Commits in der Reihenfolge des Plans auf den Ticket-Branch, wie eine lokale Welle es tut, und startet den Lauf, der mit dem Ticket weitermacht. Ein Commit, der nicht passt, oder ein Task, dessen Job sich nie gemeldet hat, läuft in diesem nächsten Lauf noch einmal, im Ordner des Tickets. Fällt ein Arbeiter aus, hält das Ticket an und behält, was die anderen fertig haben. Das Board zeigt zu jedem Lauf, auf welchem Runner er war.
+
+Eine Welle wird nur abgegeben, wenn mindestens zwei Runner die Jobs nehmen können. Bei GitHubs Runnern ist das immer so. Bei eigenen Runnern liest die Factory die Liste der Runner; das Token eines Jobs darf sie nicht lesen, dann sagt `pipeline.worker_runners`, wie viele es sind (0, die Vorgabe, heißt unbekannt: Die Welle läuft wie bisher im Arbeits-Job). Jede abgegebene Welle kostet einen weiteren Lauf des Workflows, und ihre Jobs warten auf freie Runner wie jeder andere Job.
+
+Auf GitHub sind das vier Jobs mit unterschiedlichen Rechten (`.github/workflows/run-ticket.yml`), und zwei weitere, wenn eine Welle abgegeben wird:
 
 - `route` liest das Projektprofil und wählt die Runner
 - `work` läuft von Eingang bis Review und pusht den Ticket-Branch
+- `workers` arbeitet je Job einen Task einer Welle ab, `combine` führt ihre Commits zusammen (nur mit `pipeline.distributed_workers`)
 - `judge` ist der einzige Job, der das Szenarien-Repo sieht; nur `verdict.json` verlässt ihn
 - `deliver` öffnet den Pull Request oder startet die nächste Runde
 

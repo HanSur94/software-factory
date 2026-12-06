@@ -10,6 +10,7 @@ import unicodedata
 from pathlib import Path
 
 from . import checks, contracts, events, evidence, floormap, gitops, orchestrator, split, stations, warm, workers
+from . import distributed
 from .context import Ctx
 from .deliver import JUDGE_UNSATISFIED
 from .stations import BudgetExceeded, StationError
@@ -314,6 +315,10 @@ def work(ctx: Ctx) -> str:
         return outcome
     except Aborted:
         return _abort(ctx)
+    except distributed.Wave:   # the workflow starts one job per task; the job after them starts the run that goes on
+        st["current"] = "implementer"
+        ctx.save("wave handed out to worker jobs")
+        return "wave"
     except HandOver:
         st["current"] = None
         ctx.emit("pipeline", "pipeline", outcome="handover",
@@ -333,6 +338,21 @@ def work(ctx: Ctx) -> str:
     except Exception:
         _stop(ctx, "unerwarteter Fehler im Steuerskript:\n```\n" + traceback.format_exc()[-1500:] + "\n```")
         raise
+
+
+def combine(ctx: Ctx) -> str:
+    """The job after the worker jobs of a wave: put their commits on the ticket branch, then start the run that
+    goes on with the ticket. Returns continued, failed, or nothing when no wave is out."""
+    if not (ctx.status.get("wave") or {}).get("tasks"):
+        return "nothing"
+    try:
+        wt = ensure_worktree(ctx, ctx.host.issue()["title"])
+        distributed.collect(ctx, wt)
+        ctx.save("wave collected")
+    except (Stop, StationError, BudgetExceeded, contracts.ContractError, gitops.GitError) as exc:
+        return _stop(ctx, str(exc))
+    ctx.host.dispatch(dry_run=bool(ctx.status.get("dry_run")))
+    return "continued"
 
 
 def _stop(ctx: Ctx, reason: str) -> str:
@@ -412,6 +432,8 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
 
         elif phase == "implement":
             tasks = stations.load_plan(ctx)["tasks"]
+            if st.get("wave"):   # a wave that ran on other runners (factory/distributed.py)
+                distributed.finish(ctx, wt)
             workers.clean_up(ctx, tasks)   # folders of a run that was cut off
             while True:
                 # Tasks that do not depend on each other and touch different files form a wave. Only as many run at
@@ -437,6 +459,8 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
                     _commit(ctx, wt, f"{task['id']}: {task['title']}")
                     st["done_tasks"].append(task["id"])
                 else:
+                    if distributed.wanted(ctx):
+                        distributed.hand_out(ctx, wt, wave)   # ends this run
                     workers.run_wave(ctx, wt, wave)
                     _keep_work(ctx, wt)
             st["phase"] = "checks"
