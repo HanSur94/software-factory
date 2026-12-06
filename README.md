@@ -19,7 +19,7 @@ A GitHub issue with the label `factory:go` becomes a reviewed pull request here:
 
 <p align="center"><b><a href="https://hansur94.github.io/software-factory/?lang=en">Project page</a></b> · <a href="#quick-start">Quick start</a> · <a href="#board">Board</a> · <a href="CONTRIBUTING.md">Contributing</a> · <a href="README.de.md">Deutsch</a></p>
 
-> **Language:** The board, the settings page and the comments the factory writes on issues are in German. The machine page has a language switch for German and English; the other pages follow. The station prompts are in English. This README names the German labels where you need them to find a button. `CONTRIBUTING.md` and `SECURITY.md` are in German too.
+> **Language:** What the factory writes on issues and pull requests is in German or English: set `ui.language: en` (the default is `de`). The machine page has a language switch for German and English. The board and the settings page are still in German only, so this README names the German labels where you need them to find a button. The station prompts are in English.
 
 ## One real ticket
 
@@ -530,7 +530,7 @@ Still open:
 - An automatic merge by the job token triggers no further workflows and is not counted as a human verdict.
 - The judge plays scenarios through the command line. For games (measurements, sliced screenshots) there is no implementation yet.
 - Pull requests opened by the job token trigger no other workflows. A project with required checks on pull requests needs its own token for that.
-- The board, the settings page and the factory's comments on issues are in German only. The machine page speaks German and English; its texts are in `factory/i18n/`, one file per language.
+- The board and the settings page are in German only. The machine page speaks German and English (switch at the top right), and so does everything the factory writes on issues and pull requests (`ui.language: de | en`, per project in its overrides). Commands people type (`/approve`) and label names are the same in both. The texts are in `factory/i18n/`, one file per language. What an agent writes (questions, findings, the plan's summary) is in the language of the issue.
 
 ## License
 

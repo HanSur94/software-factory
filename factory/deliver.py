@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import contracts, events, evidence, floormap, projectci, prreview, split, summary
 from .context import Ctx
-from . import aftermerge, mergelock
+from . import aftermerge, i18n, mergelock
 
 MODES = {"advisory": "beratend", "gate": "Tor", "off": "aus"}
 
@@ -31,40 +31,40 @@ def _pr_body(ctx: Ctx, verdict: dict | None) -> str:
     rows = summary.proof_rows(ctx, verdict, review, evs)
 
     parts = [
-        f"Closes #{ctx.ticket}", "", f"**Auftrag:** {ticket['mandate']}", "", "**Abnahmekriterien**",
+        f"Closes #{ctx.ticket}", "", ctx.t("gh.pr.mandate", text=ticket["mandate"]), "", ctx.t("gh.pr.acceptance"),
         *[f"- {a}" for a in ticket["acceptance"]], "",
-        f"**Plan** ({len(plan['tasks'])} Tasks): {plan['summary']}",
-        *[f"- {t['id']} {t['title']}" for t in plan["tasks"]], "", "**Prüfungen**", "", *rows,
+        ctx.t("gh.pr.plan", n=len(plan["tasks"]), summary=plan["summary"]),
+        *[f"- {t['id']} {t['title']}" for t in plan["tasks"]], "", ctx.t("gh.pr.checks"), "", *rows,
     ]
 
     def findings(title: str, items: list[str]) -> None:
         if items:
             parts.extend(["", f"**{title}**", *[f"- {i}" for i in items]])
 
-    findings("Annahmen, bitte prüfen", assumptions(ticket, plan))
+    findings(ctx.t("gh.pr.assumptions"), assumptions(ticket, plan))
 
     if review:
-        findings("Review: blockierende Punkte", [
+        findings(ctx.t("gh.pr.review.blocking"), [
             f"`{f['file']}`{':' + str(f['line']) if f.get('line') else ''} {f['text']}" if f.get("file") else f["text"]
             for f in review["blocking"]])
-        findings("Review: unkritische Punkte", [f["text"] for f in review["minor"]])
+        findings(ctx.t("gh.pr.review.minor"), [f["text"] for f in review["minor"]])
     if verdict:
-        findings("Richter: Fehlerbilder", [f["symptom"] for f in verdict["failures"]])
-    findings("Hinweise", ctx.status["notes"])
+        findings(ctx.t("gh.pr.judge.failures"), [f["symptom"] for f in verdict["failures"]])
+    findings(ctx.t("gh.pr.notes"), ctx.status["notes"])
 
     parts += evidence.pr_section(ctx)
-    plan_of_floor = floormap.section(ctx.run_dir)
+    plan_of_floor = floormap.section(ctx.run_dir, lang=ctx.lang)
     if plan_of_floor:
         parts += [""] + plan_of_floor
     runs = [e for e in evs if e["kind"] == "agent"]
-    parts += ["", f"Kosten: {ctx.status['spent_usd']:.2f} $ in {len(runs)} Agent-Läufen, Runde {ctx.status['round']}.",
-              "", "Erstellt von der Software Factory. Bitte prüfen und von Hand mergen."]
+    parts += ["", ctx.t("gh.pr.cost", usd=f"{ctx.status['spent_usd']:.2f}", runs=len(runs), round=ctx.status["round"]),
+              "", ctx.t("gh.pr.footer")]
     return "\n".join(parts)
 
 
 # Why a ticket stops when a judge in gate mode is still unsatisfied after the last round. A restart reads it
 # (pipeline._resume): only this stop means "one more round of rework with the judge's findings".
-JUDGE_UNSATISFIED = "Richter nach der letzten Runde nicht zufrieden"
+JUDGE_UNSATISFIED = i18n.every("gh.stop.judge_unsatisfied")   # in every language: a ticket keeps the one it stopped in
 
 
 def deliver(ctx: Ctx, verdict: dict | None) -> str:
@@ -87,9 +87,8 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
     gate = ctx.mode("judge") == "gate"
     if gate and (verdict is None or verdict["passed"] is None):
         # A gate that did not judge must not wave the change through.
-        st["stopped"] = "Richter ist ein Tor, hat aber kein Urteil abgegeben"
-        host.comment("**Factory angehalten:** Der Richter ist als Tor eingestellt, hat aber kein Urteil abgegeben "
-                     f"({(verdict or {}).get('notes') or 'der Richter-Job ist nicht durchgelaufen'}).")
+        st["stopped"] = ctx.t("gh.stop.no_verdict")
+        host.comment(ctx.t("gh.judge.no_verdict", why=(verdict or {}).get("notes") or ctx.t("gh.judge.no_run")))
         host.labels(add=[L("needs_human")], remove=[L("running")])
         ctx.save("stopped: no verdict")
         return "failed"
@@ -99,16 +98,13 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
         if st["round"] < ctx.cfg["pipeline"]["max_judge_rounds"]:
             st["round"] += 1
             st["phase"], st["rework_rounds"] = "rework_judge", 0
-            host.comment(f"**Der Richter hat den Stand zurückgeschickt** ({verdict['scenarios_passed']} von "
-                         f"{verdict['scenarios_total']} Szenarien). Runde {st['round']} startet.\n\n{symptoms}")
+            host.comment(ctx.t("gh.judge.sent_back", passed=verdict["scenarios_passed"], total=verdict["scenarios_total"],
+                               round=st["round"], symptoms=symptoms))
             ctx.save("judge sent the ticket back")
             host.dispatch()
             return "rework"
-        st["stopped"] = JUDGE_UNSATISFIED
-        st["stopped_at"] = host.comment(
-            f"**Factory angehalten:** Der Richter ist nach Runde {st['round']} nicht zufrieden.\n\n{symptoms}\n\n"
-            f"Das Label `{L('go')}` startet eine weitere Runde; ein Kommentar von dir davor geht als Hinweis an den "
-            "Implementierer.")
+        st["stopped"] = ctx.t("gh.stop.judge_unsatisfied")
+        st["stopped_at"] = host.comment(ctx.t("gh.judge.unsatisfied", round=st["round"], symptoms=symptoms, go=L("go")))
         host.labels(add=[L("needs_human")], remove=[L("running")])
         ctx.save("stopped after the judge")
         return "failed"
@@ -120,9 +116,8 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
         st["round"] += 1
         st["phase"], st["rework_rounds"] = "rework_judge", 0
         symptoms = "\n".join(f"- {f['symptom']}" for f in verdict["failures"])
-        host.comment(f"**Der Richter ist nicht zufrieden** ({verdict['scenarios_passed']} von {verdict['scenarios_total']} "
-                     f"Szenarien). Die Factory bessert automatisch nach (Runde {st['judge_auto_rounds']} von {auto}); "
-                     f"danach kommt der Pull Request so oder so.\n\n{symptoms}")
+        host.comment(ctx.t("gh.judge.advisory", passed=verdict["scenarios_passed"], total=verdict["scenarios_total"],
+                           round=st["judge_auto_rounds"], rounds=auto, symptoms=symptoms))
         ctx.save("advisory judge sent the ticket back")
         host.dispatch()
         return "rework"
@@ -148,12 +143,11 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
             # merging into the same base, the merge queue has it, or automatic merges are paused
             waiting = outcome == "waiting"
         _hold(ctx, reasons, waiting)
-        held = "\n\nNicht automatisch gemergt, weil:\n" + "\n".join(f"- {r}" for r in reasons)
+        held = ctx.t("gh.ready.held", reasons="\n".join(f"- {r}" for r in reasons))
         if waiting:
-            held += ("\n\nSobald GitHub den Merge zulässt (Checks grün, Branch auf dem Stand der Basis), merged die "
-                     "Factory selbst.")
+            held += ctx.t("gh.ready.waiting")
 
-    host.comment(f"**Bereit zur Prüfung:** {url}{held}\n\nVerbraucht: {st['spent_usd']:.2f} $.")
+    host.comment(ctx.t("gh.ready", url=url, held=held, usd=f"{st['spent_usd']:.2f}"))
     host.labels(add=[L("review")], remove=[L("running")])
     ctx.emit("pipeline", "pipeline", outcome="delivered", detail=url)
     ctx.save("delivered")
@@ -203,13 +197,12 @@ def _merge(ctx: Ctx, url: str, verdict: dict | None) -> list[str]:
     method = (ctx.cfg["delivery"].get("auto_merge_rules") or {}).get("method", "squash")
     error = host.merge_pr(url, st["branch"], method)
     if error is not None:
-        return [f"der Merge wurde abgelehnt: {error}"]
+        return [ctx.t("gh.hold.merge_refused", error=error)]
     st["phase"] = "merged"
-    judged = (f"Richter ({verdict['scenarios_passed']} von {verdict['scenarios_total']} Szenarien)"
-              if verdict and verdict.get("passed") else "die CI des Projekts")
+    judged = (ctx.t("gh.merged.judge", passed=verdict["scenarios_passed"], total=verdict["scenarios_total"])
+              if verdict and verdict.get("passed") else ctx.t("gh.merged.ci"))
     if not summary.post(ctx, "factory"):   # the closing report says it all; without it, the short line
-        host.comment(f"**Automatisch gemergt:** {url}\n\nChecks, Review und {judged} haben bestanden. "
-                     f"Verbraucht: {st['spent_usd']:.2f} $.")
+        host.comment(ctx.t("gh.merged", url=url, judged=judged, usd=f"{st['spent_usd']:.2f}"))
     host.labels(add=[L("done")], remove=[L("running"), L("review")])
     host.close_issue()  # the closing keyword in the pull request is not honoured for a merge by the job token
     split.release(ctx, host.issue()["body"])
@@ -277,7 +270,7 @@ def _merge_now(ctx: Ctx, url: str, verdict: dict | None, ticket: dict) -> tuple[
             # finds the pull request in conflict.
             if base_conflict(ctx, conflict.base) == "rework":
                 return "rework", []
-            return "held", ["der Basis-Branch hat sich geändert und lässt sich nicht ohne Konflikt einarbeiten"]
+            return "held", [ctx.t("gh.hold.base_conflict")]
         except Rejudge as again:
             return "rejudge", [_rejudge(ctx, str(again))]
         if reasons:
@@ -300,7 +293,7 @@ def _merge_in_turn(ctx: Ctx, url: str, verdict: dict | None) -> list[str]:
     if pause:
         return [pause]
     if st.get("merge_queued"):
-        return [QUEUED]
+        return [ctx.t("gh.hold.queued")]
     queued = _enqueue(ctx, url)
     if queued is not None:
         return [queued]
@@ -312,14 +305,13 @@ def _merge_in_turn(ctx: Ctx, url: str, verdict: dict | None) -> list[str]:
         if lock.held and getattr(host, "behind_base", lambda u: 0)(url):
             pr = host.pull_request(url) or {}
             if pr.get("head") and update_base(ctx, pr["head"]) == "refused":
-                return [f"der Branch liegt hinter {base} und ließ sich nicht auf dessen Stand bringen"]
-            return [f"der Branch lag hinter {base}: GitHub arbeitet den neuen Stand ein, die Checks laufen neu"]
+                return [ctx.t("gh.hold.behind_refused", base=base)]
+            return [ctx.t("gh.hold.behind_updating", base=base)]
         return _merge(ctx, url, verdict)
     finally:
         mergelock.release(ctx, lock)
 
 
-QUEUED = "in GitHubs Merge-Queue: GitHub testet den Stand auf der Basis und merged dann selbst"
 
 
 def _enqueue(ctx: Ctx, url: str) -> str | None:
@@ -338,10 +330,10 @@ def _enqueue(ctx: Ctx, url: str) -> str | None:
         print(f"[factory] merge queue not asked: {str(exc)[:200]}", flush=True)
         return None
     if error:
-        return f"die Merge-Queue von {base} hat den Pull Request nicht angenommen: {error}"
+        return ctx.t("gh.hold.queue_refused", base=base, error=error)
     st["merge_queued"] = events.now()
     ctx.emit("pipeline", "pipeline", outcome="merge_queued", detail=url)
-    return QUEUED
+    return ctx.t("gh.hold.queued")
 
 
 def queue_merged(ctx: Ctx) -> None:
@@ -365,9 +357,8 @@ def _rejudge(ctx: Ctx, files: str) -> str:
     st, host = ctx.status, ctx.host
     st["rejudge_rounds"] = st.get("rejudge_rounds", 0) + 1
     st["phase"] = "judge"
-    why = f"die eingearbeitete Basis hat Dateien dieses Tickets geändert ({files})"
-    host.comment(f"**Der Richter prüft noch einmal:** Vor dem Merge wurde `{st.get('base_branch')}` eingearbeitet, und "
-                 f"{why}. Der Richter hat den Stand davor geprüft, also urteilt er jetzt über den neuen.")
+    why = ctx.t("gh.rejudge.why", files=files)
+    host.comment(ctx.t("gh.rejudge", base=st.get("base_branch"), why=why))
     ctx.emit("pipeline", "pipeline", outcome="rejudge", detail=why[:300])
     ctx.save("judge again after the base was brought in")
     host.dispatch()
@@ -383,33 +374,30 @@ def merge_blockers(ctx: Ctx, verdict: dict | None, ticket: dict) -> list[str]:
     rules = ctx.cfg["delivery"].get("auto_merge_rules") or {}
     reasons = []
     if not getattr(ctx.host, "can_merge", False):
-        reasons.append("dieser Lauf hat keinen Code-Host, auf dem gemergt werden kann")
+        reasons.append(ctx.t("gh.hold.no_host"))
     if ctx.status.get("dry_run"):
-        reasons.append("es war ein Trockenlauf: kein Modell hat an der Änderung gearbeitet")
+        reasons.append(ctx.t("gh.hold.dry_run"))
     if verdict is not None and verdict["passed"] is False:
-        reasons.append("der Richter hat nicht bestanden")
+        reasons.append(ctx.t("gh.hold.judge_failed"))
     elif (verdict is None or verdict["passed"] is None) and rules.get("require_judge", True):
-        reasons.append("der Richter hat nicht geurteilt")
+        reasons.append(ctx.t("gh.hold.judge_silent"))
     elif verdict is not None and verdict["passed"] and verdict["scenarios_total"] < rules.get("min_scenarios", 1):
-        reasons.append(f"der Richter hatte nur {verdict['scenarios_total']} Szenarien, verlangt sind mindestens "
-                       f"{rules.get('min_scenarios', 1)}")
+        reasons.append(ctx.t("gh.hold.few_scenarios", total=verdict["scenarios_total"], min=rules.get("min_scenarios", 1)))
     review_file = ctx.run_dir / "review.md"
     review = contracts.read_frontmatter(review_file, "review")[0] if review_file.exists() else None
     if review is None or review["verdict"] != "approve":
-        reasons.append("das Review hat nicht freigegeben")
+        reasons.append(ctx.t("gh.hold.review"))
     if assumptions(ticket, _plan(ctx)) and not rules.get("allow_assumptions", False):
-        reasons.append("die Factory hat Annahmen getroffen, die ein Mensch prüfen soll")
+        reasons.append(ctx.t("gh.hold.assumptions"))
     if ctx.status.get("project_ci") == "none" and not rules.get("allow_without_ci", False):
-        reasons.append("das Projekt hat keine CI auf Pull Requests: geprüft haben nur die Checks der Factory "
-                       "(auto_merge_rules.allow_without_ci erlaubt den Merge trotzdem)")
+        reasons.append(ctx.t("gh.hold.no_ci"))
     if ticket.get("sensitive") and not rules.get("allow_sensitive", False):
-        reasons.append("das Ticket ist als sensibel markiert")
+        reasons.append(ctx.t("gh.hold.sensitive"))
     limit, lines = rules.get("max_changed_lines"), ctx.status.get("changed_lines")
     if limit and (lines is None or lines > limit):
-        reasons.append(f"die Änderung umfasst {lines if lines is not None else 'unbekannt viele'} Zeilen, "
-                       f"automatisch gemergt wird bis {limit}")
+        reasons.append(ctx.t("gh.hold.size", lines=lines if lines is not None else ctx.t("gh.hold.size.unknown"), limit=limit))
     if any(e["kind"] == "guard" and str(e.get("detail", "")).startswith("protected paths") for e in events.read(ctx.run_dir)):
-        reasons.append("die Änderung hat geschützte Pfade angefasst")
+        reasons.append(ctx.t("gh.hold.protected"))
     return reasons
 
 
@@ -439,14 +427,14 @@ def _freshen(ctx: Ctx, title: str, verdict: dict | None = None) -> list[str]:
     st["base_sha"] = gitops.git(wt, "merge-base", "HEAD", base, check=False) or st["base_sha"]
     failed = [r.name for r in checks.run_all(ctx, wt) if not r.ok]
     if failed:
-        return ["nach dem Einarbeiten des Basis-Branches schlagen Checks fehl: " + ", ".join(failed)]
+        return [ctx.t("gh.hold.checks_after_base", checks=", ".join(failed))]
     ctx.host.push(wt, st["branch"])
     shared = sorted(mine & theirs)
     if shared and verdict and verdict.get("passed") and ctx.cfg["delivery"].get("rejudge_after_base", True) \
             and st.get("rejudge_rounds", 0) < REJUDGE_ROUNDS:
         # The judge's scenarios passed on code the base has since changed: one more verdict before the merge.
-        raise Rejudge(", ".join(shared[:5]) + (f" und {len(shared) - 5} weitere" if len(shared) > 5 else ""))
-    ctx.note("Vor dem Merge wurde der Basis-Branch eingearbeitet; der Richter hat den Stand davor geprüft.")
+        raise Rejudge(", ".join(shared[:5]) + (ctx.t("gh.rejudge.more", n=len(shared) - 5) if len(shared) > 5 else ""))
+    ctx.note(ctx.t("gh.base.before_merge"))
     return []
 
 
@@ -488,16 +476,12 @@ def ci_result(ctx: Ctx, workflow: str, conclusion: str, run_id: str, sha: str) -
     st["phase"], st["rework_rounds"] = "rework_ci", 0
     limit = ctx.cfg["pipeline"].get("max_ci_rounds", 3)
     if st["ci_rounds"] > limit:
-        st["stopped"] = f"Die CI des Projekts ist nach {limit} Nacharbeitsrunden weiter rot ({workflow})"
-        st["stopped_at"] = host.comment(
-            f"**Factory angehalten:** Die CI `{workflow}` ist auch nach {limit} Nacharbeitsrunden rot: {url}\n\n"
-            f"Das Label `{L('go')}` (oder „Neu starten“ auf dem Board) startet eine weitere Runde; ein Kommentar "
-            "von dir davor geht als Hinweis an den Implementierer.")
+        st["stopped"] = ctx.t("gh.stop.ci_red", limit=limit, workflow=workflow)
+        st["stopped_at"] = host.comment(ctx.t("gh.ci.stopped", workflow=workflow, limit=limit, url=url, go=L("go")))
         host.labels(add=[L("needs_human")], remove=[L("review"), L("running")])
         ctx.save("stopped: CI stays red")
         return "stopped"
-    host.comment(f"**Die CI ist rot** (`{workflow}`): {url}\n\nDas Ticket geht zur Nacharbeit zurück "
-                 f"(Runde {st['ci_rounds']} von {limit}).")
+    host.comment(ctx.t("gh.ci.red", workflow=workflow, url=url, round=st["ci_rounds"], limit=limit))
     host.labels(add=[L("running")], remove=[L("review")])
     ctx.save("CI sent the ticket back")
     host.dispatch()
@@ -523,19 +507,14 @@ def base_conflict(ctx: Ctx, base_sha: str) -> str:
         st["conflict_base"] = base_sha
         if not st.get("conflict_given_up"):   # said once; a base that moves on again does not repeat it
             st["conflict_given_up"] = True
-            host.comment(f"**Merge-Konflikt mit `{base}`:** Die Factory hat schon {limit} Konflikte mit `{base}` "
-                         "selbst aufgelöst, und der Pull Request ist wieder nicht mergebar. Er bleibt jetzt für dich: "
-                         "bitte den Konflikt von Hand lösen oder die Änderung kleiner schneiden.")
-            _hold(ctx, [f"Merge-Konflikt mit {base} nach {limit} Runden"], waiting=False)
+            host.comment(ctx.t("gh.conflict.given_up", base=base, limit=limit))
+            _hold(ctx, [ctx.t("gh.hold.conflict_limit", base=base, limit=limit)], waiting=False)
         ctx.save("merge conflict left for the owner")
         return "limit"
     st["conflict_base"], st["conflict_rounds"] = base_sha, st.get("conflict_rounds", 0) + 1
     st["phase"], st["rework_rounds"] = "rework_base", 0
     why = f"Merge-Konflikt mit {base} ({base_sha[:7]}): die Factory arbeitet den neuen Stand ein"
-    host.comment(f"**Orchestrator:** Der Pull Request {st.get('pr') or ''} hat einen Merge-Konflikt mit `{base}`. "
-                 f"Die Factory arbeitet den neuen Stand von `{base}` ({base_sha[:7]}) selbst ein, löst den Konflikt "
-                 "und prüft die Änderung danach wieder mit Checks, Review und Richter. Danach wartet der Pull Request "
-                 "wieder auf deinen Merge.")
+    host.comment(ctx.t("gh.conflict.taking_in", pr=st.get("pr") or "", base=base, sha=base_sha[:7]))
     host.labels(add=[L("running")], remove=[L("review")])
     ctx.emit("pipeline", "pipeline", outcome="auto_restart", detail=why)   # the orchestrator's restart, as on the board
     ctx.save("merge conflict sent the ticket back")
@@ -554,7 +533,7 @@ def update_base(ctx: Ctx, head: str) -> str:
         return "tried"   # GitHub has not put the merge commit on the branch yet
     error = host.update_branch(st["pr"], head)
     if error:   # tried again at the next sweep
-        _hold(ctx, [f"GitHub konnte den Branch nicht auf den Stand der Basis bringen: {error}"], waiting=True)
+        _hold(ctx, [ctx.t("gh.hold.update_refused", error=error)], waiting=True)
         ctx.save("branch update refused")
         return "refused"
     st["updated_from"] = head
@@ -642,19 +621,14 @@ def human_review(ctx: Ctx, review_id: int | str) -> str:
     limit = ctx.cfg["pipeline"]["max_rework_rounds"]
     points = len(comments) + (1 if review["body"].strip() else 0)
     if st["human_rounds"] > limit:
-        st["stopped"] = f"Dein Review verlangt auch nach {limit} Nacharbeitsrunden noch Änderungen"
-        st["stopped_at"] = host.comment(
-            f"**Factory angehalten:** Dein Review verlangt auch nach {limit} Nacharbeitsrunden noch Änderungen: "
-            f"{review['url']}\n\nDas Label `{L('go')}` (oder „Neu starten“ auf dem Board) startet eine weitere Runde "
-            "mit deinem letzten Review.")
+        st["stopped"] = ctx.t("gh.stop.human_review", limit=limit)
+        st["stopped_at"] = host.comment(ctx.t("gh.human.stopped", limit=limit, url=review["url"], go=L("go")))
         st["phase"] = "rework_human"   # a restart takes the review's points up from here
         host.labels(add=[L("needs_human")], remove=[L("review"), L("running")])
         ctx.save("stopped: the owner's review keeps asking for changes")
         return "stopped"
     st["phase"], st["rework_rounds"] = "rework_human", 0
-    host.comment(f"**Dein Review verlangt Änderungen:** {review['url']}\n\nDas Ticket geht mit "
-                 f"{points} {'Punkt' if points == 1 else 'Punkten'} zur Nacharbeit zurück (Runde {st['human_rounds']} von "
-                 f"{limit}). Danach wird der Pull Request aktualisiert.")
+    host.comment(ctx.tn("gh.human.rework", points, url=review["url"], round=st["human_rounds"], limit=limit))
     host.labels(add=[L("running")], remove=[L("review")])
     ctx.save("the owner's review sent the ticket back")
     host.dispatch()
@@ -684,8 +658,7 @@ def _answer_human_review(ctx: Ctx, url: str) -> None:
     if not findings or st.get("human_answered") == findings.get("review") or not st.get("human_reworked"):
         return
     head = ctx.host.branch_head(st["branch"]) or ""
-    text = (f"In der Nacharbeit aufgenommen, Stand `{head[:7]}`." if head else "In der Nacharbeit aufgenommen.") \
-        + " Checks und Review der Factory sind danach neu gelaufen."
+    text = ctx.t("gh.human.taken_up.at", sha=head[:7]) if head else ctx.t("gh.human.taken_up")
     done = 0
     for c in findings.get("comments") or []:
         try:
@@ -731,4 +704,4 @@ def _start_project_checks(ctx: Ctx, branch: str | None = None) -> None:
             ctx.host.run_workflow(workflow, branch, inputs)
             ctx.emit("pipeline", "pipeline", outcome="checks_requested", detail=workflow)
         except Exception as exc:   # the pull request exists; a check that did not start is said, not fatal
-            ctx.note(f"Der Workflow {workflow} ließ sich für den Pull Request nicht starten: {str(exc)[:200]}")
+            ctx.note(ctx.t("gh.workflow.not_started", workflow=workflow, error=str(exc)[:200]))

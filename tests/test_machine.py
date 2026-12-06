@@ -4,6 +4,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
+from conftest import speaking
 from factory import machine, summary
 
 
@@ -117,5 +118,5 @@ def test_the_closing_report_counts_what_the_jobs_used(tmp_path):
             "ts": "2026-11-20T08:00:00Z"},
            {"kind": "pipeline", "station": "pipeline", "outcome": "resources", "cpu_min": 12.5, "peak_gb": 5.1, "heavy_peak": 2,
             "ts": "2026-11-20T09:00:00Z"}]
-    ctx = SimpleNamespace(status={}, cfg={})
+    ctx = speaking(SimpleNamespace(status={}, cfg={}))
     assert "Rechner: 42 CPU-min, Spitze 5,1 GB Speicher, bis 2 schwere Prozesse gleichzeitig" in summary._effort(ctx, evs)

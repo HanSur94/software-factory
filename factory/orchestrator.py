@@ -92,11 +92,11 @@ def slot_reason(ctx) -> str | None:
     if daily:
         spent = spent_today(ctx.store.tickets_dir())
         if spent >= daily:
-            return f"das Tagesbudget von {daily:.2f} $ ist verbraucht ({spent:.2f} $), weiter geht es morgen (UTC)"
+            return ctx.t("gh.queue.daily", daily=f"{daily:.2f}", spent=f"{spent:.2f}")
     if wip:
         running = [i for i in ctx.host.open_issues(ctx.label("running")) if i["number"] != ctx.ticket]
         if len(running) >= wip:
-            return f"alle {wip} Plätze sind belegt"
+            return ctx.t("gh.queue.full", n=wip)
     return None
 
 
@@ -106,7 +106,7 @@ def queue(ctx, reason: str) -> str:
     st["queued"] = reason
     host.labels(add=[L("queued")], remove=[L("go"), L("running")])
     if first:
-        host.comment(f"**Wartet auf einen freien Platz:** {reason}. Die Factory startet das Ticket selbst, sobald es geht.")
+        host.comment(ctx.t("gh.queue.comment", reason=reason))
     ctx.emit("pipeline", "pipeline", outcome="queued", detail=reason[:200])
     ctx.save("queued")
     return "queued"
@@ -244,9 +244,8 @@ def _unstarted(ctx, ticket_ctx, aborted: set, active: list[dict], stale: int, li
             continue   # a run started right after the issue changed and is not finished: it may be this ticket's
         t = ticket_ctx(number)
         if t.status.get("auto_restarts", 0) >= limit:
-            t.status["stopped"], t.status["current"] = NEVER_SAVED, None
-            t.host.comment(f"**Orchestrator:** Das Ticket hat nach {limit} automatischen Neustarts noch keinen Stand "
-                           f"gespeichert ({NEVER_SAVED}). Es bleibt angehalten; das Label `{L('go')}` startet es neu.")
+            t.status["stopped"], t.status["current"] = t.t("gh.orch.never_saved"), None
+            t.host.comment(t.t("gh.orch.never_saved.stopped", limit=limit, why=t.t("gh.orch.never_saved"), go=L("go")))
             t.host.labels(add=[L("needs_human")], remove=[L("running"), L("go")])
             t.emit("pipeline", "pipeline", outcome="stopped", detail=NEVER_SAVED)
             t.save("stopped: no run ever saved a status")
@@ -256,8 +255,7 @@ def _unstarted(ctx, ticket_ctx, aborted: set, active: list[dict], stale: int, li
             continue
         t.status["auto_restarts"] = t.status.get("auto_restarts", 0) + 1
         nth = f"Neustart {t.status['auto_restarts']} von {limit}"
-        t.host.comment(f"**Orchestrator:** Zu diesem Ticket gibt es keinen gespeicherten Stand ({NEVER_SAVED}). "
-                       f"Es läuft neu an (automatischer {nth}).")
+        t.host.comment(t.t("gh.orch.never_saved.restart", why=t.t("gh.orch.never_saved"), n=t.status["auto_restarts"], limit=limit))
         t.emit("pipeline", "pipeline", outcome="auto_restart", detail=NEVER_SAVED)
         t.save("restarted by the orchestrator: no status yet")
         t.host.dispatch(number)
@@ -331,11 +329,10 @@ def sweep(ctx, ticket_ctx) -> dict:
                                   "why": f"hängt, hatte aber schon {most} automatische Neustarts: bleibt für dich"})
                 continue
             t.status[count] = t.status.get(count, 0) + 1
-            why = "angehalten, weil sein Stand sich nicht speichern ließ" if own else \
-                "angehalten durch einen Fehler der Maschinerie" if t.status.get("stopped") else \
-                f"seit {int(_age_minutes(last_ts))} Minuten ohne Lauf"
+            why = t.t("gh.orch.was.unsaved") if own else t.t("gh.orch.was.machinery") if t.status.get("stopped") else \
+                t.t("gh.orch.was.idle", minutes=int(_age_minutes(last_ts)))
             nth = f"Neustart {t.status[count]} von {most}" + (", zählt nicht zu den automatischen Neustarts" if own else "")
-            t.host.comment(f"**Orchestrator:** Das Ticket war {why} und läuft neu an ({'automatischer ' if not own else ''}{nth}).")
+            t.host.comment(t.t("gh.orch.restart.own" if own else "gh.orch.restart", why=why, n=t.status[count], most=most))
             t.emit("pipeline", "pipeline", outcome="auto_restart", detail=why)
             t.save("restarted by the orchestrator")
             t.host.dispatch(number)

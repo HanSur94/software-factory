@@ -32,6 +32,15 @@ def own_sleep(monkeypatch, module, sleep):
     monkeypatch.setattr(module, "time", clock)
 
 
+def speaking(ctx, lang="de"):
+    """A stand-in for a run's context says its texts as a real one does (Ctx.lang, Ctx.t, Ctx.tn)."""
+    from factory import i18n
+    ctx.lang = lang
+    ctx.t = lambda key, **values: i18n.t(lang, key, **values)
+    ctx.tn = lambda key, n, **values: i18n.tn(lang, key, n, **values)
+    return ctx
+
+
 def sh(cwd, *args):
     return subprocess.run(args, cwd=cwd, text=True, capture_output=True, check=True).stdout.strip()
 

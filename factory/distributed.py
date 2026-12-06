@@ -133,7 +133,7 @@ def work(ctx: Ctx, task_id: str) -> dict:
             result["sha"] = gitops.head(path)
             ctx.host.push(path, branch)
     except (stations.StationError, stations.BudgetExceeded, contracts.ContractError, gitops.GitError, checks.DiskFull) as exc:
-        result["error"] = "Budget des Tickets aufgebraucht" if isinstance(exc, stations.BudgetExceeded) else str(exc)[:500]
+        result["error"] = ctx.t("gh.stop.budget") if isinstance(exc, stations.BudgetExceeded) else str(exc)[:500]
     finally:
         # The folder goes, the branch stays: on this machine until the wave is collected, and on the remote.
         gitops.git(ctx.repo, "worktree", "remove", "--force", str(path), check=False)

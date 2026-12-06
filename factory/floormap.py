@@ -27,7 +27,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import gitops, plugins
+from . import gitops, i18n, plugins
 
 PLUGIN = "floorplan"
 BUNDLE = "map/floorplan.json"
@@ -408,7 +408,7 @@ def mermaid(record: dict) -> list[str]:
     return lines
 
 
-def section(run_dir: Path, heading: str = "**Grundriss**", map_link: str = "") -> list[str]:
+def section(run_dir: Path, heading: str = "", map_link: str = "", lang: str = i18n.DEFAULT) -> list[str]:
     """Markdown: the diagram, then each touched part with its files and what each does. Empty without a record."""
     try:
         record = json.loads((Path(run_dir) / RECORD).read_text())
@@ -417,26 +417,27 @@ def section(run_dir: Path, heading: str = "**Grundriss**", map_link: str = "") -
     parts = record.get("parts") or []
     if not parts:
         return []
-    out = [heading, "", "Wo im Projekt diese Änderung liegt: grün sind Teile mit neuen Dateien, gelb solche mit geänderten.",
-           "", *mermaid(record), ""]
+    def t(key: str, **values) -> str:
+        return i18n.t(lang, key, **values)
+    out = [heading or t("gh.map.title"), "", t("gh.map.legend"), "", *mermaid(record), ""]
     for p in parts:
         out.append(f"- **{' › '.join(p['path']) or p['label']}**")
         for f in p["files"][:8]:
             what = f" – {f['d']}" if f.get("d") else ""
-            word = "neu" if f["status"] == "new" else "verschoben" if f["status"] == "moved" else "geändert"
+            word = t("gh.map.file." + (f["status"] if f["status"] in ("new", "moved") else "changed"))
             out.append(f"  - {word}: `{f['path']}` (+{f['add']} / −{f['del']}){what}")
         if len(p["files"]) > 8:
-            out.append(f"  - … und {len(p['files']) - 8} weitere")
+            out.append("  - " + t("gh.map.more_files", n=len(p["files"]) - 8))
     if record.get("more_parts"):
-        out.append(f"- … und {record['more_parts']} weitere Teile")
+        out.append("- " + t("gh.map.more_parts", n=record["more_parts"]))
     rest = [c for c in record.get("off_map") or []]
     if rest:
         gone = [c["path"] for c in rest if c["status"] == "deleted"]
         other = [c["path"] for c in rest if c["status"] != "deleted"]
         if gone:
-            out.append(f"- gelöscht: {', '.join(f'`{g}`' for g in gone[:8])}{' …' if len(gone) > 8 else ''}")
+            out.append("- " + t("gh.map.deleted", files=", ".join(f"`{g}`" for g in gone[:8]) + (" …" if len(gone) > 8 else "")))
         if other:
-            out.append(f"- nicht auf der Karte: {', '.join(f'`{g}`' for g in other[:8])}{' …' if len(other) > 8 else ''}")
+            out.append("- " + t("gh.map.off_map", files=", ".join(f"`{g}`" for g in other[:8]) + (" …" if len(other) > 8 else "")))
     if map_link:
         out += ["", map_link]
     return out + [""]

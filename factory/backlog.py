@@ -19,7 +19,7 @@ import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import contracts, stations
+from . import contracts, i18n, stations
 
 BUSY = ("go", "queued", "running", "proposed")
 KEEP_RUNS = 10   # sessions of the planner kept on the state branch
@@ -40,14 +40,13 @@ def _issues(host, state: str, since: str | None = None) -> list[dict]:
             for i in found if "pull_request" not in i]
 
 
-def _body(p: dict, auto: bool = False) -> str:
-    how = ("Vorgeschlagen vom Backlog-Planer der Software Factory und automatisch gestartet (backlog.mode: auto)."
-           if auto else "Vorgeschlagen vom Backlog-Planer der Software Factory. Auf dem Board startest oder verwirfst "
-           "du den Vorschlag; auf GitHub startet ihn das Label `factory:go`, Schließen verwirft ihn.")
+def _body(p: dict, auto: bool = False, lang: str = i18n.DEFAULT) -> str:
+    def t(key: str, **values) -> str:
+        return i18n.t(lang, key, **values)
     return "\n".join([
-        p["mandate"], "", "**Abnahmekriterien**", *[f"- {a}" for a in p["acceptance"]],
-        *(["", "**Wo:** " + ", ".join(f"`{w}`" for w in p["where"])] if p.get("where") else []),
-        "", f"**Warum jetzt:** {p['why']}", "", how,
+        p["mandate"], "", t("gh.pr.acceptance"), *[f"- {a}" for a in p["acceptance"]],
+        *(["", t("gh.backlog.where", files=", ".join(f"`{w}`" for w in p["where"]))] if p.get("where") else []),
+        "", t("gh.backlog.why", why=p["why"]), "", t("gh.backlog.auto") if auto else t("gh.backlog.proposed"),
     ])
 
 
@@ -87,7 +86,7 @@ def tick(ctx, host) -> str:
         ctx.run_dir, ctx.log_dir = saved_dir, saved_log
     proposals = result["proposals"][: int(cfg.get("max_proposals", 3))]
     auto = cfg.get("mode", "manual") == "auto"
-    created = [host.create_issue(p["title"], _body(p, auto), [] if auto else [ctx.label("proposed")]) for p in proposals]
+    created = [host.create_issue(p["title"], _body(p, auto, i18n.lang_of(ctx.cfg)), [] if auto else [ctx.label("proposed")]) for p in proposals]
     if auto:   # a label set by the factory's own token starts no workflow: start each ticket directly
         for number in created:
             host.dispatch(number)

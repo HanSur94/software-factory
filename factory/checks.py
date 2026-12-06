@@ -205,7 +205,7 @@ def protect_paths(ctx: Ctx, cwd: Path, restore: bool = False) -> list[str]:
             ctx.emit("guard", "guard", outcome="restored", detail="restored to the base: " + ", ".join(touched)[:300])
         else:
             ctx.emit("guard", "guard", outcome="reverted", detail="protected paths: " + ", ".join(touched)[:300])
-            ctx.note("Änderungen an geschützten Pfaden wurden verworfen: " + ", ".join(touched))
+            ctx.note(ctx.t("gh.guard.protected", paths=", ".join(touched)))
     return touched
 
 
@@ -215,4 +215,4 @@ def size_limit(ctx: Ctx, cwd: Path) -> None:
     ctx.status["changed_lines"] = lines
     if limit and lines > limit:
         ctx.emit("guard", "guard", outcome="over_limit", detail=f"{lines} changed lines, limit {limit}")
-        ctx.note(f"Die Änderung umfasst {lines} Zeilen und liegt über dem Limit von {limit}.")
+        ctx.note(ctx.t("gh.guard.size", lines=lines, limit=limit))
