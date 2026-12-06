@@ -97,6 +97,10 @@ Parallel workers shorten the lead time. They do not save cost, and they use up t
 
 A wave is handed out only when at least two runners can take the jobs. With GitHub's runners that is always so. With your own runners the factory reads the list of runners; the token of a job may not read it, so then `pipeline.worker_runners` says how many there are (0, the default, means unknown: the wave runs in the work job as before). Every wave that is handed out costs one more run of the workflow, and its jobs wait for free runners like any other job.
 
+While a wave is out, the board reads what each worker job has written so far: the ticket's "Technik" part names every worker with its state and its runner ("Arbeiter T2: läuft, Runner mac-2"), and the live view shows the workers' tool calls side by side. When the wave is collected, the ticket's history says which runner built which task.
+
+**Trying it without a model.** A dry run whose issue title contains "wave of 3" (2 to 6) plans that many independent tasks. With `pipeline.distributed_workers: true` in the project's overrides this starts the worker jobs and the `combine` job on real runners and spends no tokens: Actions → factory → Run workflow, tick "Trockenlauf", for an issue titled for example "Dry run: wave of 3".
+
 On GitHub these are four jobs with different permissions (`.github/workflows/run-ticket.yml`), and two more when a wave is handed out:
 
 - `route` reads the project profile and picks the runners

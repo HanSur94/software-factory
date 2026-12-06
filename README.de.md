@@ -97,6 +97,10 @@ Parallele Arbeiter verkürzen den Durchlauf. Kosten sparen sie nicht, und das Ab
 
 Eine Welle wird nur abgegeben, wenn mindestens zwei Runner die Jobs nehmen können. Bei GitHubs Runnern ist das immer so. Bei eigenen Runnern liest die Factory die Liste der Runner; das Token eines Jobs darf sie nicht lesen, dann sagt `pipeline.worker_runners`, wie viele es sind (0, die Vorgabe, heißt unbekannt: Die Welle läuft wie bisher im Arbeits-Job). Jede abgegebene Welle kostet einen weiteren Lauf des Workflows, und ihre Jobs warten auf freie Runner wie jeder andere Job.
 
+Solange eine Welle draußen ist, liest das Board, was jeder Arbeiter-Job bisher geschrieben hat: Unter „Technik“ steht jeder Arbeiter mit Stand und Runner („Arbeiter T2: läuft, Runner mac-2“), und die Live-Ansicht zeigt die Werkzeug-Aufrufe der Arbeiter nebeneinander. Ist die Welle eingesammelt, steht im Verlauf des Tickets, welcher Runner welchen Task gebaut hat.
+
+**Ohne Modell ausprobieren.** Ein Trockenlauf, dessen Issue-Titel „wave of 3“ (2 bis 6) enthält, plant so viele unabhängige Tasks. Mit `pipeline.distributed_workers: true` in den Overrides des Projekts startet das die Arbeiter-Jobs und den Job `combine` auf echten Runnern und kostet keine Tokens: Actions → factory → Run workflow, Haken bei „Trockenlauf“, für ein Issue mit dem Titel zum Beispiel „Dry run: wave of 3“.
+
 Auf GitHub sind das vier Jobs mit unterschiedlichen Rechten (`.github/workflows/run-ticket.yml`), und zwei weitere, wenn eine Welle abgegeben wird:
 
 - `route` liest das Projektprofil und wählt die Runner
