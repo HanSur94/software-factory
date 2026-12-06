@@ -26,11 +26,13 @@
         "checks",
         "rework_judge",
         "rework_ci",
+        "rework_human",
         "rework_base",
         "judge",
         "delivered",
         "merged",
         "rejected",
+        "reverted",
         "split"
       ]
     },
@@ -144,6 +146,42 @@
         "null"
       ]
     },
+    "merge_queued": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Since when the pull request waits in GitHub's merge queue (deliver._enqueue)."
+    },
+    "merge_sha": {
+      "type": "string",
+      "description": "The commit an automatic merge put on the base branch; the sweep watches its checks (factory/aftermerge.py)."
+    },
+    "merge_watch": {
+      "type": "object",
+      "description": "What the base branch's CI said about the merge: state pending, green, unwatched, base_was_red, reverting or reverted; since; revert_pr.",
+      "properties": {
+        "state": {
+          "enum": [
+            "pending",
+            "green",
+            "unwatched",
+            "base_was_red",
+            "reverting",
+            "reverted"
+          ]
+        }
+      }
+    },
+    "reverted": {
+      "type": "object",
+      "description": "The merge that was taken back: its commit, the revert's pull request, the red check and its run, and whether the ticket branch was restored."
+    },
+    "rejudge_rounds": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How often the judge looked again because the base brought in before the merge changed files of this ticket."
+    },
     "current": {
       "description": "Station running right now, for the board.",
       "type": [
@@ -200,6 +238,18 @@
       "minimum": 0,
       "description": "How often the project's CI on the pull request sent the ticket back."
     },
+    "human_rounds": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How often the owner's review on the pull request (Request changes) sent the ticket back."
+    },
+    "human_findings": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "The owner's review that asked for changes: its text and its comments on lines (file, line, text, comment id), for the next rework and for the replies under the comments."
+    },
     "conflict_base": {
       "type": "string",
       "description": "The commit of the base the factory last merged in because GitHub reported the pull request as conflicting; the same conflict on the same base is not tried again."
@@ -220,6 +270,11 @@
       "type": "integer",
       "minimum": 0,
       "description": "How often the orchestrator started this ticket again after its run broke off."
+    },
+    "state_restarts": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How often the orchestrator started this ticket again after its state could not be pushed. Counted apart from auto_restarts: the contention is the factory's, not the ticket's."
     },
     "queued": {
       "type": [

@@ -15,6 +15,24 @@ from .gitops import git_net
 MARK = "<!-- software-factory -->"  # tells factory comments from the owner's
 
 
+# The name of the secret with a second identity's token (a GitHub App installation or a bot account). GitHub lets
+# nobody approve or request changes on a pull request they opened, and the factory opens its pull requests with the
+# job token. A review posted with this token counts: "Changes requested" blocks, "Approved" meets a branch protection.
+REVIEW_TOKEN = "FACTORY_REVIEW_TOKEN"
+COMMENT_ONLY = ("_Nur Kommentar: Die Factory kann ihren eigenen Pull Request nicht freigeben oder blockieren. Mit einer "
+                "zweiten Identität (Secret `FACTORY_REVIEW_TOKEN`) zählt ihr Review._")
+
+
+def comment_only(body: str) -> str:
+    """The review's text with the note that it is only a comment, once."""
+    return body if COMMENT_ONLY in body else f"{body}\n\n{COMMENT_ONLY}"
+
+
+def review_identity() -> bool:
+    """True when reviews are posted with a second identity."""
+    return bool(os.environ.get(REVIEW_TOKEN))
+
+
 class HostError(RuntimeError):
     pass
 
@@ -118,20 +136,21 @@ class GitHubHost:
         requests with the same token it reviews with: then the review is posted as a comment, its text says the
         verdict."""
         number = url.rstrip("/").rsplit("/", 1)[-1]
-        token = os.environ.get("FACTORY_REVIEW_TOKEN")
+        token = os.environ.get(REVIEW_TOKEN)
         if token and review["event"] != "COMMENT":   # a second identity: its approval and its request for changes count
             try:
                 self._api("POST", f"pulls/{number}/reviews", review, token=token)
                 return review["event"]
             except HostError as exc:
-                print(f"[factory] review with FACTORY_REVIEW_TOKEN refused, trying the job token: {str(exc)[:200]}", flush=True)
+                print(f"[factory] review with {REVIEW_TOKEN} refused, trying the job token: {str(exc)[:200]}", flush=True)
         try:
             self._api("POST", f"pulls/{number}/reviews", review)
             return review["event"]
         except HostError:
             if review["event"] == "COMMENT":
                 raise
-        self._api("POST", f"pulls/{number}/reviews", {**review, "event": "COMMENT"})
+        # The verdict stays in the text; the note says why GitHub shows it as a plain comment.
+        self._api("POST", f"pulls/{number}/reviews", {**review, "event": "COMMENT", "body": comment_only(review["body"])})
         return "COMMENT"
 
     can_merge = True
@@ -168,10 +187,12 @@ class GitHubHost:
                  "-f", f"issue={issue or self.ticket}", *(["-f", "dry_run=true"] if dry_run else []))
 
     def open_issues(self, label: str) -> list[dict]:
-        """Open issues with this label, oldest first: number and creation time."""
+        """Open issues with this label, oldest first: number, creation time and when the issue last changed
+        (a label set or taken away counts as a change)."""
         found = self._api("GET", f"issues?state=open&per_page=100&sort=created&direction=asc&labels={quote(label, safe='')}",
                           check=False) or []
-        return [{"number": i["number"], "created_at": i["created_at"]} for i in found if "pull_request" not in i]
+        return [{"number": i["number"], "created_at": i["created_at"], "updated_at": i.get("updated_at") or i["created_at"]}
+                for i in found if "pull_request" not in i]
 
     def active_runs(self) -> list[dict]:
         """Runs of the factory workflow that are not finished: id and creation time. The run asking is left out:
@@ -219,6 +240,64 @@ class GitHubHost:
         except HostError as exc:
             return str(exc)[-300:]
         return None
+
+    # ---- one merge at a time, and what happens after it (deliver, aftermerge) ----
+
+    def behind_base(self, url: str) -> int:
+        """How many commits of its base branch the pull request's branch does not contain."""
+        pr = self._api("GET", f"pulls/{url.rstrip('/').rsplit('/', 1)[-1]}", check=False) or {}
+        base, head = (pr.get("base") or {}).get("ref"), (pr.get("head") or {}).get("sha")
+        if not base or not head:
+            return 0
+        found = self._api("GET", f"compare/{quote(base, safe='')}...{head}", check=False) or {}
+        return int(found.get("behind_by") or 0)
+
+    def _graphql(self, query: str, **fields) -> dict:
+        args = [x for key, value in fields.items()
+                for x in (("-F", f"{key}={value}") if isinstance(value, int) else ("-f", f"{key}={value}"))]
+        out = self._gh("api", "graphql", "-f", f"query={query}", *args, check=False)
+        try:
+            return json.loads(out) or {}
+        except ValueError:
+            return {}
+
+    def merge_queue(self, base: str) -> bool:
+        """Whether the base branch has a merge queue (a branch rule of the repository)."""
+        owner, name = self.repo.split("/")
+        query = "query($o:String!,$n:String!,$b:String!){repository(owner:$o,name:$n){mergeQueue(branch:$b){id}}}"
+        found = self._graphql(query, o=owner, n=name, b=base)
+        return bool((((found.get("data") or {}).get("repository") or {}).get("mergeQueue") or {}).get("id"))
+
+    def enqueue_pr(self, url: str) -> str | None:
+        """Put the pull request into the merge queue of its base. None on success, otherwise GitHub's reason."""
+        pr = self._api("GET", f"pulls/{url.rstrip('/').rsplit('/', 1)[-1]}", check=False) or {}
+        if not pr.get("node_id"):
+            return "der Pull Request ist nicht lesbar"
+        mutation = "mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{id}}}"
+        found = self._graphql(mutation, id=pr["node_id"])
+        if (((found.get("data") or {}).get("enqueuePullRequest") or {}).get("mergeQueueEntry") or {}).get("id"):
+            return None
+        errors = "; ".join(str(e.get("message") or "") for e in found.get("errors") or [])
+        return (errors or "keine Antwort von GitHub")[:300]
+
+    def pr_state(self, url: str) -> dict | None:
+        """Whether a pull request is merged, and whether it waits in the merge queue. None when GitHub says nothing."""
+        owner, name = self.repo.split("/")
+        query = ("query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){"
+                 "state merged isInMergeQueue}}}")
+        found = self._graphql(query, o=owner, n=name, p=int(url.rstrip("/").rsplit("/", 1)[-1]))
+        pr = ((found.get("data") or {}).get("repository") or {}).get("pullRequest")
+        if not pr:
+            return None
+        return {"open": pr.get("state") == "OPEN", "merged": bool(pr.get("merged")), "queued": bool(pr.get("isInMergeQueue"))}
+
+    def commit_parents(self, sha: str) -> list[str]:
+        """The commits right before this one; the first is the one on the same branch."""
+        found = self._api("GET", f"commits/{sha}", check=False) or {}
+        return [p["sha"] for p in found.get("parents") or [] if p.get("sha")]
+
+    def reopen_issue(self) -> None:
+        self._api("PATCH", f"issues/{self.ticket}", {"state": "open"}, check=False)
 
     def failed_check(self, sha: str) -> tuple[str, str] | None:
         """(check name, workflow run id) of a red check on this commit that no run of the same name made up for."""
@@ -272,6 +351,31 @@ class GitHubHost:
     def run_url(self, run_id: str) -> str:
         return f"https://github.com/{self.repo}/actions/runs/{run_id}"
 
+    def pr_ci(self, ref: str | None) -> list[str] | None:
+        """What tests a pull request of this project: the workflow files on `ref` that run on pull requests, and
+        the checks its branch protection requires. Empty: the project has no CI on pull requests. None: unknown."""
+        from . import projectci
+
+        at = f"?ref={quote(ref, safe='')}" if ref else ""
+        listing = self._api("GET", f"contents/.github/workflows{at}", check=False)
+        if isinstance(listing, dict) and str(listing.get("status")) == "404":
+            listing = []   # a repository without a workflow folder
+        if not isinstance(listing, list):
+            return None   # no answer, or an error that says nothing about the project (rate limit, 502)
+        files = {}
+        try:
+            for entry in listing:
+                if entry.get("type") == "file" and entry["name"].endswith((".yml", ".yaml")):
+                    files[entry["name"]] = self._gh("api", "-H", "Accept: application/vnd.github.raw",
+                                                    f"repos/{self.repo}/contents/{entry['path']}{at}")
+        except HostError:
+            return None   # a file that could not be read may be the one that tests pull requests
+        found = projectci.workflows(files)
+        if ref:   # a required check may come from outside GitHub Actions (another CI service reporting a status)
+            rules = self._api("GET", f"branches/{quote(ref, safe='')}/protection/required_status_checks", check=False)
+            found += [f"Branch-Schutz: {c}" for c in (rules.get("contexts") or [] if isinstance(rules, dict) else [])]
+        return found
+
     def check_states(self, sha: str | None) -> dict[str, str]:
         """Each check on a commit by name: green, pending or red. A check counts once, by name: a run of it that
         passed is enough, so a duplicate that was cancelled or waits for approval does not hold the merge back.
@@ -312,6 +416,24 @@ class GitHubHost:
         out = self._gh("api", "--paginate", f"repos/{self.repo}/pulls/{number}/files?per_page=100", "--jq", ".[].filename",
                        check=False)
         return [f for f in (out or "").splitlines() if f]
+
+    def review(self, url: str, review_id: int | str) -> dict | None:
+        """One submitted review on a pull request, with the comments it left on lines. None when it cannot be read."""
+        number = url.rstrip("/").rsplit("/", 1)[-1]
+        raw = self._api("GET", f"pulls/{number}/reviews/{review_id}", check=False)
+        if not isinstance(raw, dict) or not raw.get("id"):
+            return None
+        comments = self._api("GET", f"pulls/{number}/reviews/{review_id}/comments?per_page=100", check=False)
+        return {"id": raw["id"], "state": str(raw.get("state") or "").lower(), "body": raw.get("body") or "",
+                "author": (raw.get("user") or {}).get("login") or "", "commit": raw.get("commit_id"),
+                "url": raw.get("html_url") or url,
+                "comments": [{"id": c["id"], "file": c.get("path") or "", "line": c.get("line") or c.get("original_line"),
+                              "text": c.get("body") or ""} for c in (comments if isinstance(comments, list) else [])]}
+
+    def reply_review_comment(self, url: str, comment_id: int, body: str) -> None:
+        """Answer under a comment a review left on a line."""
+        number = url.rstrip("/").rsplit("/", 1)[-1]
+        self._api("POST", f"pulls/{number}/comments/{comment_id}/replies", {"body": body + "\n\n" + MARK})
 
     def _threads(self, number: int) -> list[dict]:
         owner, name = self.repo.split("/")
@@ -402,6 +524,12 @@ class LocalHost:
     def push(self, worktree: Path, branch: str) -> None:
         pass
 
+    def behind_base(self, url: str) -> int:
+        return 0
+
+    def reopen_issue(self) -> None:
+        pass
+
     def open_pr(self, branch: str, base: str, title: str, body: str) -> str:
         (self.run_dir / "pr.md").write_text(f"# {title}\n\n{body}\n")
         return f"lokaler Branch {branch} (Beschreibung: {self.run_dir / 'pr.md'})"
@@ -424,6 +552,13 @@ class LocalHost:
 
     def pull_request(self, url: str) -> dict | None:
         return None   # a local run has a branch, not a pull request
+
+    def review(self, url: str, review_id: int | str) -> dict | None:
+        return None   # and nobody reviews it on GitHub
+
+    def reply_review_comment(self, url: str, comment_id: int, body: str) -> None:
+        with open(self.run_dir / "review-replies.jsonl", "a") as fh:
+            fh.write(json.dumps({"comment": comment_id, "body": body}, ensure_ascii=False) + "\n")
 
     def update_branch(self, url: str, head: str) -> str | None:
         with open(self.run_dir / "updated-branches.jsonl", "a") as fh:
@@ -452,6 +587,12 @@ class LocalHost:
 
     def checks_state(self, sha: str | None) -> str:
         return "green"
+
+    def check_states(self, sha: str | None) -> dict[str, str]:
+        return {}
+
+    def pr_ci(self, ref: str | None) -> list[str] | None:
+        return None   # a local run has no pull requests
 
     def run_workflow(self, workflow: str, ref: str, inputs: dict | None = None) -> None:
         with open(self.run_dir / "workflows.jsonl", "a") as fh:

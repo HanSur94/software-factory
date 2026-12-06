@@ -15,6 +15,8 @@ on:
         default: ''
     # The backlog planner, the cartographer and the PR agent (when it reviews in the sweep) call a model here.
     secrets:
+      CODEX_API_KEY:
+        required: false
       ANTHROPIC_API_KEY:
         required: false
       CLAUDE_CODE_OAUTH_TOKEN:
@@ -75,6 +77,7 @@ jobs:
           FACTORY_GH_TOKEN: ${{ github.token }}
           FACTORY_BASE: ${{ inputs.base || github.event.repository.default_branch }}
           FACTORY_CALLER_WORKFLOW: ${{ github.workflow_ref }}
+          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}

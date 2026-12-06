@@ -39,6 +39,7 @@ verdict: approve
 blocking:
   - file: path/to/file.py
     line: 42
+    category: correctness
     text: "What goes wrong, for which input, and what is expected instead."
 minor:
   - text: "A smaller point."
@@ -48,5 +49,7 @@ minor:
 
 A short summary for the human who will look at the pull request: what the change does, how well it is tested, and what you would look at first.
 ```
+
+Give every blocking finding a `category`: `correctness` (wrong behaviour, a missing acceptance criterion), `tests` (a test is missing or proves nothing), `scope` (the change does more or less than the ticket asks), `security`, or `style`. The owner's report counts findings by it.
 
 `file` and `line` are optional. Empty lists are written as `[]`. Quote YAML strings that contain a colon.

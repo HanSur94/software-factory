@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="/theme.css">
 <script src="/theme.js"></script>
+<script src="/version.js" defer data-reload="ask"></script>
 <style>
   body { padding-bottom: 84px; }
   .layout { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 28px; max-width: 1280px; padding: 22px 20px 0; }
@@ -136,7 +137,7 @@ const ONOFF = [[true, "an"], [false, "aus"]];
 const EFFORT = ["low", "medium", "high", "xhigh", "max"].map(v => [v, v]);
 const ROLE = { intake: "Eingang", planner: "Planer", plan_check: "Plan-Prüfung", implementer: "Implementierer",
                checks: "Checks: Triage der Logs", reviewer: "Review", judge: "Richter", escalation: "Eskalation: Nacharbeit mit stärkerem Modell",
-               cartographer: "Kartograf: Grundriss des Projekts", scenario_writer: "Szenarien-Schreiber", backlog: "Backlog-Planer",
+               cartographer: "Kartograf: Grundriss des Projekts", photographer: "Fotograf: Bilder einer Oberflächen-Änderung", scenario_writer: "Szenarien-Schreiber", backlog: "Backlog-Planer",
                pr_reviewer: "PR-Agent: Review offener Pull Requests" };
 const DARK = [[["pipeline", "modes", "plan_check"], "gate", "advisory"], [["pipeline", "modes", "review"], "gate", "advisory"],
               [["pipeline", "modes", "judge"], "gate", "advisory"], [["delivery", "auto_merge"], true, false]];
@@ -203,10 +204,19 @@ function sections() {
     { path: ["delivery", "auto_merge_rules", "max_changed_lines"], label: "Höchstens geänderte Zeilen", type: "number", min: 1, step: 1, help: "Größere Änderungen bleiben bei dir." },
     { path: ["delivery", "auto_merge_rules", "min_scenarios"], label: "Mindestens Szenarien beim Richter", type: "number", min: 0, step: 1 },
     { path: ["delivery", "auto_merge_rules", "allow_sensitive"], label: "Sensible Tickets automatisch mergen", type: "select", options: ONOFF },
+    { path: ["delivery", "auto_merge_rules", "allow_without_ci"], label: "Auch ohne CI des Projekts automatisch mergen", type: "select", options: ONOFF,
+      help: "Hat ein Projekt keine CI auf Pull Requests, haben nur die Checks der Factory geprüft. Aus: ein solcher Pull Request bleibt bei dir." },
     { path: ["delivery", "max_conflict_rounds"], label: "Merge-Konflikte selbst auflösen, höchstens", type: "number", min: 0, step: 1, help: "Ändert die Basis dieselben Zeilen wie ein offener Pull Request der Factory, arbeitet sie den neuen Stand selbst ein und prüft neu, eine Runde je neuem Stand der Basis. Danach bleibt der Konflikt bei dir. 0: nie selbst." },
     { path: ["delivery", "review_on_pr"], label: "Review im Pull Request", type: "select", options: ONOFF, help: "Die Befunde des Reviewers als Review im Pull Request: blockierende Punkte als Kommentare an ihren Zeilen, der Rest im Text des Reviews. Aus: Sie stehen nur in der Beschreibung des Pull Requests." },
     { path: ["delivery", "closing_summary"], label: "Abschlussbericht ins Issue", type: "select", options: ONOFF, help: "Nach dem Merge: Auftrag, Umsetzung, Nachweise (Checks, Review, Richter, CI), Bild-Belege und Aufwand als Kommentar im Issue." },
     { path: ["delivery", "branch_prefix"], label: "Präfix der Ticket-Branches", type: "text" },
+    { path: ["delivery", "merge_lock", "enabled"], label: "Ein Merge nach dem anderen", type: "select", options: ONOFF, help: "Basis einarbeiten, Checks und Merge laufen je Basis-Branch unter einer Sperre. So ist von zwei Tickets, die gleichzeitig fertig werden, das zweite auf dem Stand des ersten geprüft." },
+    { path: ["delivery", "merge_lock", "wait_minutes"], label: "Auf einen anderen Merge warten, höchstens (Minuten)", type: "number", min: 0, step: 1, help: "Danach merged der Orchestrator den Pull Request, sobald er an der Reihe ist." },
+    { path: ["delivery", "merge_queue"], label: "Merge-Queue von GitHub", type: "select", options: [["auto", "nutzen, wo der Basis-Branch eine hat"], ["off", "nie"]], help: "Die Workflows des Projekts brauchen dafür den Auslöser merge_group." },
+    { path: ["delivery", "rejudge_after_base"], label: "Richter nach dem Einarbeiten der Basis erneut", type: "select", options: ONOFF, help: "Nur wenn die Basis Dateien geändert hat, die auch das Ticket geändert hat." },
+    { path: ["delivery", "after_merge", "watch"], label: "Basis nach dem Merge beobachten", type: "select", options: ONOFF, help: "Der Orchestrator schaut auf die CI des Merge-Commits auf dem Basis-Branch." },
+    { path: ["delivery", "after_merge", "revert"], label: "Merge zurücknehmen, wenn die Basis rot wird", type: "select", options: ONOFF, help: "Ein Revert-Pull-Request, das Issue wird wieder geöffnet und bekommt das Label reverted." },
+    { path: ["delivery", "after_merge", "pause"], label: "Auto-Merge danach pausieren", type: "select", options: ONOFF, help: "Solange ein offenes Issue das Label reverted trägt, merged die Factory nichts von selbst. Label entfernen setzt fort." },
   ] });
   out.push({ title: "PR-Agent", help: "Prüft jeden offenen Pull Request des Projekts gegen dessen Regeln (.factory/review.md, .factory/review/*.md, CLAUDE.md, AGENTS.md, immer vom Basis-Branch) und merged ihn, sobald das Review freigibt und alle Checks grün sind. Ohne einen einzigen Check merged er nie. Gestartet von factory.yml des Projekts bei jedem Push, sonst vom Orchestrator.", fields: [
     { path: ["pr_agent", "mode"], label: "PR-Agent", type: "select", options: [["off", "aus"], ["review", "nur prüfen"], ["merge", "prüfen und automatisch mergen"]] },
@@ -253,6 +263,7 @@ function sections() {
       { path: ["roles", name, "timeout_minutes"], label: "Zeitlimit (Minuten)", type: "number", min: 1, step: 1 },
       { path: ["roles", name, "fallback"], label: "Ersatzmodell", type: "text", list: "models", optional: true },
       { path: ["roles", name, "skills"], label: "Skills", type: "list" },
+      { path: ["roles", name, "mcp"], label: "MCP-Server", type: "list", help: "Namen aus dem Abschnitt „MCP-Server“. Wirkt nur für Server, die eingeschaltet sind." },
       ...(name === "reviewer" ? [{ path: ["roles", name, "sensitive_skills"], label: "Skills bei sensiblen Tickets", type: "list" }] : []),
     ] })) });
   // Every station's prompt, editable. Shown is the text in force; a field set back to the file's text is no override.
@@ -269,6 +280,11 @@ function sections() {
     { path: ["runtime", "jobs", "judge"], label: "Richter-Job", type: "select", options: caps },
     { path: ["agent", "harness"], label: "Harness (Agent-CLI)", type: "select", options: G.harnesses, help: "In welchem Agent-Programm die Stationen laufen. Eine Rolle kann abweichen." },
     { path: ["agent", "version"], label: "Version des Agent-CLI auf dem Runner", type: "text", help: "latest oder eine feste Version." },
+    { path: ["agent", "sandbox"], label: "Sandbox für Befehle der Agents", type: "select", options: [["none", "keine (nur die Liste erlaubter Befehle)"], ["native", "Sandbox des Betriebssystems"]], help: "Mit Sandbox schreiben die Befehle eines Agents nur in seinen eigenen Ordnern und erreichen nur die erlaubten Hosts. Gilt auf jedem Runner, auch auf eigenen. macOS bringt sie mit, Linux braucht bubblewrap und socat. Was blockiert wurde, steht am Lauf im Board." },
+    { path: ["agent", "sandbox_required"], label: "Lauf abbrechen, wenn der Runner keine Sandbox bauen kann", type: "select", options: ONOFF, help: "Aus: Der Lauf geht ohne Sandbox weiter, und das Board sagt es." },
+    { path: ["agent", "network", "allow"], label: "Erlaubte Hosts des Projekts", type: "list", help: "Zusätzlich zur Standardliste (Paket-Registries, GitHub, Modell-API). Als example.com, *.example.com oder example.com:8443." },
+    { path: ["agent", "network", "defaults"], label: "Standardliste der Hosts", type: "select", options: ONOFF, help: "Aus: Nur die Hosts des Projekts sind erreichbar." },
+    { path: ["agent", "sandbox_write"], label: "Weitere beschreibbare Ordner", type: "list", help: "Meist Caches der Paketmanager. Relative Einträge sind Ordner im Worktree." },
     { path: ["agent", "rtk"], label: "RTK (Rust Token Killer)", type: "select", options: ONOFF, help: "Kürzt, was Shell-Befehle der Agents ausgeben (Tests, ls, grep, cat …), bevor es ins Kontextfenster kommt: gleiche Befehle, weniger Tokens. Wirkt nur auf Runnern, auf denen rtk installiert ist; sonst laufen die Agents wie bisher." },
   ], groups: Object.keys(e.runtime.capabilities).map(c => ({ title: "Fähigkeit " + c, fields: [
     { path: ["runtime", "capabilities", c, "provider"], label: "Anbieter", type: "select", options: [["github-hosted", "GitHub-Runner (frische VM)"], ["self-hosted", "eigener Runner"]] },
@@ -279,6 +295,14 @@ function sections() {
       { path: ["plugins", name, "enabled"], label: "Eingeschaltet", type: "select", options: ONOFF },
       { path: ["plugins", name, "repo"], label: "Repo (owner/name)", type: "text" },
       { path: ["plugins", name, "ref"], label: "Commit (40 Zeichen)", type: "text" },
+    ] })) });
+  out.push({ title: "MCP-Server", help: "Werkzeuge, die es nur als MCP-Server gibt, etwa Design-Dateien. Freiwillig: Ein Server ist aus, bis er hier eingeschaltet wird, und eine Station bekommt ihn nur, wenn sie ihn unter „Stationen“ nennt. Fehlt das Programm auf dem Runner oder antwortet es nicht, läuft das Ticket ohne ihn.", groups:
+    Object.keys(e.mcp || {}).map(name => ({ title: name, fields: [
+      { path: ["mcp", name, "enabled"], label: "Eingeschaltet", type: "select", options: ONOFF },
+      { path: ["mcp", name, "command"], label: "Programm (Name oder voller Pfad)", type: "text" },
+      { path: ["mcp", name, "args"], label: "Argumente", type: "list" },
+      { path: ["mcp", name, "tools"], label: "Werkzeuge", type: "select", options: [["read", "nur lesende"], ["write", "alle, für Stationen, die schreiben dürfen"]] },
+      { path: ["mcp", name, "read_tools"], label: "Lesende Werkzeuge (zusätzlich)", type: "list", optional: true, help: "Nur nötig, wenn der Server seine lesenden Werkzeuge nicht selbst kennzeichnet." },
     ] })) });
   if (scope === "global") out.push({ id: "rechner", title: "Rechner", help: "Wann die Seite „Rechner“ warnt.", fields: [
     { path: ["machine", "warn_load"], label: "Warnen ab Prozessen je Kern", type: "number", min: 0.1, step: 0.1, help: "So viele Prozesse je Kern dürfen gleichzeitig rechnen wollen, bevor die Seite warnt." },
@@ -413,7 +437,7 @@ function project(p) {
   else {
     const list = el("ul", "plain");
     for (const s of p.secrets) {
-      const li = el("li"); li.append(el("span", s.set ? "ok" : "bad", s.set ? "✓ gesetzt" : "✗ fehlt"), " ", el("code", null, s.name), " · " + s.purpose
+      const li = el("li"); li.append(el("span", s.set ? "ok" : s.optional ? "muted" : "bad", s.set ? "✓ gesetzt" : s.optional ? "– nicht gesetzt, freiwillig" : "✗ fehlt"), " ", el("code", null, s.name), " · " + s.purpose
         + (s.updated ? " · geändert am " + new Date(s.updated).toLocaleDateString("de-DE") : ""));
       list.append(li);
     }
@@ -653,14 +677,16 @@ function connectView() {
   const list = el("ul", "plain");
   for (const x of info.steps) {
     const li = el("li");
-    const mark = x.ok ? ["ok", "✓"] : x.ok === null ? ["muted", "?"] : x.pull_request ? ["wait", "…"] : ["bad", "✗"];
+    const mark = x.ok ? ["ok", "✓"] : x.ok === null ? ["muted", "?"] : x.pull_request ? ["wait", "…"] : x.optional ? ["muted", "–"] : ["bad", "✗"];
     li.append(el("span", mark[0], mark[1] + " "), x.title);
     if (x.pull_request) { li.append(" · wartet auf deinen Merge: "); li.append(prLink(x.pull_request)); }
     if (x.ok === null) li.append(" · ließ sich gerade nicht lesen");
     if (x.manual && x.ok === false) { li.append(" · trägst du selbst ein: ", el("code", null, x.command)); }
+    if (x.help && !x.ok) li.append(el("div", "muted", x.help));
     list.append(li);
   }
   state.append(list);
+  if (info.ci && !info.ci.length) state.append(el("div", "help", "Dieses Projekt hat keine CI auf Pull Requests: kein Workflow startet, wenn ein Pull Request geöffnet wird. Die Factory prüft dann nur mit den Checks aus dem Profil, und automatisch gemergt wird nur mit auto_merge_rules.allow_without_ci. Ein Workflow mit on: pull_request, der die Tests startet, schließt die Lücke."));
   if (!info.can_admin) state.append(el("div", "bad", "Dir fehlen in diesem Repo die Rechte eines Besitzers; verbinden kann nur, wer Labels, Einstellungen und Workflows ändern darf."));
   if (info.steps.find(x => x.id === "board").ok) {
     const off = el("button", "linkbtn", "aus dem Board nehmen"); off.type = "button";
@@ -703,7 +729,7 @@ function connectView() {
       const o = el("option", null, `${name}: ${c.provider === "github-hosted" ? "GitHub-Runner, frische VM" : "eigener Runner (" + c.runs_on.join(", ") + ")"}`); o.value = name; cap.append(o);
     }
     cap.value = f.capability; cap.onchange = () => { f.capability = cap.value; };
-    add("Runner", cap, "Auf einem eigenen Runner läuft der Agent ohne Sandbox.");
+    add("Runner", cap, "Auf einem eigenen Runner läuft der Agent ohne Sandbox, solange das Projekt sie nicht einschaltet (Einstellungen: Agent, Sandbox).");
     add("Beschreibung", text("description", "Ein Satz, was das Projekt ist"));
     add("Setup (optional)", text("setup", "z. B. npm ci"), "Läuft einmal vor den Checks.");
     add("Szenarien-Repo (optional)", text("scenarios_repo", "owner/name"), "Für den Richter. Ohne Szenarien gibt es kein Urteil und kein automatisches Mergen.");
@@ -729,7 +755,7 @@ function connectView() {
     const rest = [];
     const waitingPrs = info.steps.filter(x => x.pull_request).map(x => x.pull_request);
     if (waitingPrs.length) rest.push("die offenen Pull Requests mergen (bei zweien zuerst den auf den Ziel-Branch)");
-    if (info.steps.some(x => x.manual && x.ok === false)) rest.push("den Zugang zu Claude als Secret eintragen");
+    if (info.steps.some(x => x.manual && !x.optional && x.ok === false)) rest.push("den Zugang zu Claude als Secret eintragen");
     act.append(el("p", null, rest.length ? "Es bleibt für dich: " + rest.join(", dann ") + ". Danach startet das Label factory:go an einem Issue ein Ticket."
       : "Alles ist da. Das Label factory:go an einem Issue startet ein Ticket."));
     if (waitingPrs.length) { const bar = el("div", "row"); [...new Set(waitingPrs)].forEach(u => { const a = prLink(u); a.className = "btn primary"; bar.append(a); }); act.append(bar); }

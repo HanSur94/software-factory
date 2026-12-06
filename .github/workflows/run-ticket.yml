@@ -27,11 +27,16 @@ on:
         type: string
         default: ''
     secrets:
+      CODEX_API_KEY:
+        required: false
       ANTHROPIC_API_KEY:
         required: false
       CLAUDE_CODE_OAUTH_TOKEN:
         required: false
       SCENARIOS_DEPLOY_KEY:
+        required: false
+      # A second identity for the review on the factory's own pull request (README: "Reviews that count").
+      FACTORY_REVIEW_TOKEN:
         required: false
 
 permissions: {}
@@ -145,6 +150,7 @@ jobs:
           FACTORY_CALLER_WORKFLOW: ${{ github.workflow_ref }}   # a hand-over starts the next run of it
           FACTORY_GH_TOKEN: ${{ github.token }}
           FACTORY_SANDBOXED: ${{ needs.route.outputs.work_sandboxed }}
+          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
@@ -286,6 +292,7 @@ jobs:
         env:
           FACTORY_GH_TOKEN: ${{ github.token }}
           FACTORY_SANDBOXED: ${{ needs.route.outputs.judge_sandboxed }}
+          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       # Only the verdict is uploaded. judge-out/private (logs, per-scenario results) stays here.
@@ -335,4 +342,6 @@ jobs:
           command: deliver --repo . --issue ${{ inputs.issue }} --verdict judge-out/verdict.json
         env:
           FACTORY_GH_TOKEN: ${{ github.token }}
+          # Only this job gets it: it runs no agent, and project checks start with a scrubbed environment.
+          FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}
           FACTORY_CALLER_WORKFLOW: ${{ github.workflow_ref }}

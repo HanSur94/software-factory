@@ -362,6 +362,42 @@ def post(ctx: Ctx, pr: dict, found: dict, summary: str, static: list[str], round
     return ctx.host.post_review(pr["html_url"], body)
 
 
+# ---- budget and the board ----------------------------------------------------------------
+
+def budget_reason(ctx: Ctx) -> str | None:
+    """Why no review may start now; None when one may. A review costs money like a ticket's stations do, and both
+    draw on limits.daily_budget_usd."""
+    from . import orchestrator
+    daily = float(ctx.cfg["limits"].get("daily_budget_usd") or 0)
+    if not daily:
+        return None
+    spent = orchestrator.spent_today(ctx.store.tickets_dir())
+    if spent >= daily:
+        return f"das Tagesbudget von {daily:.2f} $ ist verbraucht ({spent:.2f} $), weiter geht es morgen (UTC)"
+    return None
+
+
+def card(pr: dict, record: dict, kind: str, note: str | None = None) -> dict:
+    """One open pull request as the board shows it: a card with the review only, no stations after it."""
+    head = (pr.get("head") or {}).get("sha") or ""
+    review = record.get("review") or {}
+    current = bool(head) and record.get("reviewed_head") == head
+    blocking, yours = len(review.get("blocking") or []), len(review.get("needs_human") or [])
+    if not current:
+        state, text = "waiting", note or "wartet auf das Review"
+    elif review.get("verdict") == "changes":
+        state, text = "changes", f"Änderungen nötig: {blocking} blockierend"
+    elif yours:
+        state, text = "yours", f"freigegeben, {yours} {'Punkt entscheidest' if yours == 1 else 'Punkte entscheidest'} du"
+    else:
+        state, text = "approved", "freigegeben"
+    return {"number": pr.get("number"), "title": pr.get("title") or "", "url": pr.get("html_url") or record.get("url"),
+            "author": kind, "login": (pr.get("user") or {}).get("login") or "", "head": head[:7], "state": state,
+            "text": text, "note": note if current else None, "rounds": int(record.get("rounds") or 0),
+            "reviewed_at": record.get("reviewed_at") if current else None,
+            "spent_usd": round(float(record.get("spent_usd") or 0.0), 2)}
+
+
 # ---- contexts ------------------------------------------------------------------------------
 
 def make_ctx(base_ctx: Ctx, number: int) -> Ctx:
@@ -400,6 +436,9 @@ def run(ctx: Ctx, number: int) -> str:
     pctx = make_ctx(ctx, number)
     if load(pctx.run_dir).get("reviewed_head") == pr["head"]["sha"]:
         outcome = "already reviewed"
+    elif budget_reason(ctx):   # nothing is marked as requested: the sweep asks again once there is budget
+        print(f"[factory] PR #{number} not reviewed now: {budget_reason(ctx)}", flush=True)
+        return "budget"
     else:
         # Said before the review starts, so a sweep meanwhile does not start a second one for the same head.
         store_record(pctx.run_dir, {**load(pctx.run_dir), "number": number, "requested_head": pr["head"]["sha"],
@@ -477,15 +516,17 @@ def sweep(ctx: Ctx, decisions: list, review_now=None) -> dict:
     """One look at every open pull request: request reviews for new heads, merge what passes.
 
     review_now(number) reviews inline when the project's factory.yml cannot start a review run (no `pr` input yet).
+    done["open"] lists every pull request the agent looks after as a card for the board.
     """
     conf, host = settings(ctx.cfg), ctx.host
-    done = {"reviews": [], "merged": [], "held": []}
+    done = {"reviews": [], "merged": [], "held": [], "open": []}
     if conf["mode"] == "off":
         return done
     prefix = ctx.cfg["delivery"]["branch_prefix"]
     tickets_dir = Path(ctx.store.tickets_dir())
     known = records(ctx.store)
     budget = int(conf["max_reviews_per_sweep"])
+    no_money, said = budget_reason(ctx), False   # reviews draw on the daily budget like tickets do
     for pr in host.open_pulls():
         number, head = pr["number"], (pr.get("head") or {}).get("sha")
         if wanted(pr, conf, host.repo, host.owner, prefix):
@@ -494,25 +535,46 @@ def sweep(ctx: Ctx, decisions: list, review_now=None) -> dict:
         if ticket is not None and not left_for_human(ctx.cfg, tickets_dir, ticket):
             continue
         record = known.get(number) or {}
+        kind = author_kind(pr, host.owner, prefix)
         if record.get("reviewed_head") != head:
             asked = record.get("requested_head") == head and _now() - _ts(record.get("requested_at")) < REVIEW_TIMEOUT_MIN * 60
-            if asked or budget <= 0:
-                continue
-            budget -= 1
-            how = request_review(ctx, number, head, record, review_now)
-            done["reviews"].append(number)
-            decisions.append({"ticket": number, "action": "pr_review", "url": pr.get("html_url"), "why": f"PR #{number}: neuer Stand {head[:7]}, {how}"})
+            if asked:
+                done["open"].append(card(pr, record, kind, "das Review läuft"))
+            elif no_money:
+                done["open"].append(card(pr, record, kind, "wartet auf das Tagesbudget"))
+                if not said:   # once per sweep, however many pull requests wait
+                    said = True
+                    done["held"].append(number)
+                    decisions.append({"ticket": number, "action": "pr_held", "url": pr.get("html_url"),
+                                      "why": f"PR #{number}: kein Review gestartet, {no_money}"[:300]})
+            elif budget <= 0:
+                done["open"].append(card(pr, record, kind, "wartet auf das Review (nächster Lauf des Orchestrators)"))
+            else:
+                budget -= 1
+                how = request_review(ctx, number, head, record, review_now)
+                done["reviews"].append(number)
+                decisions.append({"ticket": number, "action": "pr_review", "url": pr.get("html_url"), "why": f"PR #{number}: neuer Stand {head[:7]}, {how}"})
+                fresh = load(pr_dir(ctx.store, number))   # an inline review is done by now
+                done["open"].append(card(pr, fresh, kind, "das Review ist angefordert"))
             continue
         if conf["mode"] != "merge" or record.get("merged_at"):
+            if not record.get("merged_at"):
+                done["open"].append(card(pr, record, kind))
             continue
         outcome = try_merge(ctx, make_ctx(ctx, number), number)
         if outcome in ("merged", "would_merge"):
             done["merged"].append(number)
             decisions.append({"ticket": number, "action": "pr_merged", "url": pr.get("html_url"),
                               "why": f"PR #{number}: " + ("gemergt" if outcome == "merged" else "würde mergen (Probelauf)")})
-        elif outcome.startswith("held") and record.get("held") != outcome[6:]:
-            done["held"].append(number)
-            decisions.append({"ticket": number, "action": "pr_held", "url": pr.get("html_url"), "why": f"PR #{number}: {outcome[6:]}"[:300]})
+            if outcome == "would_merge":
+                done["open"].append(card(pr, record, kind, "würde jetzt gemergt (Probelauf)"))
+        elif outcome.startswith("held"):
+            if record.get("held") != outcome[6:]:
+                done["held"].append(number)
+                decisions.append({"ticket": number, "action": "pr_held", "url": pr.get("html_url"), "why": f"PR #{number}: {outcome[6:]}"[:300]})
+            done["open"].append(card(pr, record, kind, "nicht gemergt: " + outcome[6:]))
+        else:
+            done["open"].append(card(pr, record, kind))
     return done
 
 
