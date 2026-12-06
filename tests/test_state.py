@@ -1,9 +1,7 @@
 """The state branch, written by two tickets at once on runners without a git identity."""
-import threading
-
 import pytest
 
-from conftest import sh
+from conftest import own_sleep, sh
 from factory import state
 from factory.gitops import GitError
 from factory.state import BranchState
@@ -79,10 +77,7 @@ def _lose_the_race(monkeypatch, times, rescue=True):
             return False, "fatal: unable to access the remote"
         return real(cwd, *args)
     monkeypatch.setattr(state, "git_net_try", net)
-    # state.time is the one `time` of the whole process. A thread an earlier test left behind sleeps through it
-    # too, so only this thread's waits count; the others sleep as before.
-    me, sleep = threading.get_ident(), state.time.sleep
-    monkeypatch.setattr(state.time, "sleep", lambda s: pauses.append(s) if threading.get_ident() == me else sleep(s))
+    own_sleep(monkeypatch, state, pauses.append)
     return pushes, pauses
 
 
