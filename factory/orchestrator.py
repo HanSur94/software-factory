@@ -278,6 +278,8 @@ def sweep(ctx, ticket_ctx) -> dict:
     aborted = {i["number"] for i in host.open_issues(L("aborted"))} if "aborted" in cfg["human"]["labels"] else set()
     done: dict[str, list] = {"restarted": [], "ci": [], "conflicts": [], "started": [], "left": []}
     decisions: list[dict] = []   # what the sweep did, and why: shown on the board
+    from . import aftermerge
+    aftermerge.sweep(ctx, ticket_ctx, done, decisions)   # a merge that turned the base red; the merge queue
     room = _room(ctx, len(running))   # slots a conflicted pull request may take in this sweep
     checked = 0
     taken_over = set()

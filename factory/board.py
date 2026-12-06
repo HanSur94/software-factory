@@ -42,6 +42,7 @@ PHASES = {
     "rework_base": ("build", "löst den Merge-Konflikt mit der Basis"),
     "checks": ("verify", "Checks und Review"), "judge": ("verify", "Richter"),
     "delivered": ("review", "wartet auf deinen Merge"), "merged": ("done", "automatisch gemergt"),
+    "reverted": ("stopped", "Merge zurückgenommen"),
     "rejected": ("done", "abgelehnt"), "split": ("done", "aufgeteilt in Teil-Tickets"),
 }
 WAITING = {"intake_questions": "Rückfrage zum Issue", "plan_questions": "Rückfrage des Planers",
@@ -131,7 +132,7 @@ def workflow(status: dict, ticket: dict, verdict: dict | None, events: list[dict
 
     phase = status.get("phase", "intake")
     active = CURRENT_INDEX.get(status.get("current"), PHASE_INDEX.get(phase, 0))
-    if finished or phase in ("delivered", "merged"):
+    if finished or phase in ("delivered", "merged", "reverted"):
         active = 8
     summaries = {}
     if ticket:
@@ -160,7 +161,14 @@ def workflow(status: dict, ticket: dict, verdict: dict | None, events: list[dict
     held = last(("pipeline",), "pipeline")
     outcomes = [e for e in events if e["station"] == "pipeline" and e.get("outcome") in ("merged", "delivered", "merge_held", "merge_waiting")]
     if phase == "merged":
-        summaries["deliver"] = "automatisch gemergt"
+        watch = (status.get("merge_watch") or {}).get("state")
+        summaries["deliver"] = "automatisch gemergt" + {
+            "pending": "; die CI auf der Basis läuft noch", "green": "; die Basis ist danach grün",
+            "base_was_red": "; die Basis war schon vorher rot"}.get(watch, "")
+    elif phase == "reverted":
+        back = status.get("reverted") or {}
+        summaries["deliver"] = (f"gemergt, dann zurückgenommen: `{back.get('check') or 'CI'}` war danach auf der Basis rot"
+                                + (f" ({back['pr']})" if back.get("pr") else ""))
     elif phase == "delivered":
         last = next((e for e in reversed(outcomes) if e["outcome"] in ("merge_held", "merge_waiting", "merged")), None)
         reason = last.get("detail") if last and last["outcome"] != "merged" else None
@@ -659,6 +667,7 @@ def card(repo: str, number: int, files: dict, issue: dict | None, url_base: str 
         "pr_url": status.get("pr") if str(status.get("pr") or "").startswith("http") else None,
         "branch": status.get("branch"), "base": status.get("base_branch"), "worktree": status.get("worktree"),
         "workers": status.get("workers") or [],
+        "reverted": status.get("phase") == "reverted",   # its merge turned the base red and was taken back
         "evidence": evidence_of(files.get("evidence.json")),
         "floorplan": floorplan_of(files.get("floorplan.json")),
         "restartable": column in RESTARTABLE,

@@ -109,6 +109,20 @@ def merge(cwd: Path, ref: str, author: dict) -> bool:
     return False
 
 
+def revert(cwd: Path, sha: str, author: dict, message: str, mainline: bool = False) -> bool:
+    """Commit the opposite of one commit on the current branch. mainline: the commit is a merge commit, and what its
+    second parent brought in is taken back. On a conflict the tree is left as it was."""
+    env = dict(os.environ)
+    env.update(GIT_AUTHOR_NAME=author["name"], GIT_AUTHOR_EMAIL=author["email"],
+               GIT_COMMITTER_NAME=author["name"], GIT_COMMITTER_EMAIL=author["email"])
+    cmd = ["git", "revert", "--no-commit", *(["-m", "1"] if mainline else []), sha]
+    if _run(cmd, cwd, "revert", False, env).returncode != 0:
+        _run(["git", "revert", "--abort"], cwd, "revert --abort", False)
+        return False
+    _run(["git", "commit", "--quiet", "--no-verify", "-m", message], cwd, "commit", True, env)
+    return True
+
+
 def merge_open(cwd: Path, ref: str, author: dict) -> list[str] | None:
     """Merge ref into the current branch, but leave a conflict in the tree for someone to resolve.
 

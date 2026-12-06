@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import contracts, events, evidence, floormap, projectci, prreview, split, summary
 from .context import Ctx
+from . import aftermerge, mergelock
 
 MODES = {"advisory": "beratend", "gate": "Tor", "off": "aus"}
 
@@ -138,19 +139,14 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
     held = ""
     if ctx.cfg["delivery"].get("auto_merge"):
         waiting = False
-        try:
-            reasons = merge_blockers(ctx, verdict, ticket) or _freshen(ctx, ticket["title"])
-        except BaseConflict as conflict:
-            # The base changed the same lines while this ticket was built: resolve it now, not when the hourly sweep
-            # finds the pull request in conflict.
-            if base_conflict(ctx, conflict.base) == "rework":
-                return "rework"
-            reasons = ["der Basis-Branch hat sich geändert und lässt sich nicht ohne Konflikt einarbeiten"]
+        reasons = merge_blockers(ctx, verdict, ticket)
         if not reasons:
-            reasons = _merge(ctx, url, verdict)
-            if not reasons:
-                return "merged"
-            waiting = True   # GitHub refused for now: checks still running, branch behind, mergeability unknown
+            outcome, reasons = _merge_now(ctx, url, verdict, ticket)
+            if outcome in ("merged", "rework", "rejudge"):
+                return outcome
+            # waiting: GitHub refused for now (checks still running, mergeability unknown), another ticket is
+            # merging into the same base, the merge queue has it, or automatic merges are paused
+            waiting = outcome == "waiting"
         _hold(ctx, reasons, waiting)
         held = "\n\nNicht automatisch gemergt, weil:\n" + "\n".join(f"- {r}" for r in reasons)
         if waiting:
@@ -218,6 +214,7 @@ def _merge(ctx: Ctx, url: str, verdict: dict | None) -> list[str]:
     host.close_issue()  # the closing keyword in the pull request is not honoured for a merge by the job token
     split.release(ctx, host.issue()["body"])
     ctx.emit("pipeline", "pipeline", outcome="merged", detail=url)
+    aftermerge.note_merge(ctx, url)   # the sweep watches the base branch's CI on this merge
     ctx.save("merged automatically")
     _wake_orchestrator(ctx)
     return []
@@ -232,6 +229,7 @@ def merged_by_pr_agent(ctx: Ctx) -> None:
         return
     st["phase"] = "merged"
     ctx.emit("pipeline", "pipeline", outcome="merged", detail=f"vom PR-Agenten: {st.get('pr')}")
+    aftermerge.note_merge(ctx, st.get("pr"))
     summary.post(ctx, "factory")
     host.labels(add=[L("done")], remove=[L("running"), L("review")])
     host.close_issue()
@@ -247,6 +245,133 @@ def _wake_orchestrator(ctx: Ctx) -> None:
         host.run_workflow(host.caller_workflow(), host.default_branch(), {"orchestrate": "true"})
     except Exception as exc:   # the merge happened; the hourly sweep is still there
         print(f"[factory] could not start the orchestrator after the merge: {str(exc)[:200]}", flush=True)
+
+
+class Rejudge(Exception):
+    """The base that was brought in changed files this ticket touched: the judge looks at the merged state."""
+
+
+def _merge_now(ctx: Ctx, url: str, verdict: dict | None, ticket: dict) -> tuple[str, list[str]]:
+    """The automatic merge at the end of a ticket's run. Returns (merged, rework, rejudge, waiting or held; why it
+    is not merged).
+
+    One merge at a time per base branch (factory/mergelock.py): bringing in the base, running the checks on the
+    result and merging happen while this ticket holds the lock. A second ticket that finishes at the same time
+    waits, then takes in a base that already has the first one's change, and is tested on it."""
+    st = ctx.status
+    pause = aftermerge.paused(ctx)
+    if pause:
+        return "waiting", [pause]
+    queued = _enqueue(ctx, url)
+    if queued is not None:
+        return "waiting", [queued]
+    base = st["base_branch"] or ctx.host.default_branch()
+    lock, busy = mergelock.acquire(ctx, base)
+    if lock is None:
+        return "waiting", [busy]
+    try:
+        try:
+            reasons = _freshen(ctx, ticket["title"], verdict)
+        except BaseConflict as conflict:
+            # The base changed the same lines while this ticket was built: resolve it now, not when the hourly sweep
+            # finds the pull request in conflict.
+            if base_conflict(ctx, conflict.base) == "rework":
+                return "rework", []
+            return "held", ["der Basis-Branch hat sich geändert und lässt sich nicht ohne Konflikt einarbeiten"]
+        except Rejudge as again:
+            return "rejudge", [_rejudge(ctx, str(again))]
+        if reasons:
+            return "held", reasons
+        reasons = _merge(ctx, url, verdict)
+        return ("waiting", reasons) if reasons else ("merged", [])
+    finally:
+        mergelock.release(ctx, lock)
+
+
+def _merge_in_turn(ctx: Ctx, url: str, verdict: dict | None) -> list[str]:
+    """The merge of a delivered pull request whose checks are green (the CI reported, or the sweep tries again).
+    Returns why it is not merged yet; empty means merged.
+
+    Here nothing waits for the lock: when another ticket is merging into the same base, this one is tried again at
+    the next sweep. A branch that does not contain the newest base is brought up to date first; its checks then
+    run again, so it is merged only after it was tested on what the others merged."""
+    st, host = ctx.status, ctx.host
+    pause = aftermerge.paused(ctx)
+    if pause:
+        return [pause]
+    if st.get("merge_queued"):
+        return [QUEUED]
+    queued = _enqueue(ctx, url)
+    if queued is not None:
+        return [queued]
+    base = st.get("base_branch") or host.default_branch()
+    lock, busy = mergelock.acquire(ctx, base, wait_minutes=0)
+    if lock is None:
+        return [busy]
+    try:
+        if lock.held and getattr(host, "behind_base", lambda u: 0)(url):
+            pr = host.pull_request(url) or {}
+            if pr.get("head") and update_base(ctx, pr["head"]) == "refused":
+                return [f"der Branch liegt hinter {base} und ließ sich nicht auf dessen Stand bringen"]
+            return [f"der Branch lag hinter {base}: GitHub arbeitet den neuen Stand ein, die Checks laufen neu"]
+        return _merge(ctx, url, verdict)
+    finally:
+        mergelock.release(ctx, lock)
+
+
+QUEUED = "in GitHubs Merge-Queue: GitHub testet den Stand auf der Basis und merged dann selbst"
+
+
+def _enqueue(ctx: Ctx, url: str) -> str | None:
+    """Where the base branch has a merge queue, the pull request goes into it instead of being merged directly:
+    the queue is GitHub's own "one at a time, each tested on the others". None: there is no queue. Otherwise why
+    the pull request is not merged yet."""
+    st, host = ctx.status, ctx.host
+    if ctx.cfg["delivery"].get("merge_queue", "auto") in ("off", False) or not hasattr(host, "merge_queue"):
+        return None
+    base = st.get("base_branch") or host.default_branch()
+    try:
+        if not host.merge_queue(base):
+            return None
+        error = host.enqueue_pr(url)
+    except Exception as exc:   # GitHub did not answer: merged the usual way, under the lock
+        print(f"[factory] merge queue not asked: {str(exc)[:200]}", flush=True)
+        return None
+    if error:
+        return f"die Merge-Queue von {base} hat den Pull Request nicht angenommen: {error}"
+    st["merge_queued"] = events.now()
+    ctx.emit("pipeline", "pipeline", outcome="merge_queued", detail=url)
+    return QUEUED
+
+
+def queue_merged(ctx: Ctx) -> None:
+    """GitHub's merge queue merged this ticket's pull request (aftermerge._queued, or the closed pull request
+    reported it): the ticket ends the same way as after a merge by deliver."""
+    st, host, L = ctx.status, ctx.host, ctx.label
+    if st.get("phase") == "merged":
+        return
+    st["phase"], st["merge_queued"] = "merged", None
+    ctx.emit("pipeline", "pipeline", outcome="merged", detail=f"über die Merge-Queue: {st.get('pr')}")
+    aftermerge.note_merge(ctx, st.get("pr"))
+    summary.post(ctx, "factory")
+    host.labels(add=[L("done")], remove=[L("running"), L("review")])
+    host.close_issue()
+    split.release(ctx, host.issue()["body"])
+    ctx.save("merged by the merge queue")
+
+
+def _rejudge(ctx: Ctx, files: str) -> str:
+    """Send a delivered ticket to the judge once more: its verdict was about the branch without the newest base."""
+    st, host = ctx.status, ctx.host
+    st["rejudge_rounds"] = st.get("rejudge_rounds", 0) + 1
+    st["phase"] = "judge"
+    why = f"die eingearbeitete Basis hat Dateien dieses Tickets geändert ({files})"
+    host.comment(f"**Der Richter prüft noch einmal:** Vor dem Merge wurde `{st.get('base_branch')}` eingearbeitet, und "
+                 f"{why}. Der Richter hat den Stand davor geprüft, also urteilt er jetzt über den neuen.")
+    ctx.emit("pipeline", "pipeline", outcome="rejudge", detail=why[:300])
+    ctx.save("judge again after the base was brought in")
+    host.dispatch()
+    return why
 
 
 def merge_blockers(ctx: Ctx, verdict: dict | None, ticket: dict) -> list[str]:
@@ -288,7 +413,7 @@ def merge_blockers(ctx: Ctx, verdict: dict | None, ticket: dict) -> list[str]:
     return reasons
 
 
-def _freshen(ctx: Ctx, title: str) -> list[str]:
+def _freshen(ctx: Ctx, title: str, verdict: dict | None = None) -> list[str]:
     """Make sure the branch contains the current base branch and is still green.
 
     Another ticket may have been merged since this one started. Without a merge
@@ -306,15 +431,26 @@ def _freshen(ctx: Ctx, title: str) -> list[str]:
         base = f"origin/{st['base_branch']}"
     if gitops.git_ok(wt, "merge-base", "--is-ancestor", base, "HEAD"):
         return []
+    before = gitops.git(wt, "merge-base", "HEAD", base, check=False)
+    mine = set(gitops.changed_files(wt, before)) if before else set()
     if not gitops.merge(wt, base, ctx.cfg["delivery"]["author"]):
         raise BaseConflict(gitops.git(wt, "rev-parse", base))
+    theirs = set(gitops.git(wt, "diff", "--name-only", before, base, check=False).splitlines()) if before else set()
     st["base_sha"] = gitops.git(wt, "merge-base", "HEAD", base, check=False) or st["base_sha"]
     failed = [r.name for r in checks.run_all(ctx, wt) if not r.ok]
     if failed:
         return ["nach dem Einarbeiten des Basis-Branches schlagen Checks fehl: " + ", ".join(failed)]
     ctx.host.push(wt, st["branch"])
+    shared = sorted(mine & theirs)
+    if shared and verdict and verdict.get("passed") and ctx.cfg["delivery"].get("rejudge_after_base", True) \
+            and st.get("rejudge_rounds", 0) < REJUDGE_ROUNDS:
+        # The judge's scenarios passed on code the base has since changed: one more verdict before the merge.
+        raise Rejudge(", ".join(shared[:5]) + (f" und {len(shared) - 5} weitere" if len(shared) > 5 else ""))
     ctx.note("Vor dem Merge wurde der Basis-Branch eingearbeitet; der Richter hat den Stand davor geprüft.")
     return []
+
+
+REJUDGE_ROUNDS = 2   # per ticket: a base that keeps moving does not send it to the judge for ever
 
 
 def ci_result(ctx: Ctx, workflow: str, conclusion: str, run_id: str, sha: str) -> str:
@@ -447,7 +583,7 @@ def _merge_after_ci(ctx: Ctx) -> bool:
     ticket = contracts.read_json(ctx.run_dir / "ticket.json", "ticket")
     reasons, waiting = merge_blockers(ctx, verdict, ticket), False
     if not reasons:
-        reasons = _merge(ctx, ctx.status["pr"], verdict)
+        reasons = _merge_in_turn(ctx, ctx.status["pr"], verdict)
         waiting = bool(reasons)
     if reasons:
         _hold(ctx, reasons, waiting)
@@ -563,6 +699,8 @@ def _answer_human_review(ctx: Ctx, url: str) -> None:
 
 def human_outcome(ctx: Ctx, merged: bool) -> None:
     """What the human did with the pull request: the yardstick for advisory stations."""
+    if merged and ctx.status.get("merge_queued") and ctx.status.get("phase") == "delivered":
+        return queue_merged(ctx)   # the merge queue merged it, not a person
     ctx.emit("human", "human", outcome="merged" if merged else "closed")
     if merged:
         # The pull request targets the base branch, not the default branch, so GitHub does not
@@ -574,14 +712,14 @@ def human_outcome(ctx: Ctx, merged: bool) -> None:
     ctx.save("pull request " + ("merged" if merged else "closed"))
 
 
-def _start_project_checks(ctx: Ctx) -> None:
+def _start_project_checks(ctx: Ctx, branch: str | None = None) -> None:
     """Make the checks a branch protection requires run on the pull request.
 
     GitHub either holds the pull request's own workflows for an approval (a pull request opened with the job
     token), or starts none at all. Held runs are released: only they report on the pull request, so only they
     unblock it. Where nothing was held, the factory starts the workflows named in delivery.trigger_workflows on
     the ticket branch itself."""
-    branch = ctx.status["branch"]
+    branch = branch or ctx.status["branch"]
     sha = ctx.host.branch_head(branch)
     released = ctx.host.approve_waiting_runs(branch, sha) if sha else []
     if released:
@@ -590,7 +728,7 @@ def _start_project_checks(ctx: Ctx) -> None:
     for entry in ctx.cfg["delivery"].get("trigger_workflows") or []:
         workflow, inputs = (entry, {}) if isinstance(entry, str) else (entry["file"], entry.get("inputs") or {})
         try:
-            ctx.host.run_workflow(workflow, ctx.status["branch"], inputs)
+            ctx.host.run_workflow(workflow, branch, inputs)
             ctx.emit("pipeline", "pipeline", outcome="checks_requested", detail=workflow)
         except Exception as exc:   # the pull request exists; a check that did not start is said, not fatal
             ctx.note(f"Der Workflow {workflow} ließ sich für den Pull Request nicht starten: {str(exc)[:200]}")

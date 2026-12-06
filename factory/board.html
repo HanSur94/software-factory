@@ -1003,6 +1003,7 @@ function card(c, where) {
   if (c.round > 1) foot.append(el("span", "chip", "Runde " + c.round));
   if (MONEY ? c.spent : cardTokens(c)) foot.append(el("span", "chip", MONEY ? c.spent.toFixed(2) + " $" : toks(cardTokens(c)) + " Tokens"));
   if (c.verdict) foot.append(el("span", "chip " + (c.verdict.passed ? "ok" : "bad"), "Richter " + c.verdict.text));
+  if (c.reverted) foot.append(el("span", "chip bad", "Merge zurückgenommen, Auto-Merge pausiert"));
   if (c.evidence && c.evidence.items.length) foot.append(el("span", "chip", c.evidence.items.length + (c.evidence.items.length === 1 ? " Bild" : " Bilder")));
   else if (c.evidence && c.evidence.missing.length) foot.append(el("span", "chip warn", "Oberfläche ohne Bild"));
   const ci = (c.workflow.stations || []).find(s => s.id === "ci");
@@ -2059,6 +2060,7 @@ const ACTION = { started: ["▶", "gestartet", "acc"], restarted: ["↻", "neu a
                  left: ["!", "bleibt für dich", "bad"], saved: ["✓", "Stand nachgetragen", "ok"],
                  pr_review: ["◎", "PR-Review gestartet", "acc"],
                  pr_merged: ["✓", "PR gemergt", "ok"], pr_held: ["‖", "PR wartet", "warn"] };
+ACTION.reverted = ["↶", "Merge zurückgenommen", "bad"];   // its merge turned the base red (factory/aftermerge.py)
 const sinceMin = ts => (Date.now() - Date.parse(ts)) / 60000;
 
 // How the orchestrator is doing: on time, late, or never seen.

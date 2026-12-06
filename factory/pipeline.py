@@ -195,6 +195,13 @@ def _resume(ctx: Ctx, issue: dict) -> bool:
         guidance = [c["body"] for c in issue["comments"] if c["by_owner"] and since and c["created_at"] >= since]
         if guidance:
             ctx.feedback = "\n\n".join(guidance)
+        if st["phase"] == "reverted":
+            # Its merge turned the base red and was taken back (factory/aftermerge.py). Starting it again is the
+            # owner's word that automatic merges may go on; with its branch back, the CI log goes to the implementer.
+            if (st.get("reverted") or {}).get("restored"):
+                st["phase"] = "rework_ci"   # otherwise it stops again in _run_phases: nothing left to work on
+            if "reverted" in ctx.cfg["human"]["labels"]:
+                ctx.host.labels(remove=[ctx.label("reverted")])
         if st["phase"] == "judge" and st["stopped"] == JUDGE_UNSATISFIED and _judge_findings(ctx) is not None:
             # stopped because the judge stayed unsatisfied: one more round of rework
             st["phase"], st["round"] = "rework_judge", st["round"] + 1
@@ -481,6 +488,10 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
 
         elif phase == "judge":
             return "ready_for_judge"
+
+        elif phase == "reverted":
+            raise Stop("Der Merge dieses Tickets wurde zurückgenommen, und sein Branch ist nicht mehr da: "
+                       "bitte ein neues Ticket anlegen. Auto-Merge läuft wieder.")
 
         else:
             raise Stop(f"Ticket steht in Phase `{phase}` und kann von hier nicht weiterlaufen.")
