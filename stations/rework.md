@@ -22,6 +22,7 @@ The change on this branch was sent back by: **{{source}}**. Fix what is describe
 - Do not weaken or delete tests to get to green.
 - Before you finish, run the project's checks and do not stop while one fails because of your change:
 {{checks}}
+{{self_review}}
 
 ## Output
 

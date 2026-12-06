@@ -19,7 +19,7 @@ A GitHub issue with the label `factory:go` becomes a reviewed pull request here:
 
 <p align="center"><b><a href="https://hansur94.github.io/software-factory/?lang=en">Project page</a></b> · <a href="#quick-start">Quick start</a> · <a href="#board">Board</a> · <a href="CONTRIBUTING.md">Contributing</a> · <a href="README.de.md">Deutsch</a></p>
 
-> **Language:** The board, the settings page and the comments the factory writes on issues are in German. The machine page has a language switch for German and English; the other pages follow. The station prompts are in English. This README names the German labels where you need them to find a button. `CONTRIBUTING.md` and `SECURITY.md` are in German too.
+> **Language:** What the factory writes on issues and pull requests is in German or English: set `ui.language: en` (the default is `de`). The machine page has a language switch for German and English. The board and the settings page are still in German only, so this README names the German labels where you need them to find a button. The station prompts are in English.
 
 ## One real ticket
 
@@ -96,6 +96,10 @@ Parallel workers shorten the lead time. They do not save cost, and they use up t
 **On several runners.** All workers of a wave run in one job on one machine, so its cores, its memory or a Unity licence limit how wide a wave can be. With `pipeline.distributed_workers: true` the work job hands the wave out instead: the workflow starts one job per task, each on its own runner. A worker job checks out the ticket branch as it stands, runs its task, and pushes its commit to a branch of its own (`<ticket branch>--<task>`). A last job puts the commits onto the ticket branch in plan order, as a local wave does, and starts the run that goes on with the ticket. A commit that does not fit, or a task whose job never reported, runs again in that next run, in the ticket's folder. If a worker fails, the ticket stops and keeps what the others finished. The board shows for every run which runner it was on.
 
 A wave is handed out only when at least two runners can take the jobs. With GitHub's runners that is always so. With your own runners the factory reads the list of runners; the token of a job may not read it, so then `pipeline.worker_runners` says how many there are (0, the default, means unknown: the wave runs in the work job as before). Every wave that is handed out costs one more run of the workflow, and its jobs wait for free runners like any other job.
+
+While a wave is out, the board reads what each worker job has written so far: the ticket's "Technik" part names every worker with its state and its runner ("Arbeiter T2: läuft, Runner mac-2"), and the live view shows the workers' tool calls side by side. When the wave is collected, the ticket's history says which runner built which task.
+
+**Trying it without a model.** A dry run whose issue title contains "wave of 3" (2 to 6) plans that many independent tasks. With `pipeline.distributed_workers: true` in the project's overrides this starts the worker jobs and the `combine` job on real runners and spends no tokens: Actions → factory → Run workflow, tick "Trockenlauf", for an issue titled for example "Dry run: wave of 3".
 
 On GitHub these are four jobs with different permissions (`.github/workflows/run-ticket.yml`), and two more when a wave is handed out:
 
@@ -213,6 +217,18 @@ overrides:
 - **Cost:** Codex reports tokens, not money. The factory prices them with the table `agent.prices` (USD per million tokens by model). A role in Codex whose model has no price is refused when the configuration is read, because the ticket's budget could not be kept. Codex has no budget limit of its own: a single run ends at the station's time limit, the ticket at its budget.
 - **Skills:** Codex has no Skill tool. The prompt says where the skill files are, and a run that reads a skill's file counts as having used it.
 - The model of a role must belong to its harness: `roles.reviewer.model: claude-opus-5-5` with `harness: codex` is refused.
+
+**Comparing two harnesses on one ticket.** A local run can build the same ticket a second time with every station in another CLI:
+
+```bash
+python3 -m factory local --repo . --issue 7 --issue-file issue.md                   # the ordinary run
+python3 -m factory local --repo . --issue 7 --issue-file issue.md --harness codex   # the same ticket, every station in Codex
+python3 -m factory board --local ~/.cache/software-factory/<repo>/state ~/.cache/software-factory/<repo>/compare/codex/state
+```
+
+- The comparison run is kept apart: its own state, worktree and plugin cache under `compare/<harness>/` in the project's workdir, and its own branch (`factory/codex/7-...`). Both results stay.
+- `agent.compare.<harness>` says which model each role gets there; `default` is for a role without a line. A role whose model already belongs to that harness keeps it.
+- The board's overview shows a card "Vergleich" for every ticket it finds in more than one of these folders: cost, time, tokens, tool calls, rework rounds and the verdicts of review and judge per run, and cost and time per station.
 
 A new harness is one module next to `claude.py` and one line in `factory/harness/__init__.py`.
 
@@ -445,6 +461,11 @@ Below the board is a table of all tickets: duration and cost per station, workin
 
 A check that ends at its time limit has not failed a test. It runs once more before it counts as failed (`verify.retry_timed_out_checks`), and the report says how many failed checks ended that way. If that is most of them, raise the check's `timeout_minutes` in the project's profile or make the suite faster.
 
+**Measures against rework rounds** (`pipeline.measures`) can be switched on one at a time. Every agent run notes the measures it worked under, and the report and the quality card show the tickets with a measure next to those without. The tickets without are mostly the older ones, so read it as before and after. Switch on one, count for two weeks, then the next:
+
+- `self_review` (on): as its last step the implementer goes through its own diff against the list the reviewer uses (`stations/_review-checklist.md`, one file for both).
+- `observable_criteria` (off): the planner writes every acceptance criterion as behaviour that can be observed from outside the code, and the plan check looks for it. This is for tickets the judge sends back.
+
 For this the factory reads every agent run line by line and publishes its state before every station and about every 15 seconds while it runs.
 
 ## Running locally
@@ -528,7 +549,7 @@ Still open:
 - An automatic merge by the job token triggers no further workflows and is not counted as a human verdict.
 - The judge plays scenarios through the command line. For games (measurements, sliced screenshots) there is no implementation yet.
 - Pull requests opened by the job token trigger no other workflows. A project with required checks on pull requests needs its own token for that.
-- The board, the settings page and the factory's comments on issues are in German only. The machine page speaks German and English; its texts are in `factory/i18n/`, one file per language.
+- The board and the settings page are in German only. The machine page speaks German and English (switch at the top right), and so does everything the factory writes on issues and pull requests (`ui.language: de | en`, per project in its overrides). Commands people type (`/approve`) and label names are the same in both. The texts are in `factory/i18n/`, one file per language. What an agent writes (questions, findings, the plan's summary) is in the language of the issue.
 
 ## License
 

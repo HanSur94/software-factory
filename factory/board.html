@@ -176,7 +176,7 @@
   .ov-quality table { border-collapse: collapse; width: 100%; font: 12px var(--mono); margin-top: 4px; }
   .ov-quality th { text-align: left; font-weight: 500; color: var(--muted); padding: 4px 10px 4px 0; }
   .ov-quality td { padding: 4px 10px 4px 0; border-top: 1px solid var(--line); color: var(--text-2); white-space: nowrap; }
-  .ov-quality td:first-child { color: var(--text); } .ov-quality .ov-qwrap { overflow-x: auto; }
+  .ov-quality td:first-child { color: var(--text); } .ov-compare th[scope="row"] { color: var(--text); padding-right: 18px; } .ov-compare td { white-space: normal; } .ov-quality .ov-qwrap { overflow-x: auto; }
   .ov-quality .ov-qline { font-size: 12.5px; color: var(--text-2); margin: 0 0 6px; } .ov-quality .ov-qline b { color: var(--text); font-weight: 600; }
   #quality { margin: 0 0 22px; } body[data-view="home"] #quality, body[data-view="missing"] #quality { display: none; }
   .ov-axis { display: flex; justify-content: space-between; font: 12px var(--mono); color: var(--muted); margin-top: 4px; }
@@ -1568,7 +1568,11 @@ function panel(c) {
   const pair = (k, v) => { if (!v) return; kv.append(el("dt", null, k)); const dd = el("dd"); dd.append(v); kv.append(dd); };
   if (c.branch) { const v = el("span"); v.append(c.branch_url ? link(c.branch_url, c.branch) : el("code", null, c.branch)); if (c.base) v.append(" → " + c.base); pair("Branch", v); }
   pair("Worktree", c.worktree ? el("code", null, c.worktree) : null);
-  for (const wk of c.workers || []) pair(`Arbeiter ${wk.task}`, el("code", null, wk.worktree));
+  for (const wk of c.workers || []) {
+    // A wave that is out on other runners (pipeline.distributed_workers): which runner has the task, and how far it is.
+    const out = wk.state_text ? [wk.state_text, wk.runner ? "Runner " + wk.runner : wk.host === "github-hosted" ? "GitHub-Runner" : "", wk.error].filter(Boolean).join(", ") : "";
+    pair(`Arbeiter ${wk.task}`, out ? el("span", null, out) : el("code", null, wk.worktree));
+  }
   if (w.totals.tokens && Object.keys(w.totals.tokens).length) pair("Tokens", tokens(w.totals.tokens).replace("Tokens: ", ""));
   if (plan(w.totals.subscription)) pair("Claude-Abo", plan(w.totals.subscription));
   if (w.run_urls.length > 1) { const v = el("span"); w.run_urls.forEach((u, i) => { if (i) v.append(" · "); v.append(link(u, `${i + 1}`)); }); pair("Läufe", v); }
@@ -2826,6 +2830,7 @@ function throughputCard(data) {
 // merged, and which station sent the others back. Per week (by the week a ticket started) and per project.
 const QCAUSE = { checks: "Checks", review: "Review", judge: "Richter", ci: "CI des Projekts", human: "dein Review" };
 const QKIND = { correctness: "Verhalten", tests: "Tests", scope: "Umfang", style: "Stil", security: "Sicherheit", other: "ohne Angabe" };
+const QMEASURE = { self_review: "Selbst-Review des Implementierers", observable_criteria: "Kriterien als beobachtbares Verhalten" };
 const share = r => r == null ? "–" : Math.round(r * 100) + " %";
 function qualityCard(projects, data) {
   const q = (data.overview || {}).quality;
@@ -2859,12 +2864,47 @@ function qualityCard(projects, data) {
     }
     wrap.append(t); return wrap;
   };
+  // Measures against rework rounds (pipeline.measures): the tickets that ran under one, next to those that did not.
+  const measured = (q.measures || []).filter(m => m.with.delivered);
+  if (measured.length) {
+    box.append(el("div", "ov-label", "Maßnahmen: Tickets mit und ohne"));
+    box.append(table("Maßnahme", measured.flatMap(m => [[QMEASURE[m.measure] || m.measure, m.with], ["ohne (meist die älteren)", m.without]])));
+  }
   const week = w => "KW " + Number(w.week.slice(-2)) + " " + w.week.slice(0, 4);
   const weeks = (q.weeks || []).filter(w => w.delivered);
   if (weeks.length) { box.append(el("div", "ov-label", "Je Woche, nach dem Start des Tickets")); box.append(table("Woche", weeks.map(w => [week(w), w]))); }
   const per = projects.filter(p => p.quality && p.quality.delivered);
   if (per.length > 1) { box.append(el("div", "ov-label", "Je Projekt")); box.append(table("Projekt", per.map(p => [p.name || p.source, p.quality]))); }
   return box;
+}
+
+// A ticket that ran in more than one agent CLI (factory/compare.py, `factory local --harness codex`): its runs side
+// by side. Money is shown here whatever board.show_cost says: what a run costs is what the comparison is for.
+function compareCards(data) {
+  return (data.comparisons || []).map(c => {
+    const box = card_("ov-quality ov-compare", `Vergleich: #${c.number} ${c.title}`, null);
+    const wrap = el("div", "ov-qwrap"), t = el("table"), head = el("tr");
+    head.append(el("td"));
+    for (const r of c.runs) { const th = el("th", null, r.harness || "noch kein Lauf"); th.scope = "col"; th.title = r.models.join(", "); head.append(th); }
+    t.append(head);
+    const row = (label, cell) => {
+      const tr = el("tr"), h = el("th", null, label); h.scope = "row"; tr.append(h);
+      for (const r of c.runs) tr.append(el("td", null, cell(r)));
+      t.append(tr);
+    };
+    row("Stand", r => r.step || "–");
+    row("Kosten", r => usd(r.cost));
+    row("Arbeitszeit der Stationen", r => dur(r.work_seconds));
+    row("Tokens Eingabe", r => toks(r.tokens_in));
+    row("Tokens Ausgabe", r => toks(r.tokens_out));
+    row("Werkzeug-Aufrufe", r => num(r.tool_calls));
+    row("Nacharbeits-Runden", r => String(r.reworks));
+    row("Review", r => r.review || "–");
+    row("Richter", r => r.judge || "–");
+    for (const st of c.stations) row(st.title, r => { const s = r.stations[st.id]; return s && [usd(s.cost), dur(s.seconds)].filter(v => v !== "–").join(", ") || "–"; });
+    wrap.append(t); box.append(wrap);
+    return box;
+  });
 }
 
 // On a project's own board the same card, for that project alone, above the table of all tickets.
@@ -2958,6 +2998,7 @@ function home(projects, all, data) {
   box.append(projectsCard(projects, all));
   const pair2 = el("div", "ov-pair"); pair2.append(throughputCard(data)); const q = quotaCard(data); if (q) pair2.append(q); box.append(pair2);
   const quality = qualityCard(projects, data); if (quality) box.append(quality);
+  for (const c of compareCards(data)) box.append(c);
   box.append(feedCard(projects, data));
 }
 

@@ -28,7 +28,7 @@ import yaml
 from . import boardversion, cleanup, config, connect, floormap, flowlog, keepalive, machine, overview, projectci, runners, settings, usage, watch
 from . import judge as judging
 from .config import ROOT
-from . import quality
+from . import compare, quality
 
 COLUMNS = [
     ("proposed", "Vorschlag"), ("queue", "Eingang"), ("plan", "Planung"), ("build", "Umsetzung"), ("verify", "Prüfung"),
@@ -103,6 +103,8 @@ def _front_matter(text: str | None) -> dict:
 def _model(name: str | None) -> str:
     if not name or name == "fake":
         return "Trockenlauf" if name else ""
+    if not name.startswith("claude-"):
+        return name   # another provider's model keeps its own name (gpt-6.2-sol), not Claude's way of writing one
     parts = name.removeprefix("claude-").split("-")
     return f"{parts[0].capitalize()} {'.'.join(parts[1:])}".strip()
 
@@ -146,7 +148,8 @@ def workflow(status: dict, ticket: dict, verdict: dict | None, events: list[dict
         summaries["implementer"] = f"{done} von {len(tasks)} Tasks" + (f", {rework} Nacharbeit" if rework else "")
         at_once = [w["task"] for w in status.get("workers") or []]
         if at_once:
-            summaries["implementer"] += f" · {', '.join(at_once)} laufen gleichzeitig, jeder in einem eigenen Ordner"
+            where = "auf einem eigenen Runner" if (status.get("wave") or {}).get("tasks") else "in einem eigenen Ordner"
+            summaries["implementer"] += f" · {', '.join(at_once)} laufen gleichzeitig, jeder {where}"
     e = last(("plan_check",))
     if e:
         summaries["plan_check"] = ("bestanden" if e["outcome"] == "pass" else "Überarbeitung verlangt") + f" ({e.get('detail', '')})"
@@ -188,7 +191,7 @@ def workflow(status: dict, ticket: dict, verdict: dict | None, events: list[dict
         runs = [{"model": _model(e.get("model")), "effort": e.get("effort", ""), "cost": e.get("cost_usd", 0.0),
                  "seconds": e.get("duration_s", 0.0), "ok": e.get("outcome") != "error", "round": e.get("round", 1),
                  "label": "Nacharbeit" if e["station"] == "rework" else ("Triage" if e["station"] == "triage" else ""),
-                 "task": e.get("task", ""),
+                 "task": e.get("task", ""), "harness": e.get("harness", ""),
                  # None = this run was made before skills were recorded
                  "skills_used": e.get("skills_used"), "skills_offered": e.get("skills_offered") or [],
                  "mcp_offered": e.get("mcp_offered") or [], "mcp_used": e.get("mcp_used") or [],
@@ -343,6 +346,28 @@ def github_state_files(repo: str, branch: str, folder: str) -> tuple[dict, dict]
 
 def local_ticket_files(state_dir: Path, number: int) -> tuple[dict, dict]:
     return read_folder(state_dir / "tickets" / str(number))
+
+
+WORKER_STATES = {"waiting": "wartet auf einen Runner", "running": "läuft", "done": "fertig", "failed": "fehlgeschlagen"}
+
+
+def wave_out(card: dict, dirs: dict) -> None:
+    """While a ticket's wave is out on other runners (pipeline.distributed_workers): what each worker job has
+    written so far. `dirs` is tickets/<n>/workers/ as task -> files. Every job writes only its own folder there
+    (factory/distributed.py); the ticket's own files get it when the wave is collected. Until then the card takes
+    each worker's runner and state, and the live view of the ticket shows the workers' tool calls side by side."""
+    lines = []
+    for w in card["workers"]:
+        files = dirs.get(w["task"]) or {}
+        started, result = _json(files.get("worker.json")) or {}, _json(files.get("result.json"))
+        state = ("failed" if result.get("error") else "done") if result else "running" if started else "waiting"
+        w.update(runner=(result or started).get("runner") or "", host=(result or started).get("host") or "",
+                 state=state, state_text=WORKER_STATES[state], error=(result or {}).get("error") or "",
+                 started=started.get("started") or "")
+        lines += [a for a in (_json(line) for line in (files.get("activity.jsonl") or "").splitlines()) if a]
+    if lines:
+        flow = card["workflow"]
+        flow["activity"] = sorted(flow["activity"] + lines, key=lambda a: a.get("ts", ""))[-150:]
 
 
 def read_folder(root: Path) -> tuple[dict, dict]:
@@ -669,6 +694,7 @@ def card(repo: str, number: int, files: dict, issue: dict | None, url_base: str 
         "pr_url": status.get("pr") if str(status.get("pr") or "").startswith("http") else None,
         "branch": status.get("branch"), "base": status.get("base_branch"), "worktree": status.get("worktree"),
         "workers": status.get("workers") or [],
+        "wave_out": bool((status.get("wave") or {}).get("tasks")),   # its workers run as jobs of their own (wave_out below)
         "reverted": status.get("phase") == "reverted",   # its merge turned the base red and was taken back
         "evidence": evidence_of(files.get("evidence.json")),
         "floorplan": floorplan_of(files.get("floorplan.json")),
@@ -988,6 +1014,12 @@ def github_cards(repo: str, branch: str, extra: dict | None = None) -> list[dict
         closed_issue(c, states.get(c["number"]))
     follow_parts(cards)
     for c in cards:
+        if c["wave_out"]:   # one more query, only for a ticket whose workers are out right now
+            try:
+                wave_out(c, github_state_files(repo, branch, f"tickets/{c['number']}/workers")[1])
+            except Exception:   # the card still says that the wave is out
+                wave_out(c, {})
+    for c in cards:
         conflicted_pr(c, c["ci"])
         c["workflow"]["stations"].append(ci_station(c, c["ci"]))
     return cards
@@ -1073,6 +1105,8 @@ def local_cards(state_dir: Path) -> list[dict]:
         if d.is_dir() and d.name.isdigit():
             files = {f.name: f.read_text() for f in d.iterdir() if f.is_file() and f.suffix in (".json", ".jsonl", ".md")}
             cards.append(card(name, int(d.name), files, None, None))
+            if cards[-1]["wave_out"]:
+                wave_out(cards[-1], read_folder(d / "workers")[1])
     for c in cards:   # a local run has no pull request on GitHub, so no CI either
         c["ci"] = None
         c["workflow"]["stations"].append({**ci_station(c, None), "state": "skipped", "summary": "lokaler Lauf, keine CI"})
@@ -1223,6 +1257,7 @@ def board(repos: list[str], local: list[str], branch: str, pending: dict | None 
         p["running"] = sum(c["source"] == p["source"] and c["running"] for c in cards)
     return {"columns": [{"id": cid, "title": title} for cid, title in COLUMNS], "cards": cards, "errors": errors, "notes": notes,
             "projects": projects, "overview": overview.build(cards, projects),
+            "comparisons": compare.pairs(cards, local),   # a ticket that ran in more than one harness (factory/compare.py)
             "subscription": plan, "subscription_source": plan_source, "show_cost": _show_cost(), "updated": time.strftime("%H:%M:%S"),
             "disk": {"free_gb": round(watch.free_disk_gb(), 1), "min_gb": min_free_gb}}
 

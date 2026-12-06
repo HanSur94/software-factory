@@ -270,6 +270,19 @@
           "type": "integer",
           "minimum": 0
         },
+        "measures": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Changes meant to lower the rework rounds; each can be switched on alone (factory/quality.py).",
+          "properties": {
+            "self_review": {
+              "type": "boolean"
+            },
+            "observable_criteria": {
+              "type": "boolean"
+            }
+          }
+        },
         "escalate_after": {
           "type": "integer",
           "minimum": 0
@@ -653,6 +666,17 @@
         }
       }
     },
+    "ui": {
+      "type": "object",
+      "properties": {
+        "language": {
+          "enum": [
+            "de",
+            "en"
+          ]
+        }
+      }
+    },
     "board": {
       "type": "object",
       "properties": {
@@ -739,6 +763,14 @@
             },
             "required": ["input", "output"],
             "additionalProperties": false
+          }
+        },
+        "compare": {
+          "description": "For a comparison run (factory local --harness NAME): the model each role gets in that harness; default is for a role without a line.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/$defs/model" }
           }
         },
         "versions": {

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from . import contracts, hosts
+from . import contracts, hosts, i18n
 from .context import Ctx
 
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
@@ -43,29 +43,30 @@ def _where(f: dict) -> str:
 
 
 def payload(review: dict, summary: str, patches: dict[str, str | None], sha: str, round_no: int, *,
-            title: str = "Review der Factory", approve: bool = False) -> dict:
+            title: str = "", approve: bool = False, lang: str = i18n.DEFAULT) -> dict:
     """The body of POST /pulls/{n}/reviews. A blocking finding goes on its line when that line is part of the diff;
     GitHub refuses a comment anywhere else, so the rest goes into the review's text. approve: a review without
     blocking findings is posted as an approval (the PR agent), not as a comment (the factory's own pull requests)."""
+    def t(key: str, **values) -> str:
+        return i18n.t(lang, key, **values)
     lines = {path: diff_lines(patch) for path, patch in patches.items()}
     comments, elsewhere = [], []
     for f in review["blocking"]:
         path = (f.get("file") or "").removeprefix("./")
         if path and f.get("line") in lines.get(path, ()):
-            comments.append({"path": path, "line": f["line"], "side": "RIGHT", "body": f"**Blockierend:** {f['text']}"})
+            comments.append({"path": path, "line": f["line"], "side": "RIGHT", "body": t("gh.review.blocking", text=f["text"])})
         else:
             elsewhere.append(f"- {_where(f)}{f['text']}")
     changes = review["verdict"] == "changes"
-    parts = [f"**{title}** (Runde {round_no}): "
-             + ("Änderungen nötig." if changes else "freigegeben.")]
+    parts = [t("gh.review.head.changes" if changes else "gh.review.head.approved", title=title or t("gh.review.title"), round=round_no)]
     if summary.strip():
         parts += ["", summary.strip()]
     if elsewhere:
-        parts += ["", "**Blockierend, außerhalb des Diffs**", *elsewhere]
+        parts += ["", t("gh.review.elsewhere"), *elsewhere]
     if review.get("needs_human"):
-        parts += ["", "**Entscheidest du**", *[f"- {_where(f)}{f['text']}" for f in review["needs_human"]]]
+        parts += ["", t("gh.review.needs_human"), *[f"- {_where(f)}{f['text']}" for f in review["needs_human"]]]
     if review["minor"]:
-        parts += ["", "**Unkritisch**", *[f"- {_where(f)}{f['text']}" for f in review["minor"]]]
+        parts += ["", t("gh.review.minor"), *[f"- {_where(f)}{f['text']}" for f in review["minor"]]]
     return {"commit_id": sha, "event": "REQUEST_CHANGES" if changes else "APPROVE" if approve else "COMMENT",
             "body": "\n".join(parts), "comments": comments}
 
@@ -87,9 +88,9 @@ def post(ctx: Ctx, url: str) -> str:
     # With a second identity an approving review is an approval. Without one GitHub takes only a comment from the
     # author of the pull request, and the review says so instead of asking for what GitHub refuses.
     second = hosts.review_identity()
-    body = payload(review, summary, patches, head, st.get("round", 1), approve=second)
+    body = payload(review, summary, patches, head, st.get("round", 1), approve=second, lang=ctx.lang)
     if not second and body["event"] == "COMMENT":
-        body["body"] = hosts.comment_only(body["body"])
+        body["body"] = hosts.comment_only(body["body"], ctx.lang)
     event = host.post_review(url, body)
     st["review_posted"] = head
     ctx.emit("pipeline", "pipeline", outcome="review_posted",   # not station review: that is the reviewer's verdict

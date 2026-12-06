@@ -121,6 +121,11 @@ def work(ctx: Ctx, task_id: str) -> dict:
     where = runtime_info()
     result = {"task": task_id, "sha": None, "error": None, "spent_usd": 0.0, "runner": where.get("runner") or "",
               "host": where.get("host") or ""}
+    # For the board while the job runs: which runner has this task. The result is written only at the end, and
+    # the live view of the run follows in this folder as the agent works (Ctx.publish).
+    (own.run_dir / "worker.json").write_text(json.dumps(
+        {"task": task_id, "runner": result["runner"], "host": result["host"], "started": events.now()}) + "\n")
+    own.save(f"worker {task_id} started", progress=True)
     try:
         stations.implement(own, path, task, budget_cap=float(wave.get("share") or 0) or None)
         checks.protect_paths(own, path)
@@ -128,7 +133,7 @@ def work(ctx: Ctx, task_id: str) -> dict:
             result["sha"] = gitops.head(path)
             ctx.host.push(path, branch)
     except (stations.StationError, stations.BudgetExceeded, contracts.ContractError, gitops.GitError, checks.DiskFull) as exc:
-        result["error"] = "Budget des Tickets aufgebraucht" if isinstance(exc, stations.BudgetExceeded) else str(exc)[:500]
+        result["error"] = ctx.t("gh.stop.budget") if isinstance(exc, stations.BudgetExceeded) else str(exc)[:500]
     finally:
         # The folder goes, the branch stays: on this machine until the wave is collected, and on the remote.
         gitops.git(ctx.repo, "worktree", "remove", "--force", str(path), check=False)

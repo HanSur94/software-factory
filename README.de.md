@@ -17,7 +17,7 @@ Ein GitHub-Issue mit dem Label `factory:go` wird hier zu einem geprüften Pull R
   <a href="https://hansur94.github.io/software-factory/"><img src="docs/assets/belt-de.svg" alt="Das Fließband: Ein Ticket fällt ein, Roboterarme stempeln, planen, schweißen und siegeln es, und es verlässt das Band als Pull Request" width="100%"></a>
 </p>
 
-<p align="center"><b><a href="https://hansur94.github.io/software-factory/">Projektseite</a></b> · <a href="#schnellstart">Schnellstart</a> · <a href="#board">Board</a> · <a href="CONTRIBUTING.md">Mitmachen</a></p>
+<p align="center"><b><a href="https://hansur94.github.io/software-factory/">Projektseite</a></b> · <a href="#schnellstart">Schnellstart</a> · <a href="#board">Board</a> · <a href="CONTRIBUTING.de.md">Mitmachen</a></p>
 
 > 🇬🇧 **English:** [README.md](README.md)
 
@@ -96,6 +96,10 @@ Parallele Arbeiter verkürzen den Durchlauf. Kosten sparen sie nicht, und das Ab
 **Auf mehreren Runnern.** Alle Arbeiter einer Welle laufen in einem Job auf einem Rechner; dessen Kerne, Arbeitsspeicher oder eine Unity-Lizenz begrenzen, wie breit eine Welle sein kann. Mit `pipeline.distributed_workers: true` gibt der Arbeits-Job die Welle stattdessen ab: Der Workflow startet einen Job je Task, jeden auf einem eigenen Runner. Ein Arbeiter-Job checkt den Ticket-Branch aus, wie er steht, arbeitet seinen Task ab und pusht seinen Commit auf einen eigenen Branch (`<Ticket-Branch>--<Task>`). Ein letzter Job setzt die Commits in der Reihenfolge des Plans auf den Ticket-Branch, wie eine lokale Welle es tut, und startet den Lauf, der mit dem Ticket weitermacht. Ein Commit, der nicht passt, oder ein Task, dessen Job sich nie gemeldet hat, läuft in diesem nächsten Lauf noch einmal, im Ordner des Tickets. Fällt ein Arbeiter aus, hält das Ticket an und behält, was die anderen fertig haben. Das Board zeigt zu jedem Lauf, auf welchem Runner er war.
 
 Eine Welle wird nur abgegeben, wenn mindestens zwei Runner die Jobs nehmen können. Bei GitHubs Runnern ist das immer so. Bei eigenen Runnern liest die Factory die Liste der Runner; das Token eines Jobs darf sie nicht lesen, dann sagt `pipeline.worker_runners`, wie viele es sind (0, die Vorgabe, heißt unbekannt: Die Welle läuft wie bisher im Arbeits-Job). Jede abgegebene Welle kostet einen weiteren Lauf des Workflows, und ihre Jobs warten auf freie Runner wie jeder andere Job.
+
+Solange eine Welle draußen ist, liest das Board, was jeder Arbeiter-Job bisher geschrieben hat: Unter „Technik“ steht jeder Arbeiter mit Stand und Runner („Arbeiter T2: läuft, Runner mac-2“), und die Live-Ansicht zeigt die Werkzeug-Aufrufe der Arbeiter nebeneinander. Ist die Welle eingesammelt, steht im Verlauf des Tickets, welcher Runner welchen Task gebaut hat.
+
+**Ohne Modell ausprobieren.** Ein Trockenlauf, dessen Issue-Titel „wave of 3“ (2 bis 6) enthält, plant so viele unabhängige Tasks. Mit `pipeline.distributed_workers: true` in den Overrides des Projekts startet das die Arbeiter-Jobs und den Job `combine` auf echten Runnern und kostet keine Tokens: Actions → factory → Run workflow, Haken bei „Trockenlauf“, für ein Issue mit dem Titel zum Beispiel „Dry run: wave of 3“.
 
 Auf GitHub sind das vier Jobs mit unterschiedlichen Rechten (`.github/workflows/run-ticket.yml`), und zwei weitere, wenn eine Welle abgegeben wird:
 
@@ -213,6 +217,18 @@ overrides:
 - **Kosten:** Codex meldet Tokens, kein Geld. Die Factory rechnet sie mit der Tabelle `agent.prices` um (USD je Million Tokens je Modell). Eine Rolle in Codex, deren Modell keinen Preis hat, wird beim Lesen der Konfiguration abgelehnt, weil das Budget des Tickets sonst nicht zu halten wäre. Codex hat keine eigene Budgetgrenze: Ein einzelner Lauf endet am Zeitlimit der Station, das Ticket an seinem Budget.
 - **Skills:** Codex hat kein Skill-Werkzeug. Der Prompt sagt, wo die Skill-Dateien liegen, und ein Lauf, der die Datei eines Skills liest, gilt als Lauf, der ihn benutzt hat.
 - Das Modell einer Rolle muss zu ihrem Harness gehören: `roles.reviewer.model: claude-opus-5-5` mit `harness: codex` wird abgelehnt.
+
+**Zwei Harnesse an einem Ticket vergleichen.** Ein lokaler Lauf kann dasselbe Ticket ein zweites Mal bauen, jede Station in einer anderen CLI:
+
+```bash
+python3 -m factory local --repo . --issue 7 --issue-file issue.md                   # der normale Lauf
+python3 -m factory local --repo . --issue 7 --issue-file issue.md --harness codex   # dasselbe Ticket, jede Station in Codex
+python3 -m factory board --local ~/.cache/software-factory/<repo>/state ~/.cache/software-factory/<repo>/compare/codex/state
+```
+
+- Der Vergleichslauf bleibt getrennt: eigener Stand, eigener Worktree und eigener Plugin-Cache unter `compare/<harness>/` im Arbeitsordner des Projekts, und ein eigener Branch (`factory/codex/7-...`). Beide Ergebnisse bleiben stehen.
+- `agent.compare.<harness>` sagt, welches Modell jede Rolle dort bekommt; `default` gilt für eine Rolle ohne eigene Zeile. Eine Rolle, deren Modell schon zu dem Harness gehört, behält es.
+- Die Übersicht des Boards zeigt eine Karte „Vergleich“ für jedes Ticket, das sie in mehr als einem dieser Ordner findet: Kosten, Zeit, Tokens, Werkzeug-Aufrufe, Nacharbeits-Runden und die Urteile von Review und Richter je Lauf, dazu Kosten und Zeit je Station.
 
 Ein neuer Harness ist ein Modul neben `claude.py` und eine Zeile in `factory/harness/__init__.py`.
 
@@ -336,7 +352,7 @@ Am einfachsten über die Web-Oberfläche: im Board oben rechts „+ Projekt verb
 1. Repo eintragen (Name als `owner/name` oder die Adresse von GitHub; deine eigenen Repos werden vorgeschlagen) und „Prüfen" klicken. Die Seite zeigt, was schon da ist und was fehlt, und schlägt aus den Dateien des Repos Setup und Checks vor.
 2. Ziel-Branch, Runner und die Kommandos der Checks ansehen oder ändern, dann „Verbinden".
 3. Die Seite legt die Labels an, erlaubt Actions, Pull Requests zu öffnen, öffnet einen Pull Request mit Profil, Workflow und Ticket-Vorlage und nimmt das Projekt ins Board auf. Arbeitet das Projekt nicht auf dem Standard-Branch, kommt ein zweiter Pull Request dazu, der nur den Workflow auf den Standard-Branch bringt.
-4. Für dich bleibt: die Pull Requests mergen und den Zugang zu Claude als Secret eintragen. Die Seite zeigt das Kommando; den Token fasst sie nicht an.
+4. Für dich bleibt: die Pull Requests mergen und den Zugang der Agents als Secret eintragen (für Claude Code `CLAUDE_CODE_OAUTH_TOKEN`, für Stationen in der Codex CLI `CODEX_API_KEY`). Die Seite zeigt das Kommando; den Token fasst sie nicht an.
 
 Auf einen Branch, an dem gearbeitet wird, schreibt die Seite nie direkt. Ein verbundenes Projekt zeigt unter seinem Namen jederzeit denselben Stand („Stand neu prüfen"), und „aus dem Board nehmen" entfernt es wieder aus der Anzeige.
 
@@ -440,6 +456,11 @@ Unter dem Board steht eine Tabelle über alle Tickets: Dauer und Kosten je Stati
 
 Ein Check, der an seinem Zeitlimit endet, ist an keinem Test gescheitert. Er läuft einmal neu, bevor er als fehlgeschlagen zählt (`verify.retry_timed_out_checks`), und der Bericht sagt, wie viele fehlgeschlagene Checks so endeten. Sind das die meisten, heb `timeout_minutes` des Checks im Profil des Projekts an oder mach die Suite schneller.
 
+**Maßnahmen gegen Nacharbeits-Runden** (`pipeline.measures`) lassen sich einzeln einschalten. Jeder Lauf eines Agenten merkt sich, unter welchen Maßnahmen er lief, und der Bericht und die Karte „Qualität“ stellen die Tickets mit einer Maßnahme neben die ohne. Die Tickets ohne sind meist die älteren; lies es als Vorher und Nachher. Schalte eine ein, zähl zwei Wochen, dann die nächste:
+
+- `self_review` (an): Als letzten Schritt geht der Implementierer sein eigenes Diff gegen die Liste durch, nach der auch der Reviewer prüft (`stations/_review-checklist.md`, eine Datei für beide).
+- `observable_criteria` (aus): Der Planer schreibt jedes Kriterium als Verhalten, das man von außen sieht, und die Plan-Prüfung achtet darauf. Das ist für Tickets, die der Richter zurückschickt.
+
 Die Factory liest dafür jeden Agent-Lauf Zeile für Zeile mit und veröffentlicht ihren Stand vor jeder Station und währenddessen etwa alle 15 Sekunden.
 
 ## Lokal laufen lassen
@@ -521,7 +542,7 @@ Noch offen gegenüber der Spezifikation:
 - Ein automatischer Merge durch den Job-Token löst keine weiteren Workflows aus und wird nicht als menschliches Urteil gezählt.
 - Der Richter spielt Szenarien über die Kommandozeile durch. Für Spiele (Messwerte, zerlegte Screenshots) fehlt die Umsetzung.
 - Pull Requests, die der Job-Token öffnet, lösen keine anderen Workflows aus. Ein Projekt mit Pflicht-Checks auf Pull Requests braucht dafür einen eigenen Token.
-- Englisch spricht bisher nur die Rechner-Seite (Schalter oben rechts, neben Hell und Dunkel). Board, Einstellungen und die Kommentare der Factory sind auf Deutsch. Die Texte der übersetzten Seite stehen in `factory/i18n/`, eine Datei je Sprache.
+- Board und Einstellungen gibt es nur auf Deutsch. Englisch sprechen die Rechner-Seite (Schalter oben rechts, neben Hell und Dunkel) und alles, was die Factory in Issues und Pull Requests schreibt (`ui.language: de | en`, je Projekt in dessen Overrides). Befehle (`/approve`) und Labels sind in beiden Sprachen gleich. Die Texte stehen in `factory/i18n/`, eine Datei je Sprache. Was ein Agent schreibt (Rückfragen, Befunde, die Zusammenfassung des Plans), steht in der Sprache des Issues.
 
 ## Lizenz
 

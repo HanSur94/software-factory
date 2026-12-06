@@ -16,7 +16,7 @@ import yaml
 from . import backlog, contracts, deliver as delivery, floormap, gitops, harness, judge as judging, machine, orchestrator, pipeline, plugins, pragent, projectci, report
 from .config import check, deep_merge, load_config, workdir
 from .context import Ctx, new_status
-from . import quality, sandbox
+from . import compare, quality, sandbox
 from .hosts import GitHubHost, LocalHost
 from .state import BranchState, LocalState
 
@@ -50,6 +50,9 @@ def make_ctx(args, *, local: bool, with_state: bool = True) -> Ctx:
     if getattr(args, "budget", None):
         cfg["limits"]["budget_usd_per_ticket"] = args.budget
     wd = workdir(repo)
+    if local and getattr(args, "harness", None):   # a comparison run: every role in this harness, in a workdir of its own
+        cfg = check(compare.in_harness(cfg, args.harness), f"--harness {args.harness}")
+        wd = compare.place(wd, args.harness)
     ctx = Ctx(cfg=cfg, profile=profile, repo=repo, workdir=wd, ticket=args.issue, run_dir=wd,
               status=new_status(args.issue), base_ref=base_ref, base_branch=base_branch)
     if not with_state:
@@ -61,6 +64,7 @@ def make_ctx(args, *, local: bool, with_state: bool = True) -> Ctx:
     if (ctx.run_dir / "status.json").exists():
         ctx.status = contracts.read_json(ctx.run_dir / "status.json", "status")
     ctx.host = LocalHost(Path(args.issue_file), args.issue, ctx.run_dir) if local else GitHubHost(repo, args.issue)
+    ctx.host.lang = ctx.lang   # the few texts a host writes itself
     return ctx
 
 
@@ -86,10 +90,7 @@ def _settle() -> int:
             print(f"[factory] #{ctx.ticket}: the work of this run is done, but its state could not be saved "
                   f"({UNSAVED}). The orchestrator starts the ticket again from the last saved phase.", flush=True)
             try:
-                ctx.host.comment(f"**Stand nicht gespeichert:** Die Arbeit dieses Laufs ist getan, aber ihr Stand ließ "
-                                 f"sich nicht auf `{ctx.cfg['storage']['branch']}` speichern ({UNSAVED}). Der "
-                                 "Orchestrator startet das Ticket ab der zuletzt gespeicherten Phase neu; das zählt "
-                                 "nicht als automatischer Neustart.")
+                ctx.host.comment(ctx.t("gh.unsaved", branch=ctx.cfg["storage"]["branch"], why=UNSAVED))
             except Exception as exc:
                 print(f"[factory] could not say so on the issue: {exc}", flush=True)
     return code
@@ -386,6 +387,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--issue-file", required=True)
     p.add_argument("--scenarios")
     p.add_argument("--answer", help="answer of the owner to an open question")
+    p.add_argument("--harness", help="comparison run: every station in this agent CLI (claude, codex), "
+                                     "kept apart from the ordinary local run of the same ticket")
     p = add("human-outcome", cmd_human_outcome, issue=False)
     p.add_argument("--branch", required=True)
     p.add_argument("--merged", choices=["true", "false"], required=True)

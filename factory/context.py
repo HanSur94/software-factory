@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import contracts, events
+from . import contracts, events, i18n
 
 # How often a running ticket pushes its progress. Every push moves the state branch for all tickets, and with a
 # dozen of them a push every 15 seconds each made saves lose their race (factory/state.py).
@@ -46,6 +46,17 @@ class Ctx:
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
     seq: int = 0             # number of the last agent run, for its log and session file
     started: float = field(default_factory=time.time)   # when this run began: see pipeline.max_run_minutes
+
+    @property
+    def lang(self) -> str:
+        """The language of what the factory writes for people on issues and pull requests (ui.language)."""
+        return i18n.lang_of(self.cfg)
+
+    def t(self, key: str, **values) -> str:
+        return i18n.t(self.lang, key, **values)
+
+    def tn(self, key: str, n: int, **values) -> str:
+        return i18n.tn(self.lang, key, n, **values)
 
     def mode(self, station: str) -> str:
         return self.cfg["pipeline"]["modes"].get(station, "gate")

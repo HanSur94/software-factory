@@ -7,7 +7,22 @@ prompts work.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
+
+# A dry run of a wave: an issue whose title says "wave of 3" gets a plan of three tasks that do not depend on each
+# other, so the worker jobs of pipeline.distributed_workers can be tried on real runners without a model call.
+WAVE = re.compile(r"\bwave of ([2-6])\b", re.I)
+PART = "FACTORY_DRYRUN_{}.md"
+
+
+def _wave(values: dict) -> int:
+    try:
+        title = json.loads(Path(values["ticket_path"]).read_text()).get("title") or ""
+    except (KeyError, OSError, ValueError):
+        return 0
+    found = WAVE.search(title)
+    return int(found.group(1)) if found else 0
 
 
 def run(role: str, values: dict, cwd: Path, out: Path | None) -> None:
@@ -17,6 +32,12 @@ def run(role: str, values: dict, cwd: Path, out: Path | None) -> None:
             "status": "ready", "mandate": "Dry run: no model was asked.",
             "acceptance": ["The pipeline runs from intake to delivery."], "size": "S", "sensitive": False,
         }, indent=2))
+    elif role == "planner" and _wave(values):
+        tasks = "".join(
+            f"  - id: T{n}\n    title: Leave dry run marker {n}\n    goal: Prove that a wave of worker jobs lands on the ticket branch.\n"
+            f"    acceptance: [\"{PART.format('T' + str(n))} exists\"]\n    files: [{PART.format('T' + str(n))}]\n    depends_on: []\n"
+            for n in range(1, _wave(values) + 1))
+        out.write_text(f"---\nschema: plan/1\nticket: {values['ticket']}\nsummary: Dry run plan of a wave.\ntasks:\n{tasks}---\n\nDry run.\n")
     elif role == "planner":
         out.write_text(
             f"---\nschema: plan/1\nticket: {values['ticket']}\nsummary: Dry run plan.\n"
@@ -27,7 +48,8 @@ def run(role: str, values: dict, cwd: Path, out: Path | None) -> None:
     elif role == "plan_check":
         out.write_text(json.dumps({"schema": "plan-review/1", "verdict": "pass", "findings": []}))
     elif role == "implementer":
-        marker = Path(cwd) / "FACTORY_DRYRUN.md"
+        part = PART.format(values.get("task_id"))   # a task of a dry-run wave leaves a file of its own
+        marker = Path(cwd) / (part if part in str(values.get("task_files") or "") else "FACTORY_DRYRUN.md")
         previous = marker.read_text() if marker.exists() else "# Dry run\n"
         marker.write_text(previous + f"\n- pass {previous.count(chr(10) + '- pass') + 1}\n")
     elif role == "photographer":

@@ -10,7 +10,7 @@ import unicodedata
 from pathlib import Path
 
 from . import checks, contracts, events, evidence, floormap, gitops, orchestrator, split, stations, warm, workers
-from . import distributed
+from . import distributed, i18n
 from .context import Ctx
 from .deliver import JUDGE_UNSATISFIED
 from .stations import BudgetExceeded, StationError
@@ -119,7 +119,7 @@ def _lost_work(ctx: Ctx, branch: str) -> None:
     if st.get("phase") in AFTER_IMPLEMENT:
         st["phase"] = "implement"
     ctx.emit("pipeline", "guard", outcome="work_lost", detail=f"{branch} missing; tasks done before: {lost}")
-    ctx.note(f"Der Branch `{branch}` mit der bisherigen Arbeit war nicht mehr da (Tasks {lost}); die Umsetzung beginnt neu.")
+    ctx.note(ctx.t("gh.work_lost", branch=branch, tasks=lost))
 
 
 def _take_in_base(ctx: Ctx, wt: Path) -> None:
@@ -141,8 +141,7 @@ def _take_in_base(ctx: Ctx, wt: Path) -> None:
             # saw the branch without that base, so they look at the merged state before the judge does.
             ctx.status["phase"] = "checks"
     else:
-        ctx.note(f"Der neue Stand von `{ctx.base_branch}` ließ sich nicht ohne Konflikt einarbeiten; "
-                 "das Ticket arbeitet auf dem älteren Stand weiter.")
+        ctx.note(ctx.t("gh.base.conflict_at_start", base=ctx.base_branch))
 
 
 def _keep_work(ctx: Ctx, wt: Path) -> None:
@@ -154,12 +153,13 @@ def _keep_work(ctx: Ctx, wt: Path) -> None:
         print(f"[factory] could not push {ctx.status['branch']}: {exc}", flush=True)
 
 
-def _questions(items: list[str], intro: str, proposals: list[str] | None = None) -> str:
+def _questions(items: list[str], intro: str, proposals: list[str] | None = None, lang: str = i18n.DEFAULT) -> str:
     """The comment that asks: each question numbered, the asker's recommended answer under it."""
     proposals = proposals or []
-    numbered = "\n".join(f"{i}. {q}" + (f"\n   *Vorschlag:* {proposals[i - 1]}" if i <= len(proposals) and proposals[i - 1] else "")
+    proposal = i18n.t(lang, "gh.questions.proposal")
+    numbered = "\n".join(f"{i}. {q}" + (f"\n   {proposal} {proposals[i - 1]}" if i <= len(proposals) and proposals[i - 1] else "")
                          for i, q in enumerate(items, 1))
-    return f"**Rückfrage der Factory**\n\n{intro}\n\n{numbered}\n\nAntworte hier im Issue; deine Antwort setzt das Ticket fort."
+    return i18n.t(lang, "gh.questions", intro=intro, numbered=numbered)
 
 
 def _commit(ctx: Ctx, wt: Path, message: str, restore: bool = False) -> None:
@@ -203,7 +203,7 @@ def _resume(ctx: Ctx, issue: dict) -> bool:
                 st["phase"] = "rework_ci"   # otherwise it stops again in _run_phases: nothing left to work on
             if "reverted" in ctx.cfg["human"]["labels"]:
                 ctx.host.labels(remove=[ctx.label("reverted")])
-        if st["phase"] == "judge" and st["stopped"] == JUDGE_UNSATISFIED and _judge_findings(ctx) is not None:
+        if st["phase"] == "judge" and st["stopped"] in JUDGE_UNSATISFIED and _judge_findings(ctx) is not None:
             # stopped because the judge stayed unsatisfied: one more round of rework
             st["phase"], st["round"] = "rework_judge", st["round"] + 1
         # Any other stop in phase judge (the state could not be saved, the judge job died, a gate without a
@@ -244,8 +244,7 @@ def owner_rework(ctx: Ctx) -> bool:
     verdict = contracts.read_json(verdict_file, "verdict") if verdict_file.exists() else None
     if not verdict or verdict.get("passed") is not False:
         host.labels(remove=[L("rework")])
-        host.comment("**Nachbessern nicht möglich:** Zu diesem Ticket gibt es kein Richter-Urteil mit Fehlerbildern. "
-                     "Schreib, was fehlt, in einen Kommentar und starte das Ticket über `" + L("go") + "` neu.")
+        host.comment(ctx.t("gh.rework.no_verdict", go=L("go")))
         ctx.save("rework asked without a failed verdict")
         return False
     log = events.read(ctx.run_dir)
@@ -257,10 +256,9 @@ def owner_rework(ctx: Ctx) -> bool:
     st["round"] += 1
     st["phase"], st["rework_rounds"], st["budget_base"] = "rework_judge", 0, st["spent_usd"]
     host.labels(remove=[L("rework"), L("review")])
-    host.comment(f"**Nachbessern:** Das Ticket geht mit den Fehlerbildern des Richters ({verdict['scenarios_passed']} "
-                 f"von {verdict['scenarios_total']} Szenarien){' und deinen Hinweisen' if guidance else ''} zurück "
-                 f"an den Implementierer (Runde {st['round']}). Danach wird {st.get('pr') or 'der Pull Request'} "
-                 "aktualisiert und wartet wieder auf dich.")
+    host.comment(ctx.t("gh.rework.started", passed=verdict["scenarios_passed"], total=verdict["scenarios_total"],
+                       hints=ctx.t("gh.rework.hints") if guidance else "", round=st["round"],
+                       pr=st.get("pr") or ctx.t("gh.pr.the")))
     ctx.emit("pipeline", "pipeline", outcome="auto_restart", detail="Nachbessern nach dem Richter, vom Besitzer angestoßen")
     ctx.save("owner asked for rework after the judge")
     return True
@@ -333,10 +331,10 @@ def work(ctx: Ctx) -> str:
         ctx.save(f"waiting for the owner ({park.reason})")
         return "waiting_human"
     except (Stop, StationError, BudgetExceeded, contracts.ContractError, gitops.GitError, checks.DiskFull) as exc:
-        reason = "Budget des Tickets aufgebraucht" if isinstance(exc, BudgetExceeded) else str(exc)
+        reason = ctx.t("gh.stop.budget") if isinstance(exc, BudgetExceeded) else str(exc)
         return _stop(ctx, reason)
     except Exception:
-        _stop(ctx, "unerwarteter Fehler im Steuerskript:\n```\n" + traceback.format_exc()[-1500:] + "\n```")
+        _stop(ctx, ctx.t("gh.stop.crash", trace=traceback.format_exc()[-1500:]))
         raise
 
 
@@ -360,10 +358,8 @@ def _stop(ctx: Ctx, reason: str) -> str:
     ctx.status["stopped"], ctx.status["current"] = reason[:500], None
     ctx.emit("pipeline", "pipeline", outcome="stopped", detail=reason[:200])
     try:
-        ctx.status["stopped_at"] = ctx.host.comment(
-            f"**Factory angehalten** in Phase `{ctx.status['phase']}`.\n\n{reason}\n\n"
-            f"Bisher verbraucht: {ctx.status['spent_usd']:.2f} $. Das Label `{L('go')}` startet das Ticket an "
-            "dieser Stelle neu; ein Kommentar von dir davor geht als Hinweis an den Implementierer.")
+        ctx.status["stopped_at"] = ctx.host.comment(ctx.t(
+            "gh.stop.comment", phase=ctx.status["phase"], reason=reason, usd=f"{ctx.status['spent_usd']:.2f}", go=L("go")))
         ctx.host.labels(add=[L("needs_human")], remove=[L("running")])
         ctx.save("stopped")
     except Exception as exc:  # reporting must not hide the original problem
@@ -380,13 +376,12 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
         if phase == "intake":
             ticket = stations.intake(ctx, wt, issue)
             if ticket["status"] == "needs_info":
-                since = host.comment(_questions(ticket["questions"], "Bevor geplant wird, fehlt noch:", ticket.get("proposals")))
+                since = host.comment(_questions(ticket["questions"], ctx.t("gh.questions.intake"), ticket.get("proposals"), ctx.lang))
                 raise Park("intake_questions", since)
             if ticket.get("assumptions"):
-                host.comment("**Annahmen der Factory** (statt Rückfragen)\n\n" + "\n".join(f"- {a}" for a in ticket["assumptions"])
-                             + "\n\nDas Ticket läuft weiter; die Annahmen stehen auch im Pull Request.")
+                host.comment(ctx.t("gh.intake.assumptions", list="\n".join(f"- {a}" for a in ticket["assumptions"])))
             if ticket["status"] == "rejected":
-                host.comment(f"**Die Factory nimmt dieses Issue nicht an.**\n\n{ticket['reason']}")
+                host.comment(ctx.t("gh.intake.rejected", reason=ticket["reason"]))
                 host.labels(add=[ctx.label("rejected")], remove=[ctx.label("running")])
                 st["phase"] = "rejected"
                 return "rejected"
@@ -398,7 +393,7 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
             st["plan_rounds"] += 1
             st["plan_approved"] = False
             if plan.get("questions"):
-                since = host.comment(_questions(plan["questions"], "Der Planer braucht eine Entscheidung:", plan.get("proposals")))
+                since = host.comment(_questions(plan["questions"], ctx.t("gh.questions.plan"), plan.get("proposals"), ctx.lang))
                 raise Park("plan_questions", since)
             st["phase"] = "plan_check"
 
@@ -416,13 +411,10 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
                     continue
             big = len(plan["tasks"]) > cfg["human_plan_approval_above"]["tasks"]
             if big and not st["plan_approved"] and stations.policy(ctx) == "assume":
-                ctx.note(f"Der Plan hat {len(plan['tasks'])} Tasks und lief ohne Freigabe weiter (questions: assume).")
+                ctx.note(ctx.t("gh.plan.unapproved", n=len(plan["tasks"])))
             elif big and not st["plan_approved"]:
                 tasks = "\n".join(f"- **{t['id']}** {t['title']}" for t in plan["tasks"])
-                since = host.comment(
-                    f"**Plan zur Freigabe** ({len(plan['tasks'])} Tasks)\n\n{plan['summary']}\n\n{tasks}\n\n"
-                    "Antworte mit `/approve`, um den Plan freizugeben. Jede andere Antwort geht als "
-                    "Änderungswunsch an den Planer.")
+                since = host.comment(ctx.t("gh.plan.approval", n=len(plan["tasks"]), summary=plan["summary"], tasks=tasks))
                 raise Park("plan_approval", since)
             if not st.get("dry_run") and split.wanted(ctx, plan, issue):
                 split.split(ctx, plan, issue)
@@ -448,11 +440,8 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
                 checks.wait_for_disk(ctx, wt)
                 if ctx.budget_left() < per_run / 2:
                     open_tasks = [t["id"] for t in tasks if t["id"] not in st["done_tasks"]]
-                    raise Stop(
-                        f"Das Restbudget von {ctx.budget_left():.2f} $ reicht nicht für die offenen Tasks "
-                        f"{', '.join(open_tasks)}: ein Lauf des Implementierers darf bis {per_run:.2f} $ kosten. "
-                        "Ein höheres `limits.budget_usd_per_ticket` im Profil oder ein kleineres Ticket hilft; "
-                        f"`{ctx.label('go')}` startet es an dieser Stelle mit frischem Budget neu.")
+                    raise Stop(ctx.t("gh.stop.budget_tasks", left=f"{ctx.budget_left():.2f}", tasks=", ".join(open_tasks),
+                                     per_run=f"{per_run:.2f}", go=ctx.label("go")))
                 if len(wave) == 1:
                     task = wave[0]
                     stations.implement(ctx, wt, task)
@@ -473,8 +462,7 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
                 # judge never asked for. The run may have merged a newer base, so the checks look again first.
                 st["round"] = max(1, st["round"] - 1)
                 ctx.emit("pipeline", "guard", outcome="no_verdict", detail="rework_judge without a failed verdict")
-                ctx.note("Das Ticket stand in der Nacharbeit nach dem Richter, aber ein Urteil mit Fehlerbildern "
-                         "gab es nicht. Checks, Review und Richter prüfen den Stand stattdessen neu.")
+                ctx.note(ctx.t("gh.rework.verdict_gone"))
             else:
                 _rework(ctx, wt, "judge", findings)
             st["phase"] = "checks"
@@ -514,11 +502,10 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
             return "ready_for_judge"
 
         elif phase == "reverted":
-            raise Stop("Der Merge dieses Tickets wurde zurückgenommen, und sein Branch ist nicht mehr da: "
-                       "bitte ein neues Ticket anlegen. Auto-Merge läuft wieder.")
+            raise Stop(ctx.t("gh.stop.reverted"))
 
         else:
-            raise Stop(f"Ticket steht in Phase `{phase}` und kann von hier nicht weiterlaufen.")
+            raise Stop(ctx.t("gh.stop.phase", phase=phase))
 
 
 def _resolve_base(ctx: Ctx, wt: Path) -> None:
@@ -556,9 +543,7 @@ def _resolve_base(ctx: Ctx, wt: Path) -> None:
     left = gitops.conflict_markers(wt, files)
     if left:
         back()
-        raise Stop(f"Der Merge-Konflikt mit `{ctx.base_branch}` ist nach der Nacharbeit nicht aufgelöst: in "
-                   f"{', '.join(left)} stehen noch Konfliktmarker. Der Pull Request bleibt, wie er war; bitte den "
-                   "Konflikt von Hand lösen.")
+        raise Stop(ctx.t("gh.stop.conflict_left", base=ctx.base_branch, files=", ".join(left)))
     _base_taken_in(ctx, wt, base, files)
 
 
@@ -570,13 +555,12 @@ def _base_taken_in(ctx: Ctx, wt: Path, base: str, files: list[str]) -> None:
         gitops.finish_merge(wt, f"merge {ctx.base_branch} into the ticket branch\n\nTicket: #{ctx.ticket}",
                             ctx.cfg["delivery"]["author"])
     if not gitops.git_ok(wt, "merge-base", "--is-ancestor", base, "HEAD"):
-        raise Stop(f"Der neue Stand von `{ctx.base_branch}` ({base[:7]}) ist nach der Nacharbeit nicht im Branch.")
+        raise Stop(ctx.t("gh.stop.base_missing", base=ctx.base_branch, sha=base[:7]))
     ctx.status["base_sha"] = base_point(ctx, wt) or ctx.status["base_sha"]
     solved = f", Konflikt gelöst in {', '.join(files)}" if files else ""
     ctx.emit("pipeline", "pipeline", outcome="base_merged", detail=f"{ctx.base_ref} {base[:7]}{solved}"[:300])
-    ctx.note(f"Der Pull Request hatte einen Merge-Konflikt mit `{ctx.base_branch}`. Die Factory hat den Stand "
-             f"{base[:7]} selbst eingearbeitet" + (f" und den Konflikt in {', '.join(files)} gelöst" if files else "")
-             + "; Checks, Review und Richter haben danach neu geprüft.")
+    ctx.note(ctx.t("gh.base.taken_in", base=ctx.base_branch, sha=base[:7],
+                   solved=ctx.t("gh.base.taken_in.solved", files=", ".join(files)) if files else ""))
     _keep_work(ctx, wt)
 
 
@@ -595,14 +579,11 @@ def _rework(ctx: Ctx, wt: Path, source: str, findings: str, open_findings: int |
     if source == "review" and (exhausted or st.get("review_stalled", 0) >= 2):
         # Checks still gate: the change is green. More rounds of the same open points cost money and leave the work
         # unseen (two tickets stopped after six rejections each); the owner decides on the PR.
-        raise ReviewOpen(f"Nach {st['rework_rounds']} Nacharbeitsrunden ohne Fortschritt verlangt das Review weiter "
-                         f"Änderungen ({open_findings} blockierende Punkte). Die Factory liefert die Änderung trotzdem "
-                         "als Pull Request; die offenen Punkte stehen darin, gemergt wird nur von Hand.")
+        raise ReviewOpen(ctx.t("gh.review.still_open", rounds=st["rework_rounds"], points=open_findings))
     if exhausted:
-        raise Stop(f"Nach {st['rework_rounds']} Nacharbeitsrunden ist `{source}` weiter nicht zufrieden:\n\n{findings[:1500]}")
+        raise Stop(ctx.t("gh.stop.rework_exhausted", rounds=st["rework_rounds"], source=source, findings=findings[:1500]))
     if st["rework_rounds"] >= limit:
-        ctx.note(f"Runde {st['rework_rounds'] + 1} über dem Limit von {limit}: `{source}` meldet weniger offene Punkte "
-                 f"({open_findings}) als in der Runde davor.")
+        ctx.note(ctx.t("gh.rework.over_limit", round=st["rework_rounds"] + 1, limit=limit, source=source, points=open_findings))
     if ctx.feedback:
         findings += ("\n\nGuidance from the owner of the repository, written after the factory stopped. "
                      "Where it differs from the ticket, the guidance wins:\n" + ctx.feedback)

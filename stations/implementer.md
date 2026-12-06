@@ -24,6 +24,7 @@ Files the planner expects you to touch (a hint, not a limit):
 - Before you finish, run the project's checks and do not stop while one fails because of your change:
 {{checks}}
 - Then read your own diff (`git diff`) once more and take out what the task does not need: leftover debugging, dead code, duplicated logic, changes to unrelated files.
+{{self_review}}
 
 After you finish, a reviewer reads the diff, and a judge checks the built result against acceptance scenarios that you cannot see. Code that only satisfies your own tests but not the behaviour described in the ticket will come back.
 
