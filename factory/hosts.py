@@ -265,6 +265,31 @@ class GitHubHost:
     def run_url(self, run_id: str) -> str:
         return f"https://github.com/{self.repo}/actions/runs/{run_id}"
 
+    def pr_ci(self, ref: str | None) -> list[str] | None:
+        """What tests a pull request of this project: the workflow files on `ref` that run on pull requests, and
+        the checks its branch protection requires. Empty: the project has no CI on pull requests. None: unknown."""
+        from . import projectci
+
+        at = f"?ref={quote(ref, safe='')}" if ref else ""
+        listing = self._api("GET", f"contents/.github/workflows{at}", check=False)
+        if isinstance(listing, dict) and str(listing.get("status")) == "404":
+            listing = []   # a repository without a workflow folder
+        if not isinstance(listing, list):
+            return None   # no answer, or an error that says nothing about the project (rate limit, 502)
+        files = {}
+        try:
+            for entry in listing:
+                if entry.get("type") == "file" and entry["name"].endswith((".yml", ".yaml")):
+                    files[entry["name"]] = self._gh("api", "-H", "Accept: application/vnd.github.raw",
+                                                    f"repos/{self.repo}/contents/{entry['path']}{at}")
+        except HostError:
+            return None   # a file that could not be read may be the one that tests pull requests
+        found = projectci.workflows(files)
+        if ref:   # a required check may come from outside GitHub Actions (another CI service reporting a status)
+            rules = self._api("GET", f"branches/{quote(ref, safe='')}/protection/required_status_checks", check=False)
+            found += [f"Branch-Schutz: {c}" for c in (rules.get("contexts") or [] if isinstance(rules, dict) else [])]
+        return found
+
     def check_states(self, sha: str | None) -> dict[str, str]:
         """Each check on a commit by name: green, pending or red. A check counts once, by name: a run of it that
         passed is enough, so a duplicate that was cancelled or waits for approval does not hold the merge back.
@@ -445,6 +470,12 @@ class LocalHost:
 
     def checks_state(self, sha: str | None) -> str:
         return "green"
+
+    def check_states(self, sha: str | None) -> dict[str, str]:
+        return {}
+
+    def pr_ci(self, ref: str | None) -> list[str] | None:
+        return None   # a local run has no pull requests
 
     def run_workflow(self, workflow: str, ref: str, inputs: dict | None = None) -> None:
         with open(self.run_dir / "workflows.jsonl", "a") as fh:

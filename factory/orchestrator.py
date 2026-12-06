@@ -245,6 +245,11 @@ def sweep(ctx, ticket_ctx) -> dict:
                 and pr.get("merge_state") != "unknown"
             seen = " ".join(str(e.get("detail", "")) for e in evs if e.get("station") == "ci")
             state = host.checks_state(sha)
+            # Pending with nothing reporting on the commit at all: in a project with CI its checks have not started
+            # yet. In a project without CI none ever will, so there is nothing to wait for.
+            # Without allow_without_ci the delivery has already held the pull request and said why.
+            no_ci = state == "pending" and status.get("project_ci") == "none" \
+                and (cfg["delivery"].get("auto_merge_rules") or {}).get("allow_without_ci") and not host.check_states(sha)
             if may_merge and pr.get("merge_state") == "behind" and state != "red":
                 # The branch protection wants the newest base before a merge: no need to wait for checks that would
                 # have to run again on the updated branch anyway.
@@ -259,6 +264,11 @@ def sweep(ctx, ticket_ctx) -> dict:
                     done["ci"].append((number, outcome))
                     decisions.append({"ticket": number, "action": "ci",
                                       "why": f"CI-Ergebnis nachgeholt: {failed[0]} rot, {outcome}"})
+            elif no_ci and may_merge:   # GitHub refused at delivery (branch behind, mergeability unknown): try again
+                if deliver.retry_merge(ticket_ctx(number)) == "merged":
+                    done["ci"].append((number, "merged"))
+                    decisions.append({"ticket": number, "action": "ci",
+                                      "why": "gemergt ohne CI des Projekts: nur die Prüfungen der Factory (allow_without_ci)"})
             elif state == "green" and may_merge and hold:   # GitHub refused for now: try again
                 if deliver.retry_merge(ticket_ctx(number)) == "merged":
                     done["ci"].append((number, "merged"))
@@ -296,7 +306,7 @@ def trigger() -> str:
 
 
 def record(ctx, trigger_text: str, decisions: list, checked: int = 0, started_at: float | None = None,
-           helpers: dict | None = None, prune: bool = False) -> None:
+           helpers: dict | None = None, prune: bool = False, ci: bool | None = None) -> None:
     """One file per run on the state branch, so parallel writers never touch the same file."""
     folder = Path(ctx.store.tickets_dir()).parent / "orchestrator" / "sweeps"
     folder.mkdir(parents=True, exist_ok=True)
@@ -306,6 +316,8 @@ def record(ctx, trigger_text: str, decisions: list, checked: int = 0, started_at
              "seconds": round(time.time() - started_at, 1) if started_at else None,
              "run_url": f"{server}/{repo}/actions/runs/{run}" if server and repo and run else None,
              "decisions": decisions, "checked": checked, "capacity": capacity(ctx), "helpers": helpers or {}}
+    if ci is not None:   # whether pull requests of the project get CI at all: the board says so (factory/projectci.py)
+        entry["ci"] = ci
     name = now.strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3) + ".json"
     (folder / name).write_text(json.dumps(entry, ensure_ascii=False, indent=1) + "\n")
     if prune:   # only the orchestrator deletes, so a ticket run adding a file never conflicts with it

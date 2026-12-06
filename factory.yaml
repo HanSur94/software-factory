@@ -246,6 +246,9 @@ delivery:
     allow_sensitive: false         # als sensibel markierte Tickets bleiben beim Menschen
     require_judge: true            # false: merged auch ohne Richter-Szenarien, wenn die CI grün ist
     allow_assumptions: false       # true: auch Tickets mit eigenen Annahmen (questions: assume)
+    # Hat ein Projekt keine CI auf Pull Requests (kein Workflow mit on: pull_request, keine verlangten Checks),
+    # prüfen nur die Checks der Factory. false: ein solcher Pull Request bleibt beim Menschen; true: er wird gemergt.
+    allow_without_ci: false
   # Wie oft die Factory einen Merge-Konflikt ihres Pull Requests mit der Basis selbst auflöst (je neuem Stand
   # der Basis eine Runde); danach bleibt er für dich.
   max_conflict_rounds: 3

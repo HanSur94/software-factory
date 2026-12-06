@@ -573,6 +573,9 @@
   .pausedstrip { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 10px; padding: 10px 14px; font-size: 13px;
     border: 1px solid color-mix(in srgb, var(--warn) 60%, transparent); border-radius: var(--r-lg); background: var(--warn-dim); color: var(--text-2); }
   .pausedstrip b { color: var(--text); font-weight: 600; }
+  .nocistrip { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0 0 10px; padding: 8px 14px; font-size: 13px; color: var(--muted);
+    border: 1px solid var(--line); border-radius: var(--r); background: var(--surface, transparent); }
+  .nocistrip b { color: var(--text); font-weight: 600; }
   .pausedstrip .pauseicon { color: var(--warn); font: 700 11px var(--mono); letter-spacing: -1px; }
   .pausedstrip .grow { flex: 1; }
   .pausedstrip .resume { min-height: 34px; padding: 0 14px; border-radius: var(--r); border: 1px solid var(--accent); background: var(--accent);
@@ -1780,6 +1783,11 @@ function draw(columns) {
   // The orchestrator first: whether the project's line is looked after at all.
   const orch = document.getElementById("orch"); orch.replaceChildren();
   if (here && here.paused) orch.append(pausedStrip(here));
+  if (here && here.no_ci) {   // pull requests of this project get no CI: say what that means for a merge
+    const note = el("div", "nocistrip");
+    note.append(el("b", null, "Keine CI auf Pull Requests"), "Es gelten nur die Prüfungen der Factory. Automatisch gemergt wird nur mit auto_merge_rules.allow_without_ci.");
+    orch.append(note);
+  }
   if (here && here.orchestrator) {
     const bar = el("div", "projbar"); bar.append(orchStrip(here));
     if (!here.paused) bar.append(projectStop(here));
