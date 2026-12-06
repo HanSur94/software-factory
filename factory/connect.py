@@ -141,6 +141,12 @@ def inspect(repo: str, base: str | None = None, board_repos: list[str] | None = 
         {"id": "profile", "title": f"Profil auf {base}", "ok": data["profile"] is not None},
         {"id": "workflow", "title": f"Workflow auf {default}", "ok": data["workflow"] is not None},
         {"id": "board", "title": "Im Board", "ok": repo in (board_repos or [])},
+        # Not needed to connect. Without it the factory's review on its own pull request is only a comment.
+        {"id": "review", "title": "Zweite Identität für Reviews (freiwillig)", "manual": True, "optional": True,
+         "ok": None if secrets is None else "FACTORY_REVIEW_TOKEN" in secrets,
+         "command": f"gh secret set FACTORY_REVIEW_TOKEN --repo {repo}",
+         "help": "Token einer GitHub App oder eines Bot-Kontos, nie dein eigenes. Damit zählen Freigabe und "
+                 "Änderungswunsch der Factory; ohne ist ihr Review ein Kommentar."},
         {"id": "secret", "title": "Zugang zu Claude als Secret", "ok": model, "manual": True,
          "command": f"gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo {repo}"},
     ]

@@ -129,7 +129,7 @@ def github(monkeypatch, tmp_path):
 
 def test_a_fresh_repository_gets_every_step_and_one_pull_request(github):
     before = connect.inspect("me/shop", None, [])
-    assert [s["ok"] for s in before["steps"]] == [False, False, False, False, False, False] and not before["connected"]
+    assert [s["ok"] for s in before["steps"]] == [False] * 7 and not before["connected"]
     assert before["suggestion"]["checks"] == "tests: npm test"
 
     board = []
@@ -145,6 +145,9 @@ def test_a_fresh_repository_gets_every_step_and_one_pull_request(github):
     assert after["labels"]["ok"] and after["permission"]["ok"] and after["board"]["ok"]
     assert after["profile"]["pull_request"].endswith("/pull/1")   # waits for the owner's merge
     assert after["secret"]["ok"] is False and "gh secret set" in after["secret"]["command"]
+    # the second identity for reviews is a choice: shown with its command, never a gap
+    assert after["review"]["optional"] and after["review"]["ok"] is False
+    assert after["review"]["command"] == "gh secret set FACTORY_REVIEW_TOKEN --repo me/shop"
 
 
 def test_another_base_branch_needs_the_workflow_on_the_default_branch_too(github):
@@ -159,7 +162,9 @@ def test_a_connected_repository_is_left_alone(github):
     github.profile, github.workflow, github.may_open = "schema: profile/1", "name: factory", True
     github.labels, github.secrets = [name for name, _, _ in connect.LABELS], ["CLAUDE_CODE_OAUTH_TOKEN"]
     info = connect.inspect("me/shop", None, ["me/shop"])
-    assert info["connected"] and all(s["ok"] for s in info["steps"])
+    assert info["connected"] and all(s["ok"] for s in info["steps"] if not s.get("optional"))
+    github.secrets.append("FACTORY_REVIEW_TOKEN")
+    assert {s["id"]: s["ok"] for s in connect.inspect("me/shop", None, ["me/shop"])["steps"]}["review"] is True
     github.calls.clear()
     result = connect.connect("me/shop", {}, ["me/shop"])
     assert result["done"] == [] and not [c for c in github.calls if c[0] == "label" or "POST" in c or "PUT" in c]

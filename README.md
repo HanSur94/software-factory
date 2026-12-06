@@ -243,6 +243,29 @@ overrides:
 - **Merge gate** (fixed rules, no model): the newest head reviewed and approved, no `needs_human`, every check green (or every check in `pr_agent.merge.required_checks`), and a commit without any check is never green, no unresolved review discussion (its own blocking comments it resolves once a later review approves), no label `do-not-merge`, at most `max_changed_lines`, nothing under `never_paths` (`.github/`, `.factory/`), no conflict, and `min_age_minutes` since the review. A person's branch stays after the merge; a factory ticket merged this way ends as if deliver had merged it.
 - **Trigger:** `factory.yml` of the project runs `review-pr.yml` on every push to a pull request of the same repository and on the owner's comment `/factory review`. The orchestrator requests a review for every head that was not reviewed yet (at most `max_reviews_per_sweep` per sweep; Dependabot's runs get no secrets, so they always come this way) and merges what passes once the CI is green. A project whose `factory.yml` predates the agent has no `pr` input: the orchestrator then reviews in its own run. State: `prs/N/` on the state branch; decisions appear in the orchestrator panel of the board.
 
+### Reviews that count: a second identity
+
+GitHub lets nobody approve or request changes on a pull request they opened themselves. The factory opens its pull requests with the job token (`github.token`), so its own review on them can only be a comment: it never blocks, and a branch protection that requires an approving review can never be met by the factory. The review then says so in its last line ("Nur Kommentar: …").
+
+A second identity fixes that. With the secret `FACTORY_REVIEW_TOKEN` set, the factory posts its reviews with that token: blocking findings appear as "Changes requested", an approving review as "Approved". This holds for the ticket's own review and for the PR agent.
+
+Two ways to get such a token:
+
+- **A GitHub App** (best): create an App in your account with the repository permissions "Pull requests: Read and write" and "Contents: Read", install it on the project, and create an installation token in a workflow step (for example with `actions/create-github-app-token`). An installation token lives for one hour, so nothing long-lived is stored.
+- **A bot account**: a separate GitHub user that is a collaborator of the project with write access, and a fine-grained personal access token of that user, limited to the project, with "Pull requests: Read and write" and "Contents: Read".
+
+Then store it and pass it on:
+
+```bash
+gh secret set FACTORY_REVIEW_TOKEN --repo OWNER/REPO
+```
+
+The `factory.yml` from `templates/product/` already hands the secret to the jobs that post reviews (`ticket`, `orchestrate`, `pr`); an older `factory.yml` needs the line `FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}` under `secrets:` of those jobs.
+
+Never use your own personal token for this: the review would be yours, and you are usually the one whose approval the branch protection asks for. Only the delivery job and the PR agent get the token. Agents and the project's checks start with a scrubbed environment and never see it, and it is removed from everything the factory writes down.
+
+Without the secret nothing changes: the review is posted as a comment with the note, and the settings page lists the secret as "nicht gesetzt, freiwillig".
+
 ## Connecting a project
 
 The easiest way is the web interface: "+ Projekt verbinden" at the top right of the board (or `http://127.0.0.1:8787/settings#verbinden`).

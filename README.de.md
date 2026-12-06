@@ -239,6 +239,29 @@ overrides:
 - **Merge-Regeln** (feste Regeln, kein Modell): neuester Stand geprüft und freigegeben, kein `needs_human`, jeder Check grün (oder jeder aus `pr_agent.merge.required_checks`), wobei ein Commit ganz ohne Check nie grün ist, keine offene Diskussion (seine eigenen blockierenden Kommentare erledigt er, sobald ein späteres Review freigibt), kein Label `do-not-merge`, höchstens `max_changed_lines`, nichts unter `never_paths` (`.github/`, `.factory/`), kein Konflikt und `min_age_minutes` seit dem Review. Der Branch einer Person bleibt nach dem Merge stehen; ein so gemergtes Factory-Ticket endet, als hätte deliver es gemergt.
 - **Auslöser:** `factory.yml` des Projekts startet `review-pr.yml` bei jedem Push auf einen Pull Request aus demselben Repo und beim Kommentar `/factory review` des Besitzers. Der Orchestrator fordert für jeden noch nicht geprüften Stand ein Review an (höchstens `max_reviews_per_sweep` je Lauf; Läufe von Dependabot bekommen keine Secrets und kommen deshalb immer so) und merged, was die Regeln erfüllt, sobald die CI grün ist. Hat das `factory.yml` eines Projekts noch keine Eingabe `pr`, prüft der Orchestrator im eigenen Lauf. Zustand: `prs/N/` auf dem State-Branch; die Entscheidungen stehen im Orchestrator-Bereich des Boards.
 
+### Reviews, die zählen: eine zweite Identität
+
+GitHub lässt niemanden einen Pull Request freigeben oder blockieren, den er selbst geöffnet hat. Die Factory öffnet ihre Pull Requests mit dem Job-Token (`github.token`), ihr eigenes Review darauf kann deshalb nur ein Kommentar sein: Es blockiert nie, und einen Branch-Schutz, der eine Freigabe verlangt, kann die Factory nie erfüllen. Das Review sagt das dann in seiner letzten Zeile („Nur Kommentar: …“).
+
+Eine zweite Identität löst das. Ist das Secret `FACTORY_REVIEW_TOKEN` gesetzt, schreibt die Factory ihre Reviews mit diesem Token: Blockierende Punkte erscheinen als „Changes requested“, eine Freigabe als „Approved“. Das gilt für das Review des Tickets und für den PR-Agenten.
+
+Zwei Wege zu einem solchen Token:
+
+- **Eine GitHub App** (am besten): Lege in deinem Konto eine App mit den Repository-Rechten „Pull requests: Read and write“ und „Contents: Read“ an, installiere sie im Projekt und erzeuge in einem Workflow-Schritt ein Installations-Token (etwa mit `actions/create-github-app-token`). Ein Installations-Token gilt eine Stunde, es liegt also nichts Langlebiges herum.
+- **Ein Bot-Konto**: ein eigener GitHub-Nutzer, der im Projekt Mitarbeiter mit Schreibrecht ist, und ein fein abgestuftes persönliches Token dieses Nutzers, beschränkt auf das Projekt, mit „Pull requests: Read and write“ und „Contents: Read“.
+
+Dann eintragen und weiterreichen:
+
+```bash
+gh secret set FACTORY_REVIEW_TOKEN --repo OWNER/REPO
+```
+
+Die `factory.yml` aus `templates/product/` gibt das Secret schon an die Jobs, die Reviews schreiben (`ticket`, `orchestrate`, `pr`); eine ältere `factory.yml` braucht dort unter `secrets:` die Zeile `FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}`.
+
+Nimm dafür nie dein eigenes Token: Das Review wäre dann deins, und meist bist du es, dessen Freigabe der Branch-Schutz verlangt. Nur der Auslieferungs-Job und der PR-Agent bekommen das Token. Agenten und die Checks des Projekts starten mit einer bereinigten Umgebung und sehen es nie, und aus allem, was die Factory aufschreibt, wird es entfernt.
+
+Ohne das Secret ändert sich nichts: Das Review wird als Kommentar mit dem Hinweis geschrieben, und die Einstellungsseite führt das Secret als „nicht gesetzt, freiwillig“.
+
 ## Ein Projekt anbinden
 
 Am einfachsten über die Web-Oberfläche: im Board oben rechts „+ Projekt verbinden" (oder `http://127.0.0.1:8787/settings#verbinden`).
