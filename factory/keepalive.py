@@ -9,6 +9,10 @@ The board runs on the owner's machine all day, so it steps in: when a connected 
 orchestrator has not run for longer than board.keepalive_minutes, the board starts it with
 workflow_dispatch (input orchestrate=true). A product workflow without that input answers
 "Unexpected inputs"; such a project is skipped, its other runs are not touched.
+
+The same loop keeps a project's map (factory/floormap.py) fresh: the orchestrator's sweep redraws it once the
+base branch has moved, but the sweep only comes with the schedule. So when the board sees that the base branch is
+past the map (a pull request was merged), it starts the orchestrator right away, once per commit.
 """
 from __future__ import annotations
 
@@ -76,23 +80,62 @@ def tick(repos: list[str], state: dict, now: float, minutes: float, *, last=last
     return started
 
 
+def map_tick(repos: list[str], state: dict, now: float, status, *, start=kick) -> list[str]:
+    """Start the orchestrator of every project whose base branch has moved past its map, once per commit.
+
+    status(repo) is the board's view of the map (board.Maps.status): enabled, head (the commit the map shows),
+    tried (the commit the last attempt was for) and base_head (where the base branch stands now)."""
+    started = []
+    for repo in repos:
+        seen = state.setdefault(repo, {"kicked": 0.0})
+        if seen.get("unsupported") or seen.get("paused"):
+            continue
+        try:
+            s = status(repo) or {}
+        except Exception as exc:
+            print(f"[factory] keepalive {repo}: map: {exc}", flush=True)
+            continue
+        head = s.get("base_head")
+        # tried: a sweep was at this commit already and failed; it tries again on its own after map.every_minutes.
+        if not s.get("enabled") or not head or head in (s.get("head"), s.get("tried"), seen.get("map_asked")):
+            continue
+        result = start(repo)
+        if result == "ok":
+            seen["kicked"], seen["map_asked"] = now, head
+            started.append(repo)
+            print(f"[factory] {repo}: Orchestrator angestoßen (Basis-Branch ist weiter als die Karte: {head[:8]})", flush=True)
+        elif result == "unsupported":
+            seen["unsupported"] = True
+        elif "disabled workflow" in result:
+            seen["paused"] = True
+        else:
+            print(f"[factory] keepalive {repo}: map: {result}", flush=True)
+    return started
+
+
 # What the board did per project: when it last started the orchestrator. The board page shows it.
 STATE: dict = {}
 MINUTES = 40.0   # board.keepalive_minutes, set when the board starts
 
 
-def start(repos: list[str], conf: dict) -> None:
-    """Check every few minutes for as long as the board runs. board.keepalive_minutes: 0 turns it off."""
+def start(repos: list[str], conf: dict, map_status=None) -> None:
+    """Check every few minutes for as long as the board runs. board.keepalive_minutes: 0 turns the stand-in for
+    the schedule off; with map_status (board.Maps.status) the maps are still kept fresh after merges."""
     global MINUTES
     minutes = MINUTES = float(conf.get("keepalive_minutes", 40))
-    if not minutes or not repos:
+    if not repos or not (minutes or map_status):
         return
     def loop():
+        turn = 0
         while True:
             try:
-                tick(repos, STATE, time.time(), minutes)
+                if minutes and turn % 3 == 0:   # the schedule every five minutes, the maps every 100 seconds
+                    tick(repos, STATE, time.time(), minutes)
+                if map_status:
+                    map_tick(repos, STATE, time.time(), map_status)
             except Exception as exc:   # a failed look must not end the loop
                 print(f"[factory] keepalive: {exc}", flush=True)
-            time.sleep(300)
+            turn += 1
+            time.sleep(100)
 
     threading.Thread(target=loop, name="factory-keepalive", daemon=True).start()
