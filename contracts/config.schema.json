@@ -519,8 +519,12 @@
               ]
             },
             "max_changed_lines": {
-              "type": "integer",
-              "minimum": 1
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "description": "Larger changes stay with the owner. null: no limit."
             },
             "min_scenarios": {
               "type": "integer",
@@ -1100,6 +1104,13 @@
           "type": "number",
           "exclusiveMinimum": 0,
           "description": "Budget of one fix round of the pr_fixer station."
+        },
+        "needs_human": {
+          "enum": [
+            "hold",
+            "assume"
+          ],
+          "description": "What happens to the points a review leaves for the owner (needs_human). hold: the pull request waits for a person. assume: a fix round decides them, takes the reading that is easiest to change later, and writes what it assumed into the pull request. Only where fix rounds run (fix: factory or all)."
         },
         "rules": {
           "type": "string",

@@ -115,6 +115,7 @@
   "pragent.action.fix_failed": "fix without a result",
   "pragent.action.fix_gave_up": "gave up fixing",
   "pragent.action.would_fix": "would fix",
+  "pragent.action.assumed": "decided itself",
   "pragent.chip.open.one": "{n} open",
   "pragent.chip.open.other": "{n} open",
   "pragent.chip.waiting.one": "{n} waits for a review",

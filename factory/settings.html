@@ -61,6 +61,9 @@
   #dark .state { font: 600 13px var(--mono); letter-spacing: .06em; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
   #dark .state.on { color: var(--accent); }
   #dark .why { color: var(--muted); font-size: 12.5px; }
+  #dark .state.partial { color: var(--warn); }
+  #dark .more { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  #dark .more a { color: inherit; text-decoration: underline; margin-right: 10px; white-space: nowrap; }
   @media (max-width: 640px) { #dark { grid-template-columns: 1fr; } }
   /* Darstellung: the theme of this browser; light or dark comes from the switch in the app bar */
   .looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-top: 10px; border: 0; padding: 0; }
@@ -139,8 +142,8 @@ const ROLE = { intake: "Eingang", planner: "Planer", plan_check: "Plan-Prüfung"
                checks: "Checks: Triage der Logs", reviewer: "Review", judge: "Richter", escalation: "Eskalation: Nacharbeit mit stärkerem Modell",
                cartographer: "Kartograf: Grundriss des Projekts", photographer: "Fotograf: Bilder einer Oberflächen-Änderung", scenario_writer: "Szenarien-Schreiber", backlog: "Backlog-Planer",
                pr_reviewer: "PR-Agent: Review offener Pull Requests", pr_fixer: "PR-Agent: Reparatur angehaltener Pull Requests" };
-const DARK = [[["pipeline", "modes", "plan_check"], "gate", "advisory"], [["pipeline", "modes", "review"], "gate", "advisory"],
-              [["pipeline", "modes", "judge"], "gate", "advisory"], [["delivery", "auto_merge"], true, false]];
+// Dark mode: the list of values comes from the server (G.dark, factory/settings.py DARK), each with its dark value
+// and the default it goes back to.
 
 // Darstellung: the theme of this browser. Each theme has a light and a dark side; which one shows is the
 // Auto / Hell / Dunkel switch in the app bar. Applies at once and stays in this browser, nothing is saved to the repo.
@@ -179,6 +182,7 @@ function sections() {
     { path: ["pipeline", "modes", "plan_check"], label: "Plan-Prüfung", type: "select", options: MODE },
     { path: ["pipeline", "modes", "review"], label: "Review", type: "select", options: MODE },
     { path: ["pipeline", "modes", "judge"], label: "Richter", type: "select", options: MODE },
+    { path: ["pipeline", "questions"], label: "Offene Punkte im Ticket", type: "select", options: [["ask", "fragt dich und wartet"], ["assume", "entscheidet selbst und schreibt die Annahme auf"]], help: "„entscheidet selbst“: Intake und Planer nehmen die Lesart, die sich später am leichtesten ändern lässt; das Ticket hält nur noch für das an, was nur du liefern kannst (ein Zugang, ein Secret, ein Gerät). Große Pläne warten nicht mehr auf /approve." },
     { path: ["pipeline", "parallel_tasks"], label: "Arbeiter gleichzeitig je Ticket", type: "number", min: 1, max: 8, step: 1, help: "Unabhängige Tasks laufen gleichzeitig, jeder in einem eigenen Ordner. 1: alle nacheinander." },
     { path: ["pipeline", "distributed_workers"], label: "Arbeiter auf mehrere Runner verteilen", type: "select", options: ONOFF, help: "An: Eine Welle läuft als ein Job je Task, jeder auf einem eigenen Runner, sobald mindestens zwei Runner frei sein können. Aus: alle Arbeiter im selben Job." },
     { path: ["pipeline", "worker_runners"], label: "Eigene Runner für Arbeiter-Jobs", type: "number", min: 0, max: 64, step: 1, help: "Nur für eigene Runner, wenn die Factory deren Liste nicht lesen darf. 0: unbekannt, die Welle läuft im Arbeits-Job." },
@@ -203,7 +207,9 @@ function sections() {
   out.push({ title: "Auslieferung", help: "Ob ein Ticket ohne dich gemergt wird, und unter welchen Regeln. Ist eine Regel nicht erfüllt, bleibt der Pull Request offen und wartet auf dich.", fields: [
     { path: ["delivery", "auto_merge"], label: "Automatisch mergen", type: "select", options: ONOFF },
     { path: ["delivery", "auto_merge_rules", "method"], label: "Art des Merges", type: "select", options: [["squash", "squash"], ["merge", "merge"], ["rebase", "rebase"]] },
-    { path: ["delivery", "auto_merge_rules", "max_changed_lines"], label: "Höchstens geänderte Zeilen", type: "number", min: 1, step: 1, help: "Größere Änderungen bleiben bei dir." },
+    { path: ["delivery", "auto_merge_rules", "max_changed_lines"], label: "Höchstens geänderte Zeilen", type: "number", min: 1, step: 1, none: "keine Grenze", help: "Größere Änderungen bleiben bei dir. Für alle Projekte heißt leer: keine Grenze." },
+    { path: ["delivery", "auto_merge_rules", "allow_assumptions"], label: "Tickets mit eigenen Annahmen automatisch mergen", type: "select", options: ONOFF, help: "Aus: Hat die Factory einen offenen Punkt selbst entschieden, bleibt der Pull Request bei dir." },
+    { path: ["delivery", "auto_merge_rules", "require_judge"], label: "Nur mit Urteil des Richters mergen", type: "select", options: ONOFF, help: "Aus: Hat der Richter keine Szenarien, wird gemergt, sobald Checks und Review es erlauben, und ein Richter als Tor hält dann nichts an. Ein Richter, der durchfallen lässt, hält den Merge immer." },
     { path: ["delivery", "auto_merge_rules", "min_scenarios"], label: "Mindestens Szenarien beim Richter", type: "number", min: 0, step: 1 },
     { path: ["delivery", "auto_merge_rules", "allow_sensitive"], label: "Sensible Tickets automatisch mergen", type: "select", options: ONOFF },
     { path: ["delivery", "auto_merge_rules", "allow_without_ci"], label: "Auch ohne CI des Projekts automatisch mergen", type: "select", options: ONOFF,
@@ -226,7 +232,7 @@ function sections() {
     { path: ["pr_agent", "dry_run"], label: "Probelauf", type: "select", options: ONOFF, help: "An: Er schreibt nur „würde mergen“ in den Pull Request." },
     { path: ["pr_agent", "authors"], label: "Wessen Pull Requests", type: "list", help: "owner, collaborators, bots (Dependabot, Renovate), factory (Pull Requests der Factory, die sie für dich liegen ließ) oder GitHub-Namen." },
     { path: ["pr_agent", "merge", "method"], label: "Art des Merges", type: "select", options: [["squash", "squash"], ["merge", "merge"], ["rebase", "rebase"]] },
-    { path: ["pr_agent", "merge", "max_changed_lines"], label: "Höchstens geänderte Zeilen", type: "number", min: 1, step: 1, help: "Größere Pull Requests prüft er, merged sie aber nicht." },
+    { path: ["pr_agent", "merge", "max_changed_lines"], label: "Höchstens geänderte Zeilen", type: "number", min: 1, step: 1, none: "keine Grenze", help: "Größere Pull Requests prüft er, merged sie aber nicht. Für alle Projekte heißt leer: keine Grenze." },
     { path: ["pr_agent", "merge", "min_age_minutes"], label: "Wartet nach dem Review mindestens (Minuten)", type: "number", min: 0, step: 1, help: "Zeit, das Label zum Anhalten zu setzen." },
     { path: ["pr_agent", "merge", "required_checks"], label: "Verlangte Checks", type: "list", help: "Namen der Checks. Leer: Jeder Check auf dem Commit muss grün sein." },
     { path: ["pr_agent", "merge", "never_paths"], label: "Nie automatisch bei Änderungen an", type: "list" },
@@ -236,6 +242,7 @@ function sections() {
     { path: ["pr_agent", "fix"], label: "Angehaltene Pull Requests reparieren", type: "select", options: [["off", "nie"], ["factory", "nur Pull Requests der Factory"], ["all", "auch deine und die von Mitarbeitenden"]], help: "Hält den Pull Request nur noch, was ein Agent beheben kann (blockierende Befunde des Reviews, rote Checks, ein Merge-Konflikt, offene Diskussionen), geht das an einen Agenten zurück, bis gemergt ist. Bei deinen Pull Requests pusht der Fixer auf deinen Branch. Forks und Bots nie. Nur mit „prüfen und automatisch mergen“." },
     { path: ["pr_agent", "max_fix_rounds"], label: "Reparatur-Runden höchstens", type: "number", min: 0, step: 1, help: "Je Pull Request; danach bleibt er für dich. 0: keine Grenze. Jede Runde kostet einen Fixer-Lauf und ein Review." },
     { path: ["pr_agent", "fix_budget_usd"], label: "Budget je Reparatur-Runde ($)", type: "number", min: 0, step: 0.5 },
+    { path: ["pr_agent", "needs_human"], label: "Punkte, die das Review dir überlässt", type: "select", options: [["hold", "warten auf dich"], ["assume", "entscheidet die Factory selbst"]], help: "Eine gesenkte Hürde, eine geänderte Schnittstelle, eine neue Abhängigkeit. „entscheidet selbst“: Eine Reparatur-Runde nimmt die Lesart, die sich später am leichtesten ändern lässt, und schreibt ihre Annahmen in den Pull Request. Wirkt nur, wo Reparatur-Runden laufen." },
   ] });
   out.push({ title: "Backlog-Planer", help: "Hat die Factory nichts zu tun, schlägt ein Agent aus den Design-Dokumenten des Projekts die nächsten Tickets vor.", fields: [
     { path: ["backlog", "enabled"], label: "Backlog-Planer", type: "select", options: ONOFF },
@@ -338,7 +345,7 @@ const inForce = f => { const v = current(f); return v === undefined ? inherited(
 const blank = v => v == null || (Array.isArray(v) && !v.length);
 const same = (a, b) => eq(a, b) || (scope === "global" && blank(a) && blank(b));
 const dirty = () => fields.filter(f => edits.has(key(f)) && !same(edits.get(key(f)), base(f)));
-const words = (f, v) => f.type === "longtext" ? (v == null ? "leer" : "der Text aus der Datei") : v == null ? "leer" : Array.isArray(v) ? (v.join(", ") || "leer")
+const words = (f, v) => f.type === "longtext" ? (v == null ? "leer" : "der Text aus der Datei") : v == null ? (f.none || "leer") : Array.isArray(v) ? (v.join(", ") || "leer")
   : f.options ? (f.options.find(o => eq(o[0], v)) || [0, String(v)])[1] : String(v);
 const toInput = (f, v) => f.options ? (v === undefined ? (scope === "global" ? "null" : "") : JSON.stringify(v)) : f.type === "list" ? (v || []).join(", ") : v == null ? "" : String(v);
 function fromInput(f, text) {
@@ -377,6 +384,8 @@ function field(f) {
   f.refresh = () => {
     const v = current(f);
     if (document.activeElement !== input) input.value = toInput(f, v);
+    // A number that may be empty on purpose (no limit): say so, or the empty box reads as "nothing set".
+    if (f.none) input.placeholder = v === null ? f.none : scope !== "global" ? "übernimmt: " + words(f, inherited(f)) : "";
     box.classList.toggle("dirty", edits.has(key(f)));
     note.replaceChildren();
     const differs = scope === "global" ? !same(v, inherited(f)) : v !== undefined;
@@ -528,19 +537,29 @@ function advanced() {
 
 function sync() {
   fields.forEach(f => f.refresh());
-  // Dark mode: the three gates block and merging is automatic.
+  // Dark mode: on when every value of the list is at its dark value; then the owner only adds the ticket.
   const dark = document.getElementById("dark"); dark.replaceChildren();
   const byPath = p => fields.find(f => eq(f.path, p));
-  const on = DARK.every(([p, want]) => eq(inForce(byPath(p)), want));
+  const now = r => { const v = inForce(byPath(r.path)); return v === undefined ? null : v; };
+  const rows = G.dark.filter(r => byPath(r.path)), off = rows.filter(r => !eq(now(r), r.on));
+  const on = !off.length, partial = !on && off.length < rows.length;
   dark.classList.toggle("on", on);
-  const state = el("span", "state" + (on ? " on" : "")); state.append(el("span", "led" + (on ? " on" : "")), on ? "DARK-MODUS: AN" : "DARK-MODUS: AUS");
+  const state = el("span", "state" + (on ? " on" : partial ? " partial" : ""));
+  state.append(el("span", "led" + (on ? " on" : partial ? " warn" : "")), on ? "DARK-MODUS: AN" : partial ? "DARK-MODUS: TEILWEISE" : "DARK-MODUS: AUS");
   dark.append(state);
-  dark.append(el("span", "why", on ? "Plan-Prüfung, Review und Richter blockieren, und ein Ticket wird ohne dich gemergt, wenn alle Regeln der Auslieferung erfüllt sind."
-    : "Mindestens eine prüfende Station berät nur, oder das automatische Mergen ist aus. Fertige Tickets warten als Pull Request auf dich."));
-  const flip = el("button", "switch"); flip.type = "button"; flip.setAttribute("role", "switch"); flip.setAttribute("aria-checked", String(on));
+  dark.append(el("span", "why", on ? "Du legst nur das Ticket an. Die Factory entscheidet offene Punkte selbst, prüft, repariert angehaltene Pull Requests und merged."
+    : partial ? "Ein Teil der Werte steht auf Dark, der Rest gibt Arbeit an dich zurück. Der Schalter stellt alle auf Dark."
+    : "Prüfende Stationen beraten nur, und fertige Tickets warten als Pull Request auf dich."));
+  const flip = el("button", "switch"); flip.type = "button"; flip.setAttribute("role", "switch"); flip.setAttribute("aria-checked", on ? "true" : partial ? "mixed" : "false");
   flip.setAttribute("aria-label", on ? "Dark ausschalten" : "Dark einschalten"); flip.title = flip.getAttribute("aria-label");
-  flip.onclick = () => { DARK.forEach(([p, yes, no]) => { const f = byPath(p), v = on ? no : yes; same(v, base(f)) ? edits.delete(key(f)) : edits.set(key(f), v); }); sync(); };
+  flip.onclick = () => { rows.forEach(r => { const f = byPath(r.path), v = on ? r.off : r.on; same(v, base(f)) ? edits.delete(key(f)) : edits.set(key(f), v); }); sync(); };
   dark.append(flip);
+  if (partial) {   // which values still hand work back, each a jump to its field
+    const more = el("div", "more"); more.append("Noch nicht auf Dark: ");
+    off.forEach(r => { const f = byPath(r.path), a = el("a", null, f.label); a.href = "#f-" + key(f).replace(/[^a-z0-9]+/gi, "-"); more.append(a); });
+    dark.append(more);
+  }
+  dark.append(el("div", "more", "Bleibt auch im Dark-Modus bei dir: sensible Tickets und Projekte ohne CI (eigene Schalter unter Auslieferung), Änderungen an .github/ und .factory/, das Label do-not-merge, ein verbrauchtes Budget oder Rundenlimit, und was nur du liefern kannst (ein Zugang, ein Secret, ein Gerät)."));
 
   const n = dirty().length, status = document.getElementById("status"), buttons = document.getElementById("buttons"); buttons.replaceChildren();
   const g = G.git, where = scope !== "global" ? "" : !g.available ? "" : g.unsaved || g.ahead ? "settings.yaml ist lokal weiter als GitHub · " : "settings.yaml auf GitHub veröffentlicht · ";

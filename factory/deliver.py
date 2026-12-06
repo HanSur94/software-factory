@@ -85,6 +85,13 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
                  subscription=verdict.get("subscription"))
 
     gate = ctx.mode("judge") == "gate"
+    untested = verdict is not None and verdict["passed"] is None and not verdict.get("scenarios_total")
+    if gate and untested and not (ctx.cfg["delivery"].get("auto_merge_rules") or {}).get("require_judge", True):
+        # The judge ran and found no scenario to test, and the owner does not require its verdict
+        # (auto_merge_rules.require_judge: false): the gate has nothing to hold back. A judge that did not run at
+        # all, or one that failed, still stops the ticket below.
+        ctx.emit("judge", "guard", outcome="nothing_to_test", detail="gate without scenarios, require_judge is off")
+        gate = False
     if gate and (verdict is None or verdict["passed"] is None):
         # A gate that did not judge must not wave the change through.
         st["stopped"] = ctx.t("gh.stop.no_verdict")

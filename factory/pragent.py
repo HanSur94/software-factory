@@ -70,6 +70,7 @@ def settings(cfg: dict) -> dict:
     conf["fix"] = "off" if fix is False else str(fix)
     conf.setdefault("max_fix_rounds", 3)
     conf.setdefault("fix_budget_usd", 3.0)
+    conf["needs_human"] = str(conf.get("needs_human") or "hold")
     merge = {"method": "squash", "max_changed_lines": 800, "min_age_minutes": 5, "required_checks": [],
              "never_paths": [".github/", ".factory/"], "require_threads_resolved": True}
     merge.update(conf.get("merge") or {})
@@ -204,14 +205,15 @@ def _blocker(kind: str, text: str, **more) -> dict:
     return {"kind": kind, "text": text, **more}
 
 
-def static_found(conf: dict, pr: dict, files: list[str], review: dict | None) -> list[dict]:
-    """What keeps the pull request from an automatic merge whatever the CI says: known as soon as it is reviewed."""
+def static_found(conf: dict, pr: dict, files: list[str], review: dict | None, assumed: bool = False) -> list[dict]:
+    """What keeps the pull request from an automatic merge whatever the CI says: known as soon as it is reviewed.
+    assumed: the points the review left for a person were decided for this head (pr_agent.needs_human: assume)."""
     rules, found = conf["merge"], []
     if conf["mode"] != "merge":
         found.append(_blocker("mode", "der PR-Agent prüft hier nur (pr_agent.mode: review)"))
     if review is not None and review.get("verdict") != "approve":
         found.append(_blocker("review_blocking", "das Review hat blockierende Befunde"))
-    if review is not None and review.get("needs_human"):
+    if review is not None and review.get("needs_human") and not assumed:
         found.append(_blocker("needs_human", f"{len(review['needs_human'])} Punkt(e) muss ein Mensch entscheiden"))
     limit = rules.get("max_changed_lines")
     lines = int(pr.get("additions") or 0) + int(pr.get("deletions") or 0)
@@ -247,7 +249,8 @@ def blockers(conf: dict, pr: dict, record: dict, files: list[str], checks: dict[
     if not review or record.get("reviewed_head") != head:
         found.append(_blocker("unreviewed", "der neueste Stand ist noch nicht geprüft"))
     else:
-        found += static_found(conf, pr, files, review)
+        found += static_found(conf, pr, files, review,
+                              assumed=assumes(conf) and bool(head) and record.get("assumed_head") == head)
     required = list(rules.get("required_checks") or [])
     if required:
         missing = [c for c in required if c not in checks]
@@ -277,9 +280,17 @@ def gate(conf: dict, pr: dict, record: dict, files: list[str], checks: dict[str,
     return [b["text"] for b in blockers(conf, pr, record, files, checks, open_threads, now)]
 
 
+def assumes(conf: dict) -> bool:
+    """The points a review leaves for a person are decided by a fix round instead (pr_agent.needs_human: assume).
+    Only where fix rounds run at all: without one nobody would decide them, and the pull request would be merged
+    with the points unread."""
+    return conf.get("needs_human") == "assume" and conf["mode"] == "merge" and conf.get("fix") in ("factory", "all")
+
+
 def fixable_kinds(conf: dict) -> tuple:
-    """The kinds of blocker a fix round takes up in this project."""
-    return FIXABLE
+    """The kinds of blocker a fix round takes up in this project. With pr_agent.needs_human: assume the points a
+    review leaves for a person are among them: the fixer decides them and writes down what it assumed."""
+    return FIXABLE + (("needs_human",) if assumes(conf) else ())
 
 
 def fix_plan(conf: dict, pr: dict, record: dict, found: list[dict], owner: str, prefix: str) -> tuple[str, list[dict]]:
@@ -357,6 +368,22 @@ def records(store) -> dict[int, dict]:
 # ---- review -------------------------------------------------------------------------------
 
 def _earlier(record: dict) -> str:
+    return "\n".join(filter(None, [_earlier_blocking(record), _earlier_assumed(record)]))
+
+
+def _earlier_assumed(record: dict) -> str:
+    """What a fix round decided in the owner's place (pr_agent.needs_human: assume), for the next review."""
+    points = record.get("assumed") or []
+    if not points:
+        return ""
+    return ("## Decisions already taken\n\nAn earlier review left these points for the owner. The owner has the factory "
+            "decide such points itself, and it did; what it assumed is written on the pull request:\n\n" +
+            "\n".join(_point(f) for f in points) +
+            "\n\nDo not put these points under `needs_human` again. Judge only whether what was changed for them is "
+            "correct; a defect in it is `blocking` like any other.\n")
+
+
+def _earlier_blocking(record: dict) -> str:
     review = record.get("review") or {}
     points = review.get("blocking") or []
     if review.get("verdict") != "changes" or not points:
@@ -440,8 +467,13 @@ def post(ctx: Ctx, pr: dict, found: dict, summary: str, static: list[str], round
     """The review on GitHub. Approves when nothing blocks and no point is the owner's; GitHub may refuse that (the
     token's own pull request, or approvals not allowed for Actions), then it is a comment that says the verdict."""
     patches = ctx.host.pr_diff(pr["html_url"])
+    decides = assumes(settings(ctx.cfg)) and bool(found.get("needs_human"))
     body = prreview.payload(found, summary, patches or {}, pr["head"]["sha"], round_no,
-                            title="Review des PR-Agenten", approve=not found.get("needs_human"))
+                            title="Review des PR-Agenten", approve=not found.get("needs_human") or decides)
+    if decides:
+        body["body"] += ("\n\n**Die Punkte unter „Entscheidest du“** entscheidet in diesem Projekt die Factory selbst "
+                         "(`pr_agent.needs_human: assume`) und schreibt ihre Annahmen in den Pull Request.")
+        static = [text for text in static if "muss ein Mensch entscheiden" not in text]
     if static:
         body["body"] += "\n\n**Kein automatischer Merge:** " + "; ".join(static) + "."
     elif settings(ctx.cfg)["mode"] == "merge":
@@ -470,6 +502,8 @@ def card(pr: dict, record: dict, kind: str, note: str | None = None) -> dict:
     review = record.get("review") or {}
     current = bool(head) and record.get("reviewed_head") == head
     blocking, yours = len(review.get("blocking") or []), len(review.get("needs_human") or [])
+    if head and record.get("assumed_head") == head:   # decided in the owner's place (pr_agent.needs_human: assume)
+        yours = 0
     if not current:
         state, text = "waiting", note or "wartet auf das Review"
     elif review.get("verdict") == "changes":
@@ -536,7 +570,10 @@ def run(ctx: Ctx, number: int) -> str:
         outcome = "reviewed"
     if conf["mode"] == "merge":
         merged = try_merge(ctx, pctx, number)
-        if merged.startswith("held") and fix(ctx, pctx, number) == "fixed":
+        did = fix(ctx, pctx, number) if merged.startswith("held") else "no"
+        if did == "assumed":   # the review's points were decided without a change: the same head, the gate again
+            merged = try_merge(ctx, pctx, number)
+        if did == "fixed":
             # The push is a new head. Its review need not wait for the next sweep: a push with the job's token
             # starts no workflow of the project, so nothing else would ask for it before then.
             outcome, pr = "fixed", ctx.host.pull(number)
@@ -723,8 +760,10 @@ def fix(ctx: Ctx, pctx: Ctx, number: int, here: bool = True, work_now=None) -> s
             pctx.save(f"PR #{number}: the fix waits for the budget")
         return "budget"
     ticket = factory_ticket(pr, prefix)
-    if ticket is not None:
+    points = _open_points(record) if any(b["kind"] == "needs_human" for b in take) else []
+    if ticket is not None and any(b["kind"] != "needs_human" for b in take):
         # The ticket's own rework repairs a factory pull request: checks, review and judge run as in any round.
+        # Held only by points to decide, it gets the fixer below: nothing in the ticket's work is in question.
         try:
             sent = _send_ticket_back(ctx, ticket, findings_text(pr, record, take, _red_logs(host, head, take),
                                                                  _threads(host, number, take)), round_no, limit)
@@ -736,6 +775,8 @@ def fix(ctx: Ctx, pctx: Ctx, number: int, here: bool = True, work_now=None) -> s
         record.update({"fix_head": head, "fix_rounds": round_no})
         note(record, "fix_requested", head, f"{_rounds(round_no, limit)}: Ticket #{ticket} geht zur Nacharbeit zurück ({words})",
              round=round_no)
+        if points:
+            _assumed(record, head, points, decided=False)
         store_record(pctx.run_dir, record)
         pctx.save(f"PR #{number}: ticket #{ticket} sent back")
         return "sent_back"
@@ -762,6 +803,23 @@ def fix(ctx: Ctx, pctx: Ctx, number: int, here: bool = True, work_now=None) -> s
     note(fresh, "fix_requested", head, f"{_rounds(round_no, limit)}: {words}; {how}", round=round_no)
     store_record(pctx.run_dir, fresh)
     return "requested"
+
+
+def _open_points(record: dict) -> list[dict]:
+    return list((record.get("review") or {}).get("needs_human") or [])
+
+
+def _assumed(record: dict, head: str, points: list[dict], decided: bool) -> dict:
+    """Write down that a fix round takes the review's points for the owner (pr_agent.needs_human: assume). The next
+    review reads them (record["assumed"], _earlier_assumed). decided: nothing had to change for them, so this very
+    head counts as decided and the gate lets it pass."""
+    known = record.get("assumed") or []
+    record["assumed"] = known + [f for f in points if f not in known]
+    if decided:
+        record["assumed_head"] = head
+    note(record, "assumed", head, f"{len(points)} Punkt(e) des Reviews selbst entschieden, statt auf dich zu warten",
+         needs_human=len(points))
+    return record
 
 
 def _red_logs(host, head: str, take: list[dict]) -> dict:
@@ -800,7 +858,7 @@ def _fix_here(ctx: Ctx, pctx: Ctx, pr: dict, take: list[dict], round_no: int) ->
     wt = None
     try:
         wt, base = checkout(pctx, number, head, pr["base"]["ref"])
-        new, said = _repair(ctx, pctx, wt, base, pr, record, take, round_no)
+        new, said, pushed = _repair(ctx, pctx, wt, base, pr, record, take, round_no)
     except (FixFailed, stations.StationError, stations.BudgetExceeded, contracts.ContractError, gitops.GitError) as exc:
         why = "das Budget der Runde ist verbraucht" if isinstance(exc, stations.BudgetExceeded) else str(exc)
         record = load(pctx.run_dir)
@@ -815,6 +873,14 @@ def _fix_here(ctx: Ctx, pctx: Ctx, pr: dict, take: list[dict], round_no: int) ->
             gitops.git(ctx.repo, "worktree", "remove", "--force", str(wt), check=False)
     record = load(pctx.run_dir)
     record["spent_usd"] = round(pctx.status.get("spent_usd", 0.0), 4)
+    if any(b["kind"] == "needs_human" for b in take):
+        _assumed(record, head, _open_points(record), decided=not pushed)
+    if not pushed:   # the points were decided and nothing had to change: the same head, no new review
+        record["log"][-1].update(round=round_no, spent_usd=spent())
+        store_record(pctx.run_dir, record)
+        pctx.emit("pr_fixer", "pipeline", outcome="assumed", detail=said[:300])
+        pctx.save(f"PR #{number}: the review's points decided")
+        return "assumed"
     note(record, "fixed", new, f"{_rounds(round_no, limit)}: {said}", round=round_no, commit=new[:7], spent_usd=spent())
     store_record(pctx.run_dir, record)
     pctx.emit("pr_fixer", "pipeline", outcome="fixed", detail=f"{new[:7]} {said}"[:300])
@@ -852,9 +918,10 @@ def _failed_checks(pctx: Ctx, wt: Path) -> list:
         return []
 
 
-def _repair(ctx: Ctx, pctx: Ctx, wt: Path, base: str, pr: dict, record: dict, take: list[dict], round_no: int) -> tuple[str, str]:
-    """Do the work of one fix round in the worktree and push it. Returns the new head and what was done, in a few
-    words for the log. Raises FixFailed when there is nothing to push."""
+def _repair(ctx: Ctx, pctx: Ctx, wt: Path, base: str, pr: dict, record: dict, take: list[dict], round_no: int) -> tuple[str, str, bool]:
+    """Do the work of one fix round in the worktree and push it. Returns the head afterwards, what was done in a
+    few words for the log, and whether anything was pushed. Raises FixFailed when there is nothing to push; a round
+    that only decided the review's points for the owner may leave the code as it is."""
     conf, host = settings(ctx.cfg), ctx.host
     number, head, branch, base_branch = pr["number"], pr["head"]["sha"], pr["head"]["ref"], pr["base"]["ref"]
     author = ctx.cfg["delivery"]["author"]
@@ -901,39 +968,51 @@ def _repair(ctx: Ctx, pctx: Ctx, wt: Path, base: str, pr: dict, record: dict, ta
         notes = station(findings_text(pr, record, rest, _red_logs(host, head, rest), threads))
         commit(f"fix: take up what holds the pull request, round {round_no}", since)
         done.append(", ".join(KIND_WORDS[b["kind"]] for b in rest) + " aufgenommen")
-    if gitops.head(wt) == head:
+    decided = _open_points(record) if any(b["kind"] == "needs_human" for b in rest) else []
+    pushed = gitops.head(wt) != head
+    if not pushed and not decided:
         raise FixFailed("der Fixer hat nichts geändert")
-    failed = _failed_checks(pctx, wt)
-    if failed:   # one more go with the logs, like a ticket's rework after its checks
-        since = gitops.head(wt)
-        station("### The project's checks fail on your fix\n\n" +
-                "\n".join(f"- {r.name} (exit code {r.code}): log at {r.log}" for r in failed))
-        commit(f"fix: checks after the fix, round {round_no}", since)
-        failed = _failed_checks(pctx, wt)
-        if failed:
-            done.append("Checks hier noch rot: " + ", ".join(r.name for r in failed))
-    new = gitops.head(wt)
-    host.push(wt, branch)
-    if hasattr(host, "approve_waiting_runs"):
-        from . import deliver
-        try:
-            deliver._start_project_checks(pctx, branch)   # a push with the job's token starts no workflow by itself
-        except Exception as exc:
-            print(f"[factory] PR #{number}: the project's checks could not be started: {exc}", flush=True)
-    for t in threads:   # settled by the commit; the next review looks at the result
-        try:
-            if t.get("comment"):
-                host.reply_review_comment(pr["html_url"], t["comment"], f"**PR-Agent:** Aufgenommen in {new[:7]}.")
-            host.resolve_thread(t["id"])
-        except Exception as exc:
-            print(f"[factory] PR #{number}: a discussion could not be closed: {exc}", flush=True)
-    said = "; ".join(done)
     limit = int(conf.get("max_fix_rounds") or 0)
-    body = f"**PR-Agent:** Reparatur ({_rounds(round_no, limit)}) in {new[:7]}: {said}."
+    new = head
+    if pushed:
+        failed = _failed_checks(pctx, wt)
+        if failed:   # one more go with the logs, like a ticket's rework after its checks
+            since = gitops.head(wt)
+            station("### The project's checks fail on your fix\n\n" +
+                    "\n".join(f"- {r.name} (exit code {r.code}): log at {r.log}" for r in failed))
+            commit(f"fix: checks after the fix, round {round_no}", since)
+            failed = _failed_checks(pctx, wt)
+            if failed:
+                done.append("Checks hier noch rot: " + ", ".join(r.name for r in failed))
+        new = gitops.head(wt)
+        host.push(wt, branch)
+        if hasattr(host, "approve_waiting_runs"):
+            from . import deliver
+            try:
+                deliver._start_project_checks(pctx, branch)   # a push with the job's token starts no workflow by itself
+            except Exception as exc:
+                print(f"[factory] PR #{number}: the project's checks could not be started: {exc}", flush=True)
+        for t in threads:   # settled by the commit; the next review looks at the result
+            try:
+                if t.get("comment"):
+                    host.reply_review_comment(pr["html_url"], t["comment"], f"**PR-Agent:** Aufgenommen in {new[:7]}.")
+                host.resolve_thread(t["id"])
+            except Exception as exc:
+                print(f"[factory] PR #{number}: a discussion could not be closed: {exc}", flush=True)
+        said = "; ".join(done)
+        body = f"**PR-Agent:** Reparatur ({_rounds(round_no, limit)}) in {new[:7]}: {said}."
+    else:
+        said = "Punkte des Reviews entschieden, am Code war dafür nichts zu ändern"
+        body = f"**PR-Agent:** {said} ({_rounds(round_no, limit)})."
+    if decided:
+        # The heading the factory uses wherever it decided something in the owner's place.
+        body += ("\n\n**Annahmen, bitte prüfen**\n\nDas Review hatte diese Punkte dir überlassen. Die Factory hat sie "
+                 "selbst entschieden (`pr_agent.needs_human: assume`); was sie angenommen hat, steht in den Notizen "
+                 "darunter:\n\n" + "\n".join(_point(f) for f in decided))
     if notes.strip():
         body += "\n\n<details><summary>Notizen des Fixers</summary>\n\n" + notes.strip()[:6000] + "\n\n</details>"
     host.comment_on(number, body)
-    return new, said
+    return new, said, pushed
 
 
 # ---- the sweep ----------------------------------------------------------------------------

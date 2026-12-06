@@ -2114,7 +2114,7 @@ let prOpen = false, prSel = null, prRun = false;
 const prData = {};
 const PR_MARK = { requested: ["◎", "acc"], reviewed: ["✓", "ok"], merged: ["✓", "ok"], would_merge: ["✓", "ok"],
                   held: ["‖", "warn"], budget: ["$", "warn"], fix_requested: ["↻", "acc"], fixed: ["✓", "ok"],
-                  fix_failed: ["!", "warn"], fix_gave_up: ["!", "bad"], would_fix: ["↻", "acc"] };
+                  fix_failed: ["!", "warn"], fix_gave_up: ["!", "bad"], would_fix: ["↻", "acc"], assumed: ["≈", "warn"] };
 const PR_VERDICT = { approve: "ok", changes: "bad" };
 const prShut = () => { prOpen = false; prSel = null; prRun = false; };
 const prShow = n => { orchOpen = false; backlogRun = null; selected = null; station = null; prOpen = true; prSel = n; prRun = false; shown = ""; draw(); };

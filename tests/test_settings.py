@@ -159,3 +159,84 @@ def test_the_board_project_list_stays_on_this_machine(overlay):
 def test_an_old_settings_yaml_with_the_project_list_still_works(overlay):
     overlay.write_text("board:\n  repos: [me/old]\n")
     assert config.load_config()["board"]["repos"] == ["me/old"]
+
+
+# ---- dark mode: one switch for every value that would hand work back to the owner ----------------
+
+def _with(cfg, values):
+    for path, value in values:
+        node = cfg
+        for key in path[:-1]:
+            node = node.setdefault(key, {})
+        node[path[-1]] = value
+    return cfg
+
+
+def test_the_defaults_are_not_dark_and_every_dark_value_is_a_valid_one():
+    defaults = config.load_defaults()
+    state = settings.dark_state(defaults)
+    assert state["state"] == "off" and len(state["differs"]) == len(settings.DARK)
+    dark = _with(config.load_defaults(), settings.DARK)
+    assert config.problems(dark) == []                                     # also "no limit" (null) twice
+    assert settings.dark_state(dark) == {"state": "on", "differs": []}
+
+
+def test_some_dark_values_are_partial_and_the_rest_is_named():
+    some = _with(config.load_defaults(), settings.DARK[:5])
+    state = settings.dark_state(some)
+    assert state["state"] == "partial" and len(state["differs"]) == len(settings.DARK) - 5
+    assert "pr_agent.fix" in state["differs"] and "pipeline.modes.review" not in state["differs"]
+
+
+def test_the_dark_list_covers_what_would_wait_for_the_owner_and_leaves_the_real_stops_alone():
+    paths = {".".join(path): on for path, on in settings.DARK}
+    assert paths["pipeline.questions"] == "assume" and paths["delivery.auto_merge"] is True
+    assert paths["delivery.auto_merge_rules.allow_assumptions"] is True and paths["delivery.auto_merge_rules.require_judge"] is False
+    assert paths["delivery.auto_merge_rules.max_changed_lines"] is None and paths["pr_agent.merge.max_changed_lines"] is None
+    assert (paths["pr_agent.mode"], paths["pr_agent.fix"], paths["pr_agent.needs_human"]) == ("merge", "all", "assume")
+    for stays in ("allow_sensitive", "allow_without_ci", "never_paths", "budget", "max_fix_rounds", "hold_label"):
+        assert not any(stays in path for path in paths)
+
+
+def test_off_goes_back_to_the_defaults_of_factory_yaml(overlay):
+    rows = settings.state([])["dark"]
+    defaults = config.load_defaults()
+    assert [tuple(r["path"]) for r in rows] == [path for path, _ in settings.DARK]
+    for row in rows:
+        assert row["off"] == settings._at(defaults, row["path"]) and row["off"] != row["on"]
+    by = {".".join(r["path"]): r["off"] for r in rows}
+    assert by["delivery.auto_merge_rules.max_changed_lines"] == 200 and by["pr_agent.merge.max_changed_lines"] == 800
+    assert by["pr_agent.mode"] == "off" and by["pipeline.questions"] == "ask"
+
+
+def test_dark_for_all_projects_is_saved_and_read_back_with_no_limit(overlay):
+    values = _with({}, settings.DARK)
+    assert settings.save_global(values=values)["ok"]
+    saved = yaml.safe_load(overlay.read_text())
+    assert saved["delivery"]["auto_merge_rules"]["max_changed_lines"] is None and saved["pr_agent"]["needs_human"] == "assume"
+    assert settings.dark_state(config.load_config())["state"] == "on"
+    back = _with({}, [(r["path"], r["off"]) for r in settings.state([])["dark"]])
+    assert settings.save_global(values=back)["ok"]
+    assert yaml.safe_load(overlay.read_text()) is None                     # every value is the default again
+    assert settings.dark_state(config.load_config())["state"] == "off"
+
+
+def test_the_page_has_a_field_for_every_dark_value_and_says_what_stays_with_the_owner():
+    page = (config.ROOT / "factory" / "settings.html").read_text()
+    for path, _ in settings.DARK:
+        assert "path: [" + ", ".join(f'"{key}"' for key in path) + "]" in page, path
+    assert "G.dark" in page and "DARK-MODUS: TEILWEISE" in page and "Noch nicht auf Dark" in page
+    assert "Bleibt auch im Dark-Modus bei dir" in page and 'none: "keine Grenze"' in page
+
+
+def test_a_project_without_scenarios_can_go_dark_because_dark_does_not_require_the_judge(overlay, monkeypatch):
+    sent = []
+    monkeypatch.setattr(settings, "base_branch", lambda repo: "main")
+    monkeypatch.setattr(settings, "_profile", lambda repo, branch: (PROFILE, "sha1"))
+    monkeypatch.setattr(settings, "_gh", lambda *args: sent.append(args) or '{"commit": {"html_url": "https://x/commit/1"}}')
+    gate_only = {"pipeline": {"modes": {"judge": "gate"}}}
+    refused = settings.save_project("me/tiny", gate_only, "sha1")
+    assert not refused["ok"] and "Szenarien-Repo" in refused["problems"][0] and not sent
+    dark = _with({}, settings.DARK)
+    saved = settings.save_project("me/tiny", dark, "sha1")
+    assert saved["ok"] and len(sent) == 1

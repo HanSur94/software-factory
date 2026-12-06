@@ -115,6 +115,7 @@
   "pragent.action.fix_failed": "Reparatur ohne Ergebnis",
   "pragent.action.fix_gave_up": "Reparatur aufgegeben",
   "pragent.action.would_fix": "würde reparieren",
+  "pragent.action.assumed": "selbst entschieden",
   "pragent.chip.open.one": "{n} offen",
   "pragent.chip.open.other": "{n} offen",
   "pragent.chip.waiting.one": "{n} wartet aufs Review",

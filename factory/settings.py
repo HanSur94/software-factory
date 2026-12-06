@@ -44,6 +44,44 @@ class SettingsError(ValueError):
     """Something the person at the page can fix; the message is shown to them."""
 
 
+# Dark mode: with every one of these at its dark value the owner only adds the ticket. Each value is one that would
+# otherwise hand work back: a station that only advises, a question, a hold on the merge, a pull request left open.
+# What stays a stop on purpose is not in the list: sensitive tickets and projects without CI
+# (auto_merge_rules.allow_sensitive, allow_without_ci), the paths only a person merges, budgets and round limits.
+DARK = [
+    (("pipeline", "modes", "plan_check"), "gate"),
+    (("pipeline", "modes", "review"), "gate"),
+    (("pipeline", "modes", "judge"), "gate"),
+    (("pipeline", "questions"), "assume"),
+    (("delivery", "auto_merge"), True),
+    (("delivery", "auto_merge_rules", "allow_assumptions"), True),
+    (("delivery", "auto_merge_rules", "require_judge"), False),
+    (("delivery", "auto_merge_rules", "max_changed_lines"), None),
+    (("pr_agent", "mode"), "merge"),
+    (("pr_agent", "fix"), "all"),
+    (("pr_agent", "merge", "max_changed_lines"), None),
+    (("pr_agent", "needs_human"), "assume"),
+]
+
+
+def _at(cfg: dict, path) -> object:
+    for key in path:
+        cfg = cfg.get(key) if isinstance(cfg, dict) else None
+    return cfg
+
+
+def dark_rows(defaults: dict) -> list[dict]:
+    """The switch's list for the page: each path with its dark value and the value "off" goes back to, which is
+    factory.yaml's default."""
+    return [{"path": list(path), "on": on, "off": _at(defaults, path)} for path, on in DARK]
+
+
+def dark_state(cfg: dict) -> dict:
+    """Where a configuration stands: on (every value dark), off (none), or partial, with the paths that differ."""
+    differs = [".".join(path) for path, on in DARK if _at(cfg, path) != on]
+    return {"state": "on" if not differs else "off" if len(differs) == len(DARK) else "partial", "differs": differs}
+
+
 def diff(new: dict, base: dict) -> dict:
     """The part of `new` that differs from `base`: what has to be written on top of it."""
     out = {}
@@ -103,7 +141,7 @@ def state(repos: list[str]) -> dict:
     except (SystemExit, yaml.YAMLError) as exc:
         overlay, error = {}, f"settings.yaml ist nicht lesbar: {exc}"
     effective = deep_merge(defaults, overlay)
-    return {"defaults": defaults, "effective": effective, "raw": raw, "error": error,
+    return {"defaults": defaults, "effective": effective, "raw": raw, "error": error, "dark": dark_rows(defaults),
             "problems": config.problems(effective),
             "effective_yaml": _dump(deep_merge(config.load_defaults(), overlay)),   # without the long default prompts
             "git": git_state(), "repos": repos, "models": models(),
@@ -260,8 +298,10 @@ def save_project(repo: str, overrides: dict, sha: str) -> dict:
         raise SettingsError("Das Profil wurde inzwischen geändert. Lade die Seite neu und trage die Änderung noch einmal ein.")
     merged = deep_merge(config.load_config(), overrides)
     found = config.problems(merged)
-    if merged["pipeline"]["modes"].get("judge") == "gate" and not ((yaml.safe_load(text) or {}).get("judge") or {}).get("scenarios_repo"):
+    if merged["pipeline"]["modes"].get("judge") == "gate" and not ((yaml.safe_load(text) or {}).get("judge") or {}).get("scenarios_repo") \
+            and (merged["delivery"].get("auto_merge_rules") or {}).get("require_judge", True):
         # Without scenarios the judge gives no verdict, and a gate without a verdict stops every ticket before its PR.
+        # Not so with auto_merge_rules.require_judge off: then a judge with nothing to test holds nothing back.
         found.append("pipeline.modes.judge: Dieses Projekt hat kein Szenarien-Repo. Ohne Szenarien urteilt der Richter "
                      "nicht, und als Tor hielte er jedes Ticket vor dem Pull Request an. Lass ihn beraten.")
     if found:

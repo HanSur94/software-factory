@@ -756,3 +756,105 @@ def test_the_ticket_takes_the_agents_findings_to_its_implementer_and_delivers_ag
     st = product.status()
     assert st["phase"] == "delivered" and st["pr_findings"] is None
     assert seen[0][0] == "pr_agent" and "Wrong word." in seen[0][1] and "keeps the pull request from being merged" in seen[0][2]
+
+
+# ---- points a review leaves for the owner, decided by the factory (pr_agent.needs_human: assume) ----------
+
+HUMAN = {**APPROVED, "needs_human": [{"file": "tests/test_app.py", "text": "The timeout test was deleted."}]}
+
+
+def test_points_for_the_owner_hold_by_default_and_go_to_a_fix_round_with_assume():
+    assert pragent.settings(load_config())["needs_human"] == "hold"
+    assert plan(conf(fix="all"), found=("needs_human",)) == "no"
+    assert plan(conf(fix="all", needs_human="assume"), found=("needs_human",)) == "fix"
+    assert plan(conf(fix="all", needs_human="assume"), found=("needs_human", "checks_red")) == "fix"
+    assert plan(conf(fix="all", needs_human="assume"), found=("needs_human", "never_paths")) == "no"
+    assert plan(conf(needs_human="assume"), found=("needs_human",)) == "no"            # no fix rounds: nobody would decide
+    assert not pragent.assumes(conf(needs_human="assume")) and pragent.assumes(conf(fix="factory", needs_human="assume"))
+    config.check(deep_merge(load_config(), {"pr_agent": {"needs_human": "assume"}}), "test")
+
+
+def test_a_head_whose_points_were_decided_passes_the_gate_and_a_new_head_does_not():
+    p, c = pr(), conf(fix="all", needs_human="assume")
+    assert kinds(p=p, record=reviewed(p, HUMAN), c=c) == ["needs_human"]
+    assert kinds(p=p, record={**reviewed(p, HUMAN), "assumed_head": p["head"]["sha"]}, c=c) == []
+    assert kinds(p=p, record={**reviewed(p, HUMAN), "assumed_head": "b" * 40}, c=c) == ["needs_human"]
+    assert kinds(p=p, record={**reviewed(p, HUMAN), "assumed_head": p["head"]["sha"]}, c=conf()) == ["needs_human"]   # hold
+
+
+def test_the_next_review_is_told_what_was_decided():
+    text = pragent._earlier({"assumed": HUMAN["needs_human"], "review": CHANGES})
+    assert "Decisions already taken" in text and "`tests/test_app.py` The timeout test was deleted." in text
+    assert "Do not put these points under `needs_human` again" in text and "The previous review" in text
+    assert pragent._earlier({"review": APPROVED}) == ""
+
+
+def test_decided_points_are_written_into_the_pull_request_and_it_is_merged(product, tmp_path):
+    head = feature(product)
+    p = pr(7, sha=head)
+    host = FixHost(product.repo, [p])
+    ctx = fix_ctx(product, tmp_path, host, needs_human="assume")
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p, HUMAN))
+    assert pragent.run(ctx, 7) == "merged"                                  # the fixer changed the code: a new head
+    record = pragent.load(tmp_path / "state" / "prs" / "7")
+    assert [e["action"] for e in record["log"]] == ["held", "assumed", "fixed", "reviewed", "merged"]
+    assert record["assumed"] == HUMAN["needs_human"] and record["log"][1]["needs_human"] == 1
+    said = next(body for _, body in host.comments if "Annahmen, bitte prüfen" in body)
+    assert "`tests/test_app.py` The timeout test was deleted." in said and "Notizen des Fixers" in said
+
+
+def test_points_that_need_no_change_are_decided_on_the_same_head(product, tmp_path, monkeypatch):
+    from factory import fake
+    head = feature(product)
+    monkeypatch.setattr(fake, "run", lambda role, values, cwd, out: out.write_text("## Assumptions\n\nThe test was obsolete.\n"))
+    p = pr(7, sha=head)
+    host = FixHost(product.repo, [p])
+    ctx = fix_ctx(product, tmp_path, host, needs_human="assume")
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p, HUMAN))
+    assert pragent.run(ctx, 7) == "merged" and host.pushed == []
+    record = pragent.load(tmp_path / "state" / "prs" / "7")
+    assert record["assumed_head"] == head and record["merged_head"] == head
+    assert [e["action"] for e in record["log"]] == ["held", "assumed", "merged"]
+    assert any("The test was obsolete." in body and "Annahmen, bitte prüfen" in body for _, body in host.comments)
+
+
+def test_a_factory_pull_request_held_only_by_such_points_gets_the_fixer_not_a_ticket_round(tmp_path, monkeypatch):
+    p = pr(30, ref="factory/12-add-x", login="github-actions[bot]")
+    host = Host([p])
+    ctx = sweep_ctx(tmp_path, host, fix="factory", needs_human="assume")
+    (ctx.store.open(12) / "status.json").write_text(json.dumps({"phase": "delivered"}))
+    pragent.store_record(pragent.pr_dir(ctx.store, 30), reviewed(p, HUMAN))
+    sent = []
+    monkeypatch.setattr(pragent, "_send_ticket_back", lambda *a: sent.append(a) or "rework")
+    assert pragent.sweep(ctx, [])["fixes"] == [30] and sent == [] and host.dispatched == [{"pr": "30"}]
+    both = tmp_path / "both"
+    both.mkdir()
+    ctx = sweep_ctx(both, Host([p]), fix="factory", needs_human="assume")
+    (ctx.store.open(12) / "status.json").write_text(json.dumps({"phase": "delivered"}))
+    pragent.store_record(pragent.pr_dir(ctx.store, 30), reviewed(p, {**CHANGES, "needs_human": HUMAN["needs_human"]}))
+    assert pragent.sweep(ctx, [])["fixes"] == [30] and len(sent) == 1 and "left for the owner to decide" in sent[0][2]
+    record = pragent.load(both / "state" / "prs" / "30")
+    assert record["assumed"] == HUMAN["needs_human"] and "assumed_head" not in record   # the reworked head is reviewed
+
+
+def test_with_assume_the_review_approves_and_says_who_decides(product, tmp_path, monkeypatch):
+    from factory import fake
+    head = feature(product)
+    real = fake.run
+
+    def run(role, values, cwd, out):
+        real(role, values, cwd, out)
+        if role == "pr_reviewer":
+            out.write_text("---\nschema: review/1\nverdict: approve\nblocking: []\nminor: []\n"
+                           "needs_human:\n  - text: \"A test was deleted.\"\n---\n\nFine.\n")
+    monkeypatch.setattr(fake, "run", run)
+    for name, over, event in (("hold", {}, "COMMENT"), ("assume", {"needs_human": "assume"}, "APPROVE")):
+        host = FixHost(product.repo, [pr(7, sha=head)])
+        (tmp_path / name).mkdir()
+        ctx = fix_ctx(product, tmp_path / name, host, mode="merge", **over)
+        ctx.cfg["pr_agent"]["fix"] = "all" if over else "off"
+        pctx = pragent.make_ctx(ctx, 7)
+        pragent.review(pctx, host.pulls[7], ["app.py"])
+        assert host.reviews[0]["event"] == event
+        assert ("entscheidet in diesem Projekt die Factory selbst" in host.reviews[0]["body"]) == bool(over)
+        assert ("muss ein Mensch entscheiden" in host.reviews[0]["body"]) != bool(over)

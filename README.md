@@ -155,7 +155,7 @@ Then open `http://127.0.0.1:8787/settings` (or click "Einstellungen" at the top 
 - **All projects ("Alle Projekte"):** Saving writes `settings.yaml`, and only what differs from `factory.yaml`. Local runs use the values at once. Runs on GitHub read the factory from `main`, so "Speichern und veröffentlichen" (save and publish) commits and pushes the file as well. What concerns only your machine, that is the board's projects (`board.repos`, `board.local`) and the machine monitoring (`machine`), goes into `settings.local.yaml`. Git ignores that file so that your project list is not published with the factory.
 - **One project:** Saving writes the `overrides` section in `.factory/profile.yaml` as a commit on the project's default branch. Empty fields take the value for all projects. The page also shows the project's checks there and whether the two credentials (secrets) are set; you have to enter them yourself.
 
-You can set the flow (advisory, blocking or off per station, number of rounds), delivery including the rules for automatic merging, thresholds and budgets, per station the model, effort, budget, time limit, fallback model and skills, the runners, the skill packs and the board. The switch **Dark-Modus** sets the four values at once. For everything without a field of its own, "Erweitert" (advanced) offers `settings.yaml` as text.
+You can set the flow (advisory, blocking or off per station, number of rounds), delivery including the rules for automatic merging, thresholds and budgets, per station the model, effort, budget, time limit, fallback model and skills, the runners, the skill packs and the board. The switch **Dark-Modus** sets every value of dark mode at once (see "Dark mode"). For everything without a field of its own, "Erweitert" (advanced) offers `settings.yaml` as text.
 
 The page is the only part of the board that writes. It accepts only requests that come from itself on this machine.
 
@@ -246,26 +246,51 @@ An interface change needs pictures. The implementer gets a screenshot helper (`f
 
 ## Dark mode
 
-A project goes dark when its profile turns the checking stations into gates and switches on auto-merge:
+In dark mode your part is the ticket: an issue with the label `factory:go`. Everything after that is the factory's: it settles open points itself, plans, builds, checks, repairs pull requests that are held, and merges. The switch **Dark-Modus** on the settings page sets every value this needs, for one project or for all; in the profile it looks like this:
 
 ```yaml
 overrides:
   pipeline:
     modes: { plan_check: gate, review: gate, judge: gate }
+    questions: assume              # no questions to you, no waiting for /approve
   delivery:
     auto_merge: true
+    auto_merge_rules:
+      allow_assumptions: true      # tickets the factory made assumptions for are merged too
+      require_judge: false         # a judge with no scenarios to test holds nothing back
+      max_changed_lines: null      # no size limit
+  pr_agent:
+    mode: merge                    # reviews and merges what delivery left open
+    fix: all                       # repairs held pull requests until they are merged
+    needs_human: assume            # decides the points a review left for you, and writes down what it assumed
+    merge:
+      max_changed_lines: null
 ```
 
-Merging then happens without a human, but only if all rules are met (`delivery.auto_merge_rules` in `factory.yaml`):
+The switch is **on** only when every one of these values is set. With some of them set it says "teilweise" (partial) and names the ones that still hand work back to you. Switching it off puts each value back to the default of `factory.yaml`.
 
-- the checks are green, the review approved, the judge passed
-- the judge had at least 3 scenarios
-- the change is at most 200 lines
+What stays a stop in dark mode, on purpose:
+
+- **Sensitive tickets and projects without CI** (`auto_merge_rules.allow_sensitive`, `allow_without_ci`): the switch leaves them as they are, off by default. Without them a change would be merged on the factory's own checks alone.
+- **Changes under `.github/` and `.factory/`** (`pr_agent.merge.never_paths`, `limits.protected_paths`): a person merges them, so no agent loosens the rules it works under.
+- **Budgets and round limits** (`limits.daily_budget_usd`, `pipeline.max_ci_rounds`, `pipeline.max_rework_rounds`, `delivery.max_conflict_rounds`, `pr_agent.max_fix_rounds`): when one runs out, the ticket or pull request stops for you instead of spending without end.
+- **What only you can provide:** a secret, an access, a program or device outside the repository.
+- **The label `do-not-merge`** on a pull request.
+
+**Points a review leaves for you** (`pr_agent.needs_human`): the PR agent's review puts a lowered gate, an incompatible interface change or a new dependency under `needs_human`. With `hold` (the default) the pull request waits for you. With `assume` a fix round decides them instead: it takes the reading that is easiest to change later, changes the code only where a point needs it, and writes each point and what it assumed into a comment on the pull request under "Annahmen, bitte prüfen" (assumptions, please check). The next review is told what was decided and does not raise the same points again. This works only where fix rounds run (`pr_agent.fix`).
+
+**A judge as a gate without scenarios:** normally a gate that gives no verdict stops the ticket. With `require_judge: false` a judge that ran and found no scenario to test holds nothing back; a judge that fails, or that did not run at all, still stops it.
+
+A ticket's own merge at delivery follows the rules in `delivery.auto_merge_rules`:
+
+- the checks are green, the review approved, and the judge passed or (with `require_judge: false`) had nothing to test
+- the judge had at least 3 scenarios, where it had any
+- the change is at most `max_changed_lines` lines (200 by default, no limit in dark mode)
 - the ticket is not marked as sensitive
 - the change touched no protected paths
 - the branch contains the current base branch; if the base has moved in the meantime, it is brought in and the checks run again
 
-If a rule is not met, the pull request stays open and the comment on the issue names the reason. New projects start without auto-merge.
+If a rule is not met, the pull request stays open and the comment on the issue names the reason; in dark mode the PR agent then takes it over, reviews it and merges it by its own gate. New projects start without auto-merge.
 
 If the rules are met but GitHub refuses the merge for now (required checks still running, the branch behind its base, mergeability not worked out yet), the factory waits instead of giving up: the event `merge_waiting` tells the sweep to try again. A branch that is only behind its base is brought up to date by GitHub (update branch), and the project's checks start again on it. A conflict found when the base is brought in at delivery is resolved right away (phase `rework_base`), not at the next sweep. After each automatic merge the factory starts the orchestrator at once, so the other open pull requests on the same base are checked within minutes. The factory resolves a conflict at most `delivery.max_conflict_rounds` times (default 3); after that it stays with you.
 
@@ -325,7 +350,7 @@ overrides:
 - **Merge gate** (fixed rules, no model): the newest head reviewed and approved, no `needs_human`, every check green (or every check in `pr_agent.merge.required_checks`), and a commit without any check is never green, no unresolved review discussion (its own blocking comments it resolves once a later review approves), no label `do-not-merge`, at most `max_changed_lines`, nothing under `never_paths` (`.github/`, `.factory/`), no conflict, and `min_age_minutes` since the review. A person's branch stays after the merge; a factory ticket merged this way ends as if deliver had merged it.
 - **Fix rounds** (`pr_agent.fix`, off by default): a pull request that is held only by something an agent can repair does not have to wait for you. With `fix: factory` or `fix: all` the blockers go back to an agent, it pushes a commit, the new head is reviewed, and this repeats until the gate passes and the pull request is merged.
   - *What goes back:* the blocking findings of the review, red checks (with the end of the failed log), a conflict with the base (the base is merged in and the conflict resolved), and unresolved review discussions (answered under the comment with the commit, then resolved).
-  - *What never starts a round:* a `needs_human` point, a change under `never_paths`, the label `do-not-merge`, a draft, the size limit. While one of these holds the pull request, a round would cost money and still not merge it. Checks that are still running and the wait after the review are not blockers; the agent waits.
+  - *What never starts a round:* a `needs_human` point (unless `pr_agent.needs_human: assume`, see "Dark mode"), a change under `never_paths`, the label `do-not-merge`, a draft, the size limit. While one of these holds the pull request, a round would cost money and still not merge it. Checks that are still running and the wait after the review are not blockers; the agent waits.
   - *Whose pull requests:* `factory` only those on a factory branch: the ticket goes back to its implementer (phase `rework_pr`), and checks, review and judge run as in any rework. `all` also the owner's and collaborators' pull requests in this repository: the station `pr_fixer` (`stations/pr-fixer.md`) works on the pull request's own branch and pushes a commit to it. Never a fork's branch, never a bot's.
   - *Limits:* once per head, so a round that changed nothing is not repeated; at most `max_fix_rounds` per pull request (default 3, `0`: no limit), then the agent says so once in a comment and the pull request stays with you. Each round costs one fixer run (`fix_budget_usd`) and one review, both from `limits.daily_budget_usd`; a sweep starts at most `max_reviews_per_sweep` reviews and fix rounds together. With `dry_run: true` the agent only logs "would fix".
   - *Good to know:* the fixer cannot change `.github/` or `.factory/`. A push with the job's token starts no workflow of the project by itself; the factory releases held runs or starts the workflows of `delivery.trigger_workflows` on the branch, as it does for a ticket's pull request. The log and the drawer of the pull request show each round (fix requested, fixed, fix without a result, gave up fixing).

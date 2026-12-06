@@ -296,7 +296,7 @@ delivery:
   auto_merge: false
   auto_merge_rules:
     method: squash
-    max_changed_lines: 200         # größere Änderungen bleiben beim Menschen (Beispielwert)
+    max_changed_lines: 200         # größere Änderungen bleiben beim Menschen (Beispielwert); null: keine Grenze
     min_scenarios: 3               # ein Richter mit zu wenigen Szenarien reicht nicht
     allow_sensitive: false         # als sensibel markierte Tickets bleiben beim Menschen
     require_judge: true            # false: merged auch ohne Richter-Szenarien, wenn die CI grün ist
@@ -484,6 +484,11 @@ pr_agent:
   fix: "off"
   max_fix_rounds: 3                # je Pull Request; danach bleibt er für dich. 0: keine Grenze
   fix_budget_usd: 3.00             # je Reparatur-Runde
+  # Punkte, die das Review dir überlässt (needs_human: eine gesenkte Hürde, eine geänderte Schnittstelle).
+  # hold: Der Pull Request wartet auf dich. assume: Eine Reparatur-Runde entscheidet sie selbst, nimmt die Lesart,
+  # die sich später am leichtesten ändern lässt, und schreibt ihre Annahmen in den Pull Request. Wirkt nur, wo
+  # Reparatur-Runden laufen (fix: factory oder all).
+  needs_human: hold
   rules: .factory/review.md
   rules_dir: .factory/review
   hold_label: do-not-merge         # trägt ein Pull Request das Label, merged der Agent ihn nicht
