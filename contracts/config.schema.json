@@ -342,6 +342,12 @@
         },
         "keep_judge_sessions": {
           "type": "boolean"
+        },
+        "retry_timed_out_checks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3,
+          "description": "How often a check that ended at its time limit is run again before it counts as failed."
         }
       }
     },

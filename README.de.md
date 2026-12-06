@@ -329,6 +329,15 @@ Oben im Board steht der Stand deines **Claude-Abos**: wie viel Prozent des Konti
 
 Unter dem Board steht eine Tabelle über alle Tickets: Dauer und Kosten je Station, Arbeitszeit, Durchlaufzeit, Gesamtkosten, Tokens, Abo-Verbrauch und benutzte Skills.
 
+**Qualität** wird aus den Ereignissen der Tickets gezählt, in der Übersicht und in `python3 -m factory report`:
+
+- **Ohne Nacharbeit:** von den Tickets, die einen Pull Request erreicht haben, die, die nie zum Implementierer zurückgingen.
+- **Gemergt:** gemergt, ohne Merge geschlossen und noch offen, von denselben Tickets.
+- **Was Tickets zurückgeschickt hat:** Jede Nacharbeits-Runde zählt für die Station, deren Urteil davor kam (Checks, Review, Richter, CI des Projekts, dein eigenes Review). Das Review nennt die Art jedes blockierenden Befunds (`correctness`, `tests`, `scope`, `style`, `security`), und der Bericht zählt sie.
+- **Je Woche und je Projekt:** nach der Woche, in der ein Ticket gestartet ist.
+
+Ein Check, der an seinem Zeitlimit endet, ist an keinem Test gescheitert. Er läuft einmal neu, bevor er als fehlgeschlagen zählt (`verify.retry_timed_out_checks`), und der Bericht sagt, wie viele fehlgeschlagene Checks so endeten. Sind das die meisten, heb `timeout_minutes` des Checks im Profil des Projekts an oder mach die Suite schneller.
+
 Die Factory liest dafür jeden Agent-Lauf Zeile für Zeile mit und veröffentlicht ihren Stand vor jeder Station und währenddessen etwa alle 15 Sekunden.
 
 ## Lokal laufen lassen

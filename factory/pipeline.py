@@ -13,6 +13,7 @@ from . import checks, contracts, events, evidence, floormap, gitops, orchestrato
 from .context import Ctx
 from .deliver import JUDGE_UNSATISFIED
 from .stations import BudgetExceeded, StationError
+from . import quality
 
 
 class Park(Exception):
@@ -588,7 +589,8 @@ def _checks_and_review(ctx: Ctx, wt: Path) -> None:
         if mode == "off":
             return
         result = stations.review(ctx, wt, ticket)
-        ctx.emit("review", "verdict", outcome=result["verdict"], detail=f"{len(result['blocking'])} blocking")
+        ctx.emit("review", "verdict", outcome=result["verdict"], detail=f"{len(result['blocking'])} blocking",
+                 categories=quality.categories(result["blocking"]) or None)
         if result["verdict"] == "changes" and mode == "gate":
             findings = "\n".join(
                 f"- {f.get('file', '')}{':' + str(f['line']) if f.get('line') else ''} {f['text']}".replace("-  ", "- ")

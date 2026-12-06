@@ -117,6 +117,17 @@
     "task": {
       "description": "Task of the plan this run worked on.",
       "type": "string"
+    },
+    "timed_out": {
+      "type": "boolean",
+      "description": "A check that ended at its time limit, not at a failing test."
+    },
+    "categories": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "description": "Blocking findings of a review by kind (correctness, tests, scope, style, security, other)."
     }
   }
 }

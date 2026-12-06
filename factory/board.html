@@ -167,6 +167,13 @@
   .ov-bars i { flex: 1; border-radius: 2px 2px 0 0; min-height: 2px; } .ov-bars.done i { background: color-mix(in srgb, var(--ok) 75%, transparent); } .ov-bars.tok i { background: color-mix(in srgb, var(--accent) 55%, transparent); }
   .ov-bars i:hover { filter: brightness(1.25); }
   .ov-note { font-size: 12px; color: var(--text-2); margin-top: 10px; }
+  /* Quality: first-pass rate, merge rate and what sent tickets back, per week and per project */
+  .ov-quality table { border-collapse: collapse; width: 100%; font: 12px var(--mono); margin-top: 4px; }
+  .ov-quality th { text-align: left; font-weight: 500; color: var(--muted); padding: 4px 10px 4px 0; }
+  .ov-quality td { padding: 4px 10px 4px 0; border-top: 1px solid var(--line); color: var(--text-2); white-space: nowrap; }
+  .ov-quality td:first-child { color: var(--text); } .ov-quality .ov-qwrap { overflow-x: auto; }
+  .ov-quality .ov-qline { font-size: 12.5px; color: var(--text-2); margin: 0 0 6px; } .ov-quality .ov-qline b { color: var(--text); font-weight: 600; }
+  #quality { margin: 0 0 22px; } body[data-view="home"] #quality, body[data-view="missing"] #quality { display: none; }
   .ov-axis { display: flex; justify-content: space-between; font: 12px var(--mono); color: var(--muted); margin-top: 4px; }
   .ov-quota { display: flex; flex-direction: column; gap: 14px; }
   .meter b.ghost { position: absolute; top: 0; bottom: 0; border: 1px dashed var(--accent); border-left: none; border-radius: 0 var(--r-sm) var(--r-sm) 0; z-index: 1; }
@@ -2401,6 +2408,61 @@ function throughputCard(data) {
   return box;
 }
 
+// Quality (factory/quality.py): how many tickets reach their pull request without being sent back, how many are
+// merged, and which station sent the others back. Per week (by the week a ticket started) and per project.
+const QCAUSE = { checks: "Checks", review: "Review", judge: "Richter", ci: "CI des Projekts", human: "dein Review" };
+const QKIND = { correctness: "Verhalten", tests: "Tests", scope: "Umfang", style: "Stil", security: "Sicherheit", other: "ohne Angabe" };
+const share = r => r == null ? "–" : Math.round(r * 100) + " %";
+function qualityCard(projects, data) {
+  const q = (data.overview || {}).quality;
+  if (!q || !q.delivered) return null;
+  const box = card_("ov-quality", "Qualität", null);
+  const facts = el("div", "ov-facts");
+  const fact = (v, l, tip) => { const f = el("div"); f.append(el("b", null, v), el("span", null, l)); if (tip) f.title = tip; facts.append(f); };
+  fact(share(q.first_pass_rate), "ohne Nacharbeit zum Pull Request", `${q.first_pass} von ${q.delivered} Tickets mit Pull Request`);
+  fact(share(q.merge_rate), "gemergt", `${q.merged} gemergt, ${q.closed} geschlossen ohne Merge, ${q.open} offen`);
+  fact(String(q.reworks), q.reworks === 1 ? "Nacharbeits-Runde" : "Nacharbeits-Runden");
+  box.append(facts);
+  const line = (label, counts, words) => {
+    const parts = Object.entries(counts || {}).sort((a, b) => b[1] - a[1]);
+    if (!parts.length) return;
+    const p = el("p", "ov-qline"); p.append(label + " ");
+    parts.forEach(([k, n], i) => { p.append(el("b", null, (words[k] || k) + " " + n)); if (i < parts.length - 1) p.append(", "); });
+    box.append(p);
+  };
+  line("Zurückgeschickt von:", q.causes, QCAUSE);
+  line("Blockierende Befunde des Reviews:", q.categories, QKIND);
+  if (q.check_timeouts) box.append(el("p", "ov-qline", `${q.check_timeouts} von ${q.check_fails} fehlgeschlagenen Checks endeten am Zeitlimit, nicht an einem Test. ` +
+    (q.check_timeouts * 2 >= q.check_fails ? "Zeitlimit des Checks im Profil anheben oder die Suite schneller machen." : "")));
+  const table = (first, rows) => {
+    const wrap = el("div", "ov-qwrap"), t = el("table"), head = el("tr");
+    [first, "mit Pull Request", "ohne Nacharbeit", "gemergt", "Runden"].forEach(h => { const th = el("th", null, h); th.scope = "col"; head.append(th); });
+    t.append(head);
+    for (const [name, r] of rows) {
+      const tr = el("tr");
+      [name, String(r.delivered), `${r.first_pass} (${share(r.first_pass_rate)})`, `${r.merged} (${share(r.merge_rate)})`, String(r.reworks)].forEach(v => tr.append(el("td", null, v)));
+      t.append(tr);
+    }
+    wrap.append(t); return wrap;
+  };
+  const week = w => "KW " + Number(w.week.slice(-2)) + " " + w.week.slice(0, 4);
+  const weeks = (q.weeks || []).filter(w => w.delivered);
+  if (weeks.length) { box.append(el("div", "ov-label", "Je Woche, nach dem Start des Tickets")); box.append(table("Woche", weeks.map(w => [week(w), w]))); }
+  const per = projects.filter(p => p.quality && p.quality.delivered);
+  if (per.length > 1) { box.append(el("div", "ov-label", "Je Projekt")); box.append(table("Projekt", per.map(p => [p.name || p.source, p.quality]))); }
+  return box;
+}
+
+// On a project's own board the same card, for that project alone, above the table of all tickets.
+function projectQuality(projects) {
+  let host = document.getElementById("quality");
+  if (!host) { host = el("div"); host.id = "quality"; document.getElementById("overview").before(host); }
+  host.replaceChildren();
+  const p = SCOPE && projects.find(p => p.path === SCOPE);
+  const card = p ? qualityCard([], { overview: { quality: p.quality } }) : null;
+  if (card) host.append(card);
+}
+
 // Where the plan's window ends up at this pace: a straight line from its start to now.
 const WINDOW_SECONDS = w => w === "five_hour" ? 5 * 3600 : 7 * 86400;
 function projection(w, q) {
@@ -2481,6 +2543,7 @@ function home(projects, all, data) {
   const pair = el("div", "ov-pair"); pair.append(attentionCard(projects, all), runningCard(projects, all)); box.append(pair);
   box.append(projectsCard(projects, all));
   const pair2 = el("div", "ov-pair"); pair2.append(throughputCard(data)); const q = quotaCard(data); if (q) pair2.append(q); box.append(pair2);
+  const quality = qualityCard(projects, data); if (quality) box.append(quality);
   box.append(feedCard(projects, data));
 }
 
@@ -2546,6 +2609,7 @@ function render(data) {
     const asked = location.hash.match(/^#t=(\d+)$/);
     if (here && asked) { const c = cards.find(c => String(c.number) === asked[1]); if (c) selected = key(c); history.replaceState(null, "", location.pathname); }
     home(projects, data.cards, data);
+    projectQuality(projects);
     draw(data.columns);
     telemetry(data);
     const current = cards.find(c => key(c) === selected);
