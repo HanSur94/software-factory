@@ -364,6 +364,17 @@ def sweep(ctx, ticket_ctx) -> dict:
                     done["ci"].append((number, "updated"))
                     decisions.append({"ticket": number, "action": "ci", "why": f"Branch hinter {status.get('base_branch')}: "
                                       "GitHub arbeitet den neuen Stand ein, die Checks laufen neu"})
+            elif state == "pending" and status.get("branch") and getattr(host, "waiting_workflows", lambda s: [])(sha):
+                # A push of the factory left the project's workflows waiting for an approval and nobody released
+                # them (GitHub listed them late, or the push came from a step that releases nothing).
+                released = host.approve_waiting_runs(status["branch"], sha, wait_s=0)
+                if released:
+                    t = ticket_ctx(number)
+                    t.emit("pipeline", "pipeline", outcome="checks_released", detail=", ".join(sorted(set(released))))
+                    t.save("held checks released by the orchestrator")
+                    done["ci"].append((number, "released"))
+                    decisions.append({"ticket": number, "action": "ci", "why": "Checks warteten auf Freigabe: freigegeben ("
+                                      + ", ".join(sorted(set(released))) + ")"})
             elif state == "red":
                 failed = host.failed_check(sha)
                 if failed and host.run_url(failed[1]) not in seen:   # each red run is acted on once

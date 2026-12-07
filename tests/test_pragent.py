@@ -164,6 +164,28 @@ def test_it_waits_a_little_after_the_review_and_only_merges_in_merge_mode():
     assert any("nur" in r for r in gate(c=conf(mode="review")))
 
 
+def test_held_checks_on_the_head_are_released_but_never_for_a_fork():
+    class Held:
+        def __init__(self):
+            self.asked = []
+
+        def waiting_workflows(self, sha):
+            return ["ci"]
+
+        def approve_waiting_runs(self, branch, sha, wait_s=45, settle_s=20):
+            self.asked.append((branch, sha, wait_s))
+            return ["ci"]
+
+    def a_pull(head_repo):
+        return {"head": {"ref": "fix/x", "sha": "a" * 40, "repo": {"full_name": head_repo}}, "base": {"repo": {"full_name": "me/app"}}}
+
+    host = Held()
+    pragent._release_held_checks(host, a_pull("me/app"), "a" * 40, 7)
+    assert host.asked == [("fix/x", "a" * 40, 0)]
+    pragent._release_held_checks(host, a_pull("stranger/app"), "a" * 40, 8)
+    assert len(host.asked) == 1                              # a fork's runs wait for the owner
+
+
 # ---- the review on GitHub ----------------------------------------------------------------
 
 def test_an_approving_review_is_an_approval_and_lists_what_the_owner_decides():
