@@ -198,13 +198,14 @@ class GitHubHost:
                 for i in found if "pull_request" not in i]
 
     def active_runs(self) -> list[dict]:
-        """Runs of the factory workflow that are not finished: id and creation time. The run asking is left out:
+        """Runs of the factory workflow that are not finished: id, creation time and the event that started it. The run asking is left out:
         a sweep is itself a run of that workflow, newer than every ticket's last event, and counted as one that
         might belong to a ticket it made the orchestrator wait on every ticket that broke off."""
         out = self._gh("run", "list", "--repo", self.repo, "--workflow", self.caller_workflow(), "--limit", "100",
-                       "--json", "databaseId,status,createdAt", check=False)
+                       "--json", "databaseId,status,createdAt,event", check=False)
         own = os.environ.get("GITHUB_RUN_ID", "")
-        return [{"id": str(r["databaseId"]), "created_at": r["createdAt"]} for r in json.loads(out or "[]")
+        return [{"id": str(r["databaseId"]), "created_at": r["createdAt"], "event": r.get("event")}
+                for r in json.loads(out or "[]")
                 if r["status"] not in ("completed",) and str(r["databaseId"]) != own]
 
     def runners(self) -> list[dict]:
