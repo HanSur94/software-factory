@@ -317,25 +317,29 @@ class GitHubHost:
         fields = [x for key, value in (inputs or {}).items() for x in ("-f", f"{key}={value}")]
         self._gh("workflow", "run", workflow, "--repo", self.repo, "--ref", ref, *fields)
 
-    def approve_waiting_runs(self, branch: str, sha: str, wait_s: int = 45) -> list[str]:
+    def approve_waiting_runs(self, branch: str, sha: str, wait_s: int = 45, settle_s: int = 20) -> list[str]:
         """Release the project's own workflows that GitHub holds on a pull request the factory opened.
 
         A pull request opened with the job token gets its pull_request workflows only as runs that wait for an
         approval (action_required). Until someone approves them the checks the branch protection requires
-        never report on the pull request, and it stays blocked. Waits a little for the runs to appear;
-        returns the names of the workflows it released."""
-        deadline, released = time.time() + wait_s, []
+        never report on the pull request, and it stays blocked. Waits a little for the runs to appear, and after
+        the first one a little longer: GitHub lists the held runs of one push one after another, and a workflow
+        that shows up a moment later must not be left waiting. Returns the names of the workflows it released."""
+        deadline, released, done = time.time() + wait_s, [], set()
         while True:
             out = self._gh("run", "list", "--repo", self.repo, "--branch", branch, "--limit", "30", "--json",
                            "databaseId,conclusion,event,headSha,workflowName", check=False)
             waiting = [r for r in json.loads(out or "[]") if r.get("conclusion") == "action_required"
-                       and r.get("headSha") == sha and r.get("event") == "pull_request"]
+                       and r.get("headSha") == sha and r.get("event") == "pull_request" and r["databaseId"] not in done]
             for run in waiting:
                 if self._api("POST", f"actions/runs/{run['databaseId']}/approve", {}, check=False) is not None:
                     released.append(run["workflowName"])
-            if released or time.time() >= deadline:
+                    done.add(run["databaseId"])
+            if waiting and released and wait_s:
+                deadline = max(deadline, time.time() + settle_s)   # more may follow the ones just found
+            if time.time() >= deadline:
                 return released
-            time.sleep(10)
+            time.sleep(min(10, max(1, settle_s // 2)) if released else 10)
 
     def branch_head(self, branch: str) -> str | None:
         ref = self._api("GET", f"git/ref/heads/{quote(branch, safe='/')}", check=False)
@@ -379,10 +383,21 @@ class GitHubHost:
             found += [f"Branch-Schutz: {c}" for c in (rules.get("contexts") or [] if isinstance(rules, dict) else [])]
         return found
 
+    def waiting_workflows(self, sha: str) -> list[str]:
+        """The workflows whose only runs on this commit wait for an approval (action_required). Such a run has no
+        jobs yet, so it shows as no check at all: the commit looks tested by whatever else reported on it."""
+        found = self._api("GET", f"actions/runs?head_sha={sha}&per_page=100", check=False)
+        by_name: dict[str, set] = {}
+        for r in (found.get("workflow_runs") or [] if isinstance(found, dict) else []):
+            by_name.setdefault(r.get("name") or r.get("path") or "?", set()).add(r.get("conclusion") == "action_required")
+        return sorted(name for name, held in by_name.items() if held == {True})
+
     def check_states(self, sha: str | None) -> dict[str, str]:
         """Each check on a commit by name: green, pending or red. A check counts once, by name: a run of it that
         passed is enough, so a duplicate that was cancelled or waits for approval does not hold the merge back.
-        Commit statuses (the older API) count under their context."""
+        Commit statuses (the older API) count under their context. A workflow that only waits for an approval on
+        this commit counts as pending under its own name: none of its checks exist yet, and without this a commit
+        would be green on the jobs of another workflow alone (the factory's own, which are skipped)."""
         if not sha:
             return {}
         runs = (self._api("GET", f"commits/{sha}/check-runs?per_page=100", check=False) or {}).get("check_runs") or []
@@ -395,7 +410,10 @@ class GitHubHost:
         for s in status.get("statuses") or []:
             state = {"success": "green", "pending": "pending"}.get(s.get("state"), "red")
             by_name.setdefault(s.get("context") or "status", set()).add(state)
-        return {name: "green" if "green" in s else "pending" if "pending" in s else "red" for name, s in by_name.items()}
+        states = {name: "green" if "green" in s else "pending" if "pending" in s else "red" for name, s in by_name.items()}
+        for workflow in self.waiting_workflows(sha):
+            states[f"{workflow} (wartet auf Freigabe)"] = "pending"
+        return states
 
     def checks_state(self, sha: str | None) -> str:
         """green, pending or red for all checks on a commit together. No check at all is pending, never green."""
@@ -608,7 +626,10 @@ class LocalHost:
         (self.run_dir / "pr-review.json").write_text(json.dumps(review, indent=2, ensure_ascii=False))
         return review["event"]
 
-    def approve_waiting_runs(self, branch: str, sha: str, wait_s: int = 45) -> list[str]:
+    def approve_waiting_runs(self, branch: str, sha: str, wait_s: int = 45, settle_s: int = 20) -> list[str]:
+        return []
+
+    def waiting_workflows(self, sha: str) -> list[str]:
         return []
 
     def failed_log(self, run_id: str, limit: int = 12000, wait_s: int = 300) -> str:

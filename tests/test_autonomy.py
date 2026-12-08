@@ -329,6 +329,58 @@ def test_checks_count_once_by_name(monkeypatch):
     assert host.checks_state("a" * 40) == "red"
 
 
+def _commit_answers(monkeypatch, check_runs, workflow_runs):
+    def api(self, method, path, body=None, check=True):
+        if "check-runs" in path:
+            return {"check_runs": check_runs}
+        if path.startswith("actions/runs?head_sha="):
+            return {"workflow_runs": workflow_runs}
+        return {"total_count": 0, "state": "pending"}
+    monkeypatch.setattr(hosts.GitHubHost, "_api", api)
+    return hosts.GitHubHost.__new__(hosts.GitHubHost)
+
+
+def test_a_workflow_that_waits_for_approval_keeps_the_commit_pending(monkeypatch):
+    """netloom, 2026-12-07: the factory's own jobs were skipped on the head (green), the project's ci run still
+    waited for an approval and had no jobs. The commit counted as green and was merged untested."""
+    own = [{"name": name, "status": "completed", "conclusion": "skipped"} for name in ("ticket", "pr", "orchestrate")]
+    runs = [{"id": 1, "name": "factory", "conclusion": "skipped"}, {"id": 2, "name": "ci", "conclusion": "action_required"}]
+    host = _commit_answers(monkeypatch, own, runs)
+    assert host.waiting_workflows("a" * 40) == ["ci"]
+    assert host.check_states("a" * 40)["ci (wartet auf Freigabe)"] == "pending"
+    assert host.checks_state("a" * 40) == "pending"
+    runs[1]["conclusion"] = "success"                       # released and run
+    own.append({"name": "python", "status": "completed", "conclusion": "success"})
+    assert host.checks_state("a" * 40) == "green"
+
+
+def test_a_held_duplicate_of_a_workflow_that_ran_holds_nothing_back(monkeypatch):
+    checks = [{"name": "python", "status": "completed", "conclusion": "success"}]
+    runs = [{"id": 1, "name": "ci", "conclusion": "action_required"}, {"id": 2, "name": "ci", "conclusion": "success"}]
+    host = _commit_answers(monkeypatch, checks, runs)
+    assert host.waiting_workflows("a" * 40) == [] and host.checks_state("a" * 40) == "green"
+
+
+def test_the_sweep_releases_held_checks_and_does_not_merge(product, monkeypatch):
+    merging(monkeypatch, [])
+    overrides(product, "  delivery:\n    auto_merge: true\n    auto_merge_rules: { require_judge: false }\n"
+                       "  verify:\n    generated_scenarios: { enabled: false }\n")
+    monkeypatch.setattr(hosts.LocalHost, "merge_pr", lambda self, url, branch, method: "Required status check is expected.")
+    monkeypatch.setattr(hosts.LocalHost, "pr_ci", lambda self, ref: ["ci.yml"])
+    monkeypatch.setattr(hosts.LocalHost, "open_pr", lambda self, branch, base, title, body: "https://github.com/me/tiny/pull/5")
+    assert cli.main(product.args[:-2]) == 0 and product.status()["phase"] == "delivered"
+    asked = []
+    monkeypatch.setattr(hosts.LocalHost, "pull_request", lambda self, url: {"head": "a" * 40, "conflict": False, "merge_state": "clean"})
+    monkeypatch.setattr(hosts.LocalHost, "checks_state", lambda self, sha: "pending")
+    monkeypatch.setattr(hosts.LocalHost, "waiting_workflows", lambda self, sha: ["ci"])
+    monkeypatch.setattr(hosts.LocalHost, "approve_waiting_runs",
+                        lambda self, branch, sha, wait_s=45, settle_s=20: asked.append((branch, sha, wait_s)) or ["ci"])
+    done = orchestrator.sweep(ticket_ctx(product), lambda n: ticket_ctx(product, n))
+    assert done["ci"] == [(1, "released")] and product.status()["phase"] == "delivered"      # released, not merged
+    assert asked == [(product.status()["branch"], "a" * 40, 0)]
+    assert [e["detail"] for e in product.events() if e.get("outcome") == "checks_released"][-1] == "ci"
+
+
 def test_the_orchestrate_command_starts_and_sweeps(product, monkeypatch, capsys):
     from factory import state
     assert cli.main(product.args) == 0

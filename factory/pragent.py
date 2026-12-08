@@ -600,6 +600,24 @@ def look(ctx: Ctx, pctx: Ctx, number: int, now: float | None = None) -> tuple[di
     return pr, record, files, checks, found
 
 
+def _release_held_checks(host, pr: dict, head: str, number: int) -> None:
+    """Workflows that wait for an approval on the head never report: release them, so the gate has something to
+    wait for. A push made with the job token leaves them like this. Never for a pull request from a fork: there
+    the approval is the owner's say on whether a stranger's code may run."""
+    head_of, base_of = pr.get("head") or {}, pr.get("base") or {}
+    branch = head_of.get("ref")
+    same_repo = (head_of.get("repo") or {}).get("full_name") == (base_of.get("repo") or {}).get("full_name")
+    if not branch or not same_repo or not hasattr(host, "approve_waiting_runs"):
+        return
+    try:
+        if getattr(host, "waiting_workflows", lambda sha: [])(head):
+            released = host.approve_waiting_runs(branch, head, wait_s=0)
+            if released:
+                print(f"[factory] PR #{number}: held checks released: {', '.join(sorted(set(released)))}", flush=True)
+    except Exception as exc:   # the gate still holds; the next sweep tries again
+        print(f"[factory] PR #{number}: held checks could not be released: {exc}", flush=True)
+
+
 def try_merge(ctx: Ctx, pctx: Ctx, number: int, now: float | None = None) -> str:
     """Merge the pull request if the gate passes. Returns merged, would_merge (dry run) or held: <why>."""
     conf, host = settings(ctx.cfg), ctx.host
@@ -608,6 +626,8 @@ def try_merge(ctx: Ctx, pctx: Ctx, number: int, now: float | None = None) -> str
     if head and record.get("merged_head") == head:
         return "already merged"
     if found:
+        if head and any(b["kind"] == "checks_pending" for b in found):
+            _release_held_checks(host, pr, head, number)
         why = "; ".join(b["text"] for b in found)
         if record.get("held") != why:
             record["held"] = why

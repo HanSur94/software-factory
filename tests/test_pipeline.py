@@ -800,6 +800,22 @@ def test_github_host_approves_only_held_runs_of_the_head(monkeypatch):
     assert approved == ["actions/runs/1/approve"]
 
 
+def test_github_host_releases_a_workflow_that_is_listed_a_moment_later(monkeypatch):
+    """GitHub lists the held runs of one push one after another: the project's CI must not be left waiting because
+    the factory's own workflow was found first."""
+    from factory import hosts
+    host = hosts.GitHubHost.__new__(hosts.GitHubHost)
+    host.repo, approved = "me/game", []
+    held = lambda n, name: {"databaseId": n, "conclusion": "action_required", "event": "pull_request", "headSha": "new",
+                            "workflowName": name}
+    listings = [[held(1, "factory")], [held(1, "factory"), held(2, "ci")]]
+    monkeypatch.setattr(hosts.GitHubHost, "_gh", lambda self, *a, **kw: json.dumps(listings.pop(0) if len(listings) > 1 else listings[0]))
+    monkeypatch.setattr(hosts.GitHubHost, "_api", lambda self, method, path, body=None, check=True: approved.append(path) or {})
+    monkeypatch.setattr(hosts.time, "sleep", lambda s: None)
+    assert host.approve_waiting_runs("factory/1-x", "new", wait_s=1, settle_s=0) == ["factory", "ci"]
+    assert approved == ["actions/runs/1/approve", "actions/runs/2/approve"]     # each run once
+
+
 def test_each_run_takes_in_the_newer_base_first(product):
     assert cli.main(product.args) == 0
     st = product.status()
