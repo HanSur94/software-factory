@@ -137,7 +137,28 @@ def start_queued(ctx, decisions: list | None = None) -> list[int]:
     return started
 
 
-def _stuck(status: dict, last_ts: str | None, labels: set, active: list[dict], stale: int, running_label: str) -> bool:
+def _run_ids(status: dict) -> set:
+    """The ids of the workflow runs a ticket names as its own."""
+    return {u.rstrip("/").rsplit("/", 1)[-1] for u in status.get("run_urls") or []}
+
+
+def _claimed_runs(ctx) -> set:
+    """Every run id some ticket names as its own."""
+    out: set = set()
+    for d in Path(ctx.store.tickets_dir()).glob("*"):
+        try:
+            if d.is_dir() and d.name.isdigit():
+                out |= _run_ids(json.loads((d / "status.json").read_text()))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+NOT_A_TICKET = {"pull_request", "pull_request_target", "schedule", "workflow_run"}   # events that never start a ticket
+
+
+def _stuck(status: dict, last_ts: str | None, labels: set, active: list[dict], stale: int, running_label: str,
+           claimed: frozenset | set = frozenset()) -> bool:
     """Its run broke off: it says it is at work, but no run of the workflow is."""
     if status.get("stopped") or status.get("waiting") or status.get("queued"):
         return False
@@ -145,11 +166,17 @@ def _stuck(status: dict, last_ts: str | None, labels: set, active: list[dict], s
         return False
     if _age_minutes(last_ts) < stale:
         return False
-    mine = {u.rstrip("/").rsplit("/", 1)[-1] for u in status.get("run_urls") or []}
+    mine = _run_ids(status)
     if any(r["id"] in mine for r in active):
         return False
-    # A run that has not written its URL yet could be this ticket's: decide next time.
-    return not any(r["id"] not in mine and (r["created_at"] or "") >= (last_ts or "") for r in active)
+    # A run that has not written its URL yet could be this ticket's: decide next time. That holds only for a run
+    # that can be a ticket's at all: not one another ticket names as its own (`claimed`), not one an event started
+    # that never starts a ticket (a pull request, the schedule), and not one that has been going for `stale`
+    # minutes without naming this ticket. Without these limits a busy repository always had some newer run, and
+    # a ticket that broke off was never restarted.
+    return not any(r["id"] not in claimed and r.get("event") not in NOT_A_TICKET
+                   and (r["created_at"] or "") >= (last_ts or "") and _age_minutes(r["created_at"]) < stale
+                   for r in active)
 
 
 def _infrastructure(status: dict) -> bool:
@@ -272,6 +299,7 @@ def sweep(ctx, ticket_ctx) -> dict:
     limit = int((cfg.get("orchestrator") or {}).get("max_auto_restarts", 2))
     stale = int((cfg.get("orchestrator") or {}).get("stale_minutes", 20))
     active = host.active_runs()
+    claimed = _claimed_runs(ctx)
     running = {i["number"] for i in host.open_issues(L("running"))}
     aborted = {i["number"] for i in host.open_issues(L("aborted"))} if "aborted" in cfg["human"]["labels"] else set()
     done: dict[str, list] = {"restarted": [], "ci": [], "conflicts": [], "started": [], "left": []}
@@ -317,7 +345,8 @@ def sweep(ctx, ticket_ctx) -> dict:
         labels = {L("running")} if number in running else set()
 
         just_restarted = bool(evs) and evs[-1].get("outcome") == "auto_restart" and _age_minutes(last_ts) < stale
-        if not just_restarted and (_stuck(status, last_ts, labels, active, stale, L("running")) or
+        if not just_restarted and (_stuck(status, last_ts, labels, active, stale, L("running"),
+                                          claimed - _run_ids(status)) or
                                    (status.get("stopped") and _infrastructure(status))):
             t = ticket_ctx(number)
             # The factory's own contention is not the ticket's fault: it does not use up the ticket's restarts.

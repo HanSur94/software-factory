@@ -836,12 +836,12 @@ def test_the_sweeping_run_is_not_taken_for_a_tickets_run(monkeypatch):
     host = hosts.GitHubHost.__new__(hosts.GitHubHost)
     host.repo = "me/game"
     runs = [{"databaseId": 900, "status": "in_progress", "createdAt": "2026-11-18T02:33:00Z"},
-            {"databaseId": 901, "status": "queued", "createdAt": "2026-11-18T02:34:00Z"},
+            {"databaseId": 901, "status": "queued", "createdAt": "2026-11-18T02:34:00Z", "event": "issues"},
             {"databaseId": 800, "status": "completed", "createdAt": "2026-11-17T22:00:00Z"}]
     monkeypatch.setattr(hosts.GitHubHost, "_gh", lambda self, *a, **kw: json.dumps(runs))
     monkeypatch.setattr(hosts.GitHubHost, "caller_workflow", lambda self: "factory.yml")
     monkeypatch.setenv("GITHUB_RUN_ID", "900")
-    assert [r["id"] for r in host.active_runs()] == ["901"]
+    assert host.active_runs() == [{"id": "901", "created_at": "2026-11-18T02:34:00Z", "event": "issues"}]
 
 
 def test_a_full_disk_stops_the_ticket_before_it_fills_up(product, monkeypatch):

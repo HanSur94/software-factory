@@ -156,6 +156,35 @@ def test_a_ticket_without_a_run_counts_as_broken_off():
     assert not orchestrator._stuck({**run, "waiting": {"reason": "x"}}, ago(30), {R}, [], 20, R)
 
 
+def test_a_run_that_cannot_be_the_tickets_does_not_hold_its_restart_back():
+    """On a busy repository some newer run of the workflow is always active. Only one that may still turn out
+    to be this ticket's makes the sweep wait."""
+    run = {"phase": "implement", "run_urls": ["https://github.com/me/x/actions/runs/11"]}
+    R = "factory:running"
+    newer = {"id": "12", "created_at": ago(3), "event": "workflow_dispatch"}
+    assert not orchestrator._stuck(run, ago(30), {R}, [newer], 20, R)                       # maybe its new run
+    assert orchestrator._stuck(run, ago(30), {R}, [newer], 20, R, claimed={"12"})           # another ticket's run
+    assert orchestrator._stuck(run, ago(30), {R}, [{**newer, "event": "pull_request"}], 20, R)   # a review
+    assert orchestrator._stuck(run, ago(30), {R}, [{**newer, "event": "schedule"}], 20, R)       # a sweep
+    assert orchestrator._stuck(run, ago(60), {R}, [{**newer, "created_at": ago(25)}], 20, R)     # would have said so
+    assert not orchestrator._stuck(run, ago(30), {R}, [{"id": "11", "created_at": ago(40)}], 20, R, claimed={"11"})
+
+
+def test_the_run_of_another_ticket_does_not_hold_a_restart_back(tmp_path):
+    ctx = SimpleNamespace(store=SimpleNamespace(tickets_dir=lambda: tmp_path))
+    other = tmp_path / "9999"
+    other.mkdir()
+    (tmp_path / "7").mkdir()   # a ticket folder without a status yet
+    (other / "status.json").write_text(json.dumps(
+        {"phase": "delivered", "run_urls": ["https://github.com/me/x/actions/runs/77"]}))
+    assert "77" in orchestrator._claimed_runs(ctx)
+    status = {"phase": "implement", "run_urls": ["https://github.com/me/x/actions/runs/11"]}
+    active = [{"id": "77", "created_at": ago(2), "event": "workflow_dispatch"}]
+    R = "factory:running"
+    assert orchestrator._stuck(status, ago(30), {R}, active, 20, R, orchestrator._claimed_runs(ctx))
+    assert not orchestrator._stuck(status, ago(30), {R}, active, 20, R)
+
+
 def test_the_sweep_restarts_a_machinery_stop_twice_then_leaves_it(product, monkeypatch):
     assert cli.main(product.args) == 0
     status = product.status()
