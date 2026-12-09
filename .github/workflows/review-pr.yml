@@ -28,6 +28,10 @@ on:
       # changes count for the branch protection, also on pull requests the factory opened itself.
       FACTORY_REVIEW_TOKEN:
         required: false
+      # A token of its own for pushing branches and opening pull requests, so the project's CI starts at once
+      # instead of waiting for an approval (README: "CI that starts at once").
+      FACTORY_PUSH_TOKEN:
+        required: false
 
 permissions: {}
 
@@ -112,6 +116,7 @@ jobs:
         env:
           FACTORY_GH_TOKEN: ${{ github.token }}
           FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}
+          FACTORY_PUSH_TOKEN: ${{ secrets.FACTORY_PUSH_TOKEN }}
           FACTORY_CALLER_WORKFLOW: ${{ github.workflow_ref }}
           FACTORY_SANDBOXED: ${{ needs.route.outputs.work_sandboxed }}
           CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}

@@ -26,8 +26,19 @@ def git_ok(cwd: Path, *args: str) -> bool:
     return _run(["git", *args], cwd, "", False).returncode == 0
 
 
-def _auth() -> list[str]:
-    token = os.environ.get("FACTORY_GH_TOKEN")
+# The name of the secret with a token that is not the job's (a GitHub App installation, a bot account, or a
+# fine-grained token of the owner). GitHub holds or skips the workflows of whatever the job token pushes or
+# opens; what this token pushes and opens starts the project's CI at once, like a person's push.
+PUSH_TOKEN = "FACTORY_PUSH_TOKEN"
+
+
+def push_identity() -> bool:
+    """True when branches are pushed and pull requests opened with a token of their own."""
+    return bool(os.environ.get(PUSH_TOKEN))
+
+
+def _auth(push: bool = False) -> list[str]:
+    token = (push and os.environ.get(PUSH_TOKEN)) or os.environ.get("FACTORY_GH_TOKEN")
     if not token:
         return []  # local run: the user's own credential helper applies
     basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
@@ -45,6 +56,19 @@ def git_net_ok(cwd: Path, *args: str) -> bool:
 def git_net_try(cwd: Path, *args: str) -> tuple[bool, str]:
     proc = _run(["git", *_auth(), *args], cwd, "", False)
     return proc.returncode == 0, proc.stderr.strip()[-500:]
+
+
+def push_branch(cwd: Path, branch: str) -> None:
+    """Push HEAD to the branch on the remote, with the push token when there is one. A push token GitHub refuses
+    (expired, or without access to this repository) must not lose the work: the job token pushes it then, and
+    the checks are released as without a push token."""
+    args = ("push", "--quiet", "origin", f"HEAD:refs/heads/{branch}")
+    if push_identity():
+        proc = _run(["git", *_auth(push=True), *args], cwd, "", False)
+        if proc.returncode == 0:
+            return
+        print(f"[factory] push with {PUSH_TOKEN} refused, trying the job token: {proc.stderr.strip()[-200:]}", flush=True)
+    git_net(cwd, *args)
 
 
 def has_remote(cwd: Path) -> bool:

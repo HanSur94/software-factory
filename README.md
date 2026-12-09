@@ -380,6 +380,24 @@ Never use your own personal token for this: the review would be yours, and you a
 
 Without the secret nothing changes: the review is posted as a comment with the note, and the settings page lists the secret as "nicht gesetzt, freiwillig".
 
+### CI that starts at once: a token for pushes
+
+GitHub treats whatever the job token (`github.token`) pushes or opens as the work of a workflow: the project's CI on that pull request is held for an approval or not started at all. The factory releases held runs itself, but only when one of its jobs looks: right after its own push if GitHub has listed the run by then, otherwise at the next sweep. Until then the pull request waits with nothing running.
+
+With the secret `FACTORY_PUSH_TOKEN` set, the factory pushes ticket branches and opens pull requests with that token. GitHub then starts the project's workflows right away, as for a person's push, and the factory neither waits for held runs nor starts the workflows of `delivery.trigger_workflows` a second time. Everything else (comments, labels, the factory's state, merging) stays with the job token.
+
+Three kinds of token work:
+
+- **A GitHub App** (best): repository permissions "Contents: Read and write" and "Pull requests: Read and write", installed on the project. Its pull requests are the App's, so you can still review them.
+- **A bot account**: a collaborator with write access and a fine-grained token limited to the project, with the same two permissions.
+- **Your own fine-grained token**, limited to the project, with the same two permissions. The pull requests are then yours: GitHub lets you comment on them but not approve them or request changes, so "Your review on the pull request" no longer sends a ticket back. Fine when the factory merges on its own; not when you want to gate merges with your review.
+
+```bash
+gh secret set FACTORY_PUSH_TOKEN --repo OWNER/REPO
+```
+
+The `factory.yml` from `templates/product/` hands the secret to the jobs `ticket`, `orchestrate` and `pr`; an older `factory.yml` needs the line `FACTORY_PUSH_TOKEN: ${{ secrets.FACTORY_PUSH_TOKEN }}` under `secrets:` of those jobs. The jobs that push get the token (work, combine, deliver, the orchestrator and the PR agent); the judge, which runs the product's code, does not. Agents and the project's checks start with a scrubbed environment and never see it, and it is removed from everything the factory writes down. A token GitHub refuses (expired, or without access) does not stop a ticket: the job token pushes instead, as without the secret. The token cannot change files under `.github/workflows/` unless you also give it "Workflows: Read and write"; the factory never changes those.
+
 ## Connecting a project
 
 The easiest way is the web interface: "+ Projekt verbinden" at the top right of the board (or `http://127.0.0.1:8787/settings#verbinden`).
@@ -579,7 +597,7 @@ Still open:
 - No merge queue and no rollback. Instead of the queue, delivery brings in the base branch before the merge and checks again; the judge does not run a second time after that.
 - An automatic merge by the job token triggers no further workflows and is not counted as a human verdict.
 - The judge plays scenarios through the command line. For games (measurements, sliced screenshots) there is no implementation yet.
-- Pull requests opened by the job token trigger no other workflows. A project with required checks on pull requests needs its own token for that.
+- Pull requests opened by the job token trigger no other workflows, or only held ones. The factory releases held runs and can start named workflows itself; the secret `FACTORY_PUSH_TOKEN` ("CI that starts at once") removes the wait.
 - The board and the settings page are in German only. The machine page speaks German and English (switch at the top right), and so does everything the factory writes on issues and pull requests (`ui.language: de | en`, per project in its overrides). Commands people type (`/approve`) and label names are the same in both. The texts are in `factory/i18n/`, one file per language. What an agent writes (questions, findings, the plan's summary) is in the language of the issue.
 
 ## License

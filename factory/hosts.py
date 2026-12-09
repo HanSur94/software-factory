@@ -9,8 +9,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from . import events, i18n
-from .gitops import git_net
+from . import events, gitops, i18n
 
 MARK = "<!-- software-factory -->"  # tells factory comments from the owner's
 
@@ -113,7 +112,7 @@ class GitHubHost:
         self._api("PATCH", f"issues/{number}", {"state": "closed", "state_reason": "completed"}, check=False)
 
     def push(self, worktree: Path, branch: str) -> None:
-        git_net(worktree, "push", "--quiet", "origin", f"HEAD:refs/heads/{branch}")
+        gitops.push_branch(worktree, branch)
 
     def open_pr(self, branch: str, base: str, title: str, body: str) -> str:
         existing = self._gh("pr", "list", "--repo", self.repo, "--head", branch, "--state", "open",
@@ -122,8 +121,14 @@ class GitHubHost:
         if found:
             self._api("PATCH", f"pulls/{found[0]['number']}", {"title": title, "body": body})
             return found[0]["url"]
-        created = self._api("POST", "pulls", {"title": title, "head": branch, "base": base, "body": body})
-        return created["html_url"]
+        new = {"title": title, "head": branch, "base": base, "body": body}
+        token = os.environ.get(gitops.PUSH_TOKEN)
+        if token:   # opened with the push token, the pull request's workflows start without waiting for an approval
+            try:
+                return self._api("POST", "pulls", new, token=token)["html_url"]
+            except HostError as exc:
+                print(f"[factory] pull request with {gitops.PUSH_TOKEN} refused, trying the job token: {str(exc)[:200]}", flush=True)
+        return self._api("POST", "pulls", new)["html_url"]
 
     def pr_diff(self, url: str) -> dict[str, str | None]:
         """Each changed file of the pull request with its patch (None for a file too big or binary to show one)."""

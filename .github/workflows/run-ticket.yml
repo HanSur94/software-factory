@@ -38,6 +38,10 @@ on:
       # A second identity for the review on the factory's own pull request (README: "Reviews that count").
       FACTORY_REVIEW_TOKEN:
         required: false
+      # A token of its own for pushing branches and opening pull requests, so the project's CI starts at once
+      # instead of waiting for an approval (README: "CI that starts at once").
+      FACTORY_PUSH_TOKEN:
+        required: false
 
 permissions: {}
 
@@ -155,6 +159,8 @@ jobs:
           FACTORY_WAVE_JOBS: '1'   # this workflow has the worker jobs below (pipeline.distributed_workers)
           FACTORY_CALLER_WORKFLOW: ${{ github.workflow_ref }}   # a hand-over starts the next run of it
           FACTORY_GH_TOKEN: ${{ github.token }}
+          # Pushes the ticket branch. Agents and project checks start with a scrubbed environment and never see it.
+          FACTORY_PUSH_TOKEN: ${{ secrets.FACTORY_PUSH_TOKEN }}
           FACTORY_SANDBOXED: ${{ needs.route.outputs.work_sandboxed }}
           CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -248,6 +254,7 @@ jobs:
           command: combine --repo . --issue ${{ inputs.issue }}
         env:
           FACTORY_GH_TOKEN: ${{ github.token }}
+          FACTORY_PUSH_TOKEN: ${{ secrets.FACTORY_PUSH_TOKEN }}
           FACTORY_CALLER_WORKFLOW: ${{ github.workflow_ref }}
 
   judge:
@@ -361,4 +368,5 @@ jobs:
           FACTORY_GH_TOKEN: ${{ github.token }}
           # Only this job gets it: it runs no agent, and project checks start with a scrubbed environment.
           FACTORY_REVIEW_TOKEN: ${{ secrets.FACTORY_REVIEW_TOKEN }}
+          FACTORY_PUSH_TOKEN: ${{ secrets.FACTORY_PUSH_TOKEN }}
           FACTORY_CALLER_WORKFLOW: ${{ github.workflow_ref }}

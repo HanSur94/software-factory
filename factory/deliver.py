@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import contracts, events, evidence, floormap, projectci, prreview, split, summary
 from .context import Ctx
-from . import aftermerge, i18n, mergelock
+from . import aftermerge, gitops, i18n, mergelock
 
 MODES = {"advisory": "beratend", "gate": "Tor", "off": "aus"}
 
@@ -722,9 +722,11 @@ def _start_project_checks(ctx: Ctx, branch: str | None = None) -> None:
     the ticket branch itself."""
     branch = branch or ctx.status["branch"]
     sha = ctx.host.branch_head(branch)
-    released = ctx.host.approve_waiting_runs(branch, sha) if sha else []
+    own = gitops.push_identity()   # then the push itself started the workflows: nothing to wait for, nothing to start
+    released = ctx.host.approve_waiting_runs(branch, sha, **({"wait_s": 0} if own else {})) if sha else []
     if released:
         ctx.emit("pipeline", "pipeline", outcome="checks_released", detail=", ".join(sorted(set(released))))
+    if released or own:
         return
     for entry in ctx.cfg["delivery"].get("trigger_workflows") or []:
         workflow, inputs = (entry, {}) if isinstance(entry, str) else (entry["file"], entry.get("inputs") or {})
