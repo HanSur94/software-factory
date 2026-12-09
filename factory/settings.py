@@ -24,7 +24,9 @@ HEADER = ("# Von der Einstellungsseite geschrieben (python3 -m factory board, da
 SECRETS = {"SCENARIOS_DEPLOY_KEY": "Lesezugriff des Richters auf das Szenarien-Repo"}
 # Secrets a project works without. The page shows them as a choice, not as a gap.
 OPTIONAL_SECRETS = {"FACTORY_REVIEW_TOKEN": "zweite Identität für Reviews (GitHub App oder Bot-Konto, nie dein eigenes "
-                                            "Token): Freigabe und Änderungswunsch der Factory zählen dann"}
+                                            "Token): Freigabe und Änderungswunsch der Factory zählen dann",
+                    "FACTORY_PUSH_TOKEN": "eigenes Token für Pushes und Pull Requests der Factory (GitHub App, Bot-Konto "
+                                          "oder feingranulares Token): die CI des Projekts startet dann sofort"}
 
 
 def models() -> list[str]:

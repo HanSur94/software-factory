@@ -376,6 +376,24 @@ Nimm dafür nie dein eigenes Token: Das Review wäre dann deins, und meist bist 
 
 Ohne das Secret ändert sich nichts: Das Review wird als Kommentar mit dem Hinweis geschrieben, und die Einstellungsseite führt das Secret als „nicht gesetzt, freiwillig“.
 
+### CI, die sofort startet: ein Token für Pushes
+
+Was der Job-Token (`github.token`) pusht oder öffnet, behandelt GitHub als Arbeit eines Workflows: Die CI des Projekts wird an diesem Pull Request zur Freigabe zurückgehalten oder gar nicht gestartet. Die Factory gibt zurückgehaltene Läufe selbst frei, aber nur, wenn einer ihrer Jobs nachsieht: direkt nach dem eigenen Push, falls GitHub den Lauf bis dahin auflistet, sonst beim nächsten Lauf des Orchestrators. Bis dahin wartet der Pull Request, ohne dass etwas läuft.
+
+Ist das Secret `FACTORY_PUSH_TOKEN` gesetzt, pusht die Factory Ticket-Branches und öffnet Pull Requests mit diesem Token. GitHub startet die Workflows des Projekts dann sofort, wie beim Push eines Menschen, und die Factory wartet weder auf zurückgehaltene Läufe noch startet sie die Workflows aus `delivery.trigger_workflows` ein zweites Mal. Alles andere (Kommentare, Labels, der Zustand der Factory, das Mergen) bleibt beim Job-Token.
+
+Drei Arten von Token gehen:
+
+- **Eine GitHub App** (am besten): Repository-Rechte „Contents: Read and write“ und „Pull requests: Read and write“, im Projekt installiert. Ihre Pull Requests gehören der App, du kannst sie also weiter reviewen.
+- **Ein Bot-Konto**: ein Collaborator mit Schreibrecht und ein feingranulares Token, auf das Projekt beschränkt, mit denselben zwei Rechten.
+- **Dein eigenes feingranulares Token**, auf das Projekt beschränkt, mit denselben zwei Rechten. Die Pull Requests sind dann deine: GitHub lässt dich dort kommentieren, aber weder freigeben noch Änderungen verlangen; „Dein Review am Pull Request“ schickt ein Ticket also nicht mehr zurück. In Ordnung, wenn die Factory allein mergt; nicht, wenn du Merges mit deinem Review steuern willst.
+
+```bash
+gh secret set FACTORY_PUSH_TOKEN --repo OWNER/REPO
+```
+
+Die `factory.yml` aus `templates/product/` gibt das Secret an die Jobs `ticket`, `orchestrate` und `pr`; eine ältere `factory.yml` braucht dort unter `secrets:` die Zeile `FACTORY_PUSH_TOKEN: ${{ secrets.FACTORY_PUSH_TOKEN }}`. Das Token bekommen die Jobs, die pushen (Arbeit, Zusammenführen, Auslieferung, Orchestrator und PR-Agent); der Richter, der den Code des Produkts ausführt, bekommt es nicht. Agenten und die Checks des Projekts starten mit einer bereinigten Umgebung und sehen es nie, und aus allem, was die Factory aufschreibt, wird es entfernt. Ein Token, das GitHub ablehnt (abgelaufen oder ohne Zugriff), hält kein Ticket auf: Dann pusht der Job-Token, wie ohne das Secret. Dateien unter `.github/workflows/` kann das Token nur ändern, wenn du ihm zusätzlich „Workflows: Read and write“ gibst; die Factory ändert sie nie.
+
 ## Ein Projekt anbinden
 
 Am einfachsten über die Web-Oberfläche: im Board oben rechts „+ Projekt verbinden" (oder `http://127.0.0.1:8787/settings#verbinden`).
@@ -572,7 +590,7 @@ Noch offen gegenüber der Spezifikation:
 - Kein Merge-Queue und kein Rollback. Statt der Queue arbeitet die Auslieferung den Basis-Branch vor dem Merge ein und prüft erneut; der Richter läuft danach nicht noch einmal.
 - Ein automatischer Merge durch den Job-Token löst keine weiteren Workflows aus und wird nicht als menschliches Urteil gezählt.
 - Der Richter spielt Szenarien über die Kommandozeile durch. Für Spiele (Messwerte, zerlegte Screenshots) fehlt die Umsetzung.
-- Pull Requests, die der Job-Token öffnet, lösen keine anderen Workflows aus. Ein Projekt mit Pflicht-Checks auf Pull Requests braucht dafür einen eigenen Token.
+- Pull Requests, die der Job-Token öffnet, lösen keine anderen Workflows aus oder nur zurückgehaltene. Die Factory gibt zurückgehaltene Läufe frei und kann benannte Workflows selbst starten; das Secret `FACTORY_PUSH_TOKEN` („CI, die sofort startet“) nimmt die Wartezeit weg.
 - Board und Einstellungen gibt es nur auf Deutsch. Englisch sprechen die Rechner-Seite (Schalter oben rechts, neben Hell und Dunkel) und alles, was die Factory in Issues und Pull Requests schreibt (`ui.language: de | en`, je Projekt in dessen Overrides). Befehle (`/approve`) und Labels sind in beiden Sprachen gleich. Die Texte stehen in `factory/i18n/`, eine Datei je Sprache. Was ein Agent schreibt (Rückfragen, Befunde, die Zusammenfassung des Plans), steht in der Sprache des Issues.
 
 ## Lizenz
