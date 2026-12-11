@@ -344,6 +344,7 @@
   "gh.evidence.none": "**Belege:** keine Bilder, obwohl die Änderung die Oberfläche berührt ({files}).",
   "gh.evidence.why": " Grund: {why}",
   "gh.evidence.look": " Bitte selbst anschauen.",
+  "gh.tools.missing": "**{tool}** ließ sich auf diesem Runner nicht einrichten ({why}). Bilder, die erst nach einem Klick zu sehen sind (ein Dialog, ein Panel), fehlen deshalb.",
   "gh.evidence.title": "**Belege** ({n} Bilder, auch im Board)",
   "gh.evidence.pair": "| {title}: vorher | nachher |",
   "gh.evidence.side.before": "vorher",

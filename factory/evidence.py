@@ -68,8 +68,11 @@ def inbox(ctx: Ctx) -> Path:
 
 
 def shot_command() -> str:
-    """The factory's screenshot helper, as the command an agent may start."""
-    return f"python3 {ROOT / 'factory' / 'shot.py'}"
+    """The factory's screenshot helper, as the command an agent may start: with the Python the factory runs with,
+    the one factory/tools.py installs Playwright into."""
+    import shlex
+    import sys
+    return f"{shlex.quote(sys.executable or 'python3')} {shlex.quote(str(ROOT / 'factory' / 'shot.py'))}"
 
 
 def commands(ctx: Ctx, role: str) -> list[str]:
