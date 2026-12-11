@@ -60,8 +60,16 @@ def launch(pw):
         return pw.chromium.launch(executable_path=exe)
 
 
+# The factory installs its Chromium into a folder of its own (factory/tools.py BROWSERS), apart from the browsers of a
+# project's own Playwright.
+FACTORY_BROWSERS = Path(os.environ.get("FACTORY_PLAYWRIGHT_BROWSERS")
+                        or Path.home() / ".cache" / "software-factory" / "playwright")
+
+
 def with_playwright(a: argparse.Namespace, out: Path) -> str | None:
     """None when it worked, else why not."""
+    if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH") and FACTORY_BROWSERS.is_dir():
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(FACTORY_BROWSERS)
     try:
         from playwright.sync_api import sync_playwright   # noqa: PLC0415 - optional
     except ImportError:

@@ -6,7 +6,7 @@ import os
 import re
 from pathlib import Path
 
-from . import contracts, design as designs, events, evidence, fake, gitops, plugins, quality
+from . import contracts, design as designs, events, evidence, fake, gitops, plugins, quality, tools
 from . import harness as harnesses
 from .agent import AgentResult, redact, run_agent, runtime_info
 from .config import ROOT, fake_agent
@@ -341,6 +341,8 @@ def implement(ctx: Ctx, cwd: Path, task: dict, budget_cap: float | None = None) 
         "checks": _check_commands(ctx), "notes_path": ctx.run_dir / f"notes-{task['id']}.md",
         "self_review": _self_review(ctx), "design_block": designs.implementer_block(ctx, task),
     }
+    if designs.ui_tasks(ctx, {"tasks": [task]}):
+        tools.ensure_screenshots(ctx)   # the screenshot helper's Playwright, installed by the factory itself
     run_station(ctx, "implementer", ctx.cfg["roles"]["implementer"]["prompt"], values, cwd, None, None,
                 readonly=False, task=task["id"], budget_cap=budget_cap, measures=_used(ctx, "self_review"))
 
@@ -379,6 +381,12 @@ def rework(ctx: Ctx, cwd: Path, source: str, findings: str, escalate: bool) -> N
         "notes_path": ctx.run_dir / f"notes-rework-{ctx.status['rework_rounds'] + 1}.md",
         "self_review": _self_review(ctx), "design_block": designs.implementer_block(ctx, None),
     }
+    try:
+        ui = bool(designs.ui_tasks(ctx, load_plan(ctx)))
+    except ContractError:   # a rework without a plan of this ticket (one the owner started on a pull request)
+        ui = False
+    if ui:
+        tools.ensure_screenshots(ctx)
     esc = ctx.cfg["roles"].get("escalation") or {}
     run_station(ctx, "implementer", ctx.cfg["roles"]["implementer"]["rework_prompt"], values, cwd, None, None,
                 readonly=False, station="rework", measures=_used(ctx, "self_review"),
@@ -437,6 +445,7 @@ def photograph(ctx: Ctx, cwd: Path, files: list[str]) -> str:
     inbox. Returns why it could not, or "" when it saved some (evidence.ensure collects them)."""
     if "photographer" not in ctx.cfg["roles"]:
         return "keine Rolle photographer konfiguriert"
+    tools.ensure_screenshots(ctx)   # without it the helper cannot click open a dialog or a panel
     out = ctx.run_dir / "photographer.md"
     values = {"ticket_path": ctx.run_dir / "ticket.json", "plan_path": ctx.run_dir / "plan.md",
               "base": ctx.status["base_sha"], "files": _bullets(f"`{f}`" for f in files), "out": out,

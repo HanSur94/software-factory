@@ -245,6 +245,10 @@ evidence:
   # Berührt eine Runde die Oberfläche (evidence.ui_paths im Projektprofil, sonst Dateiart und Ordner) und kam kein
   # Bild, startet der Fotograf einmal je Ticket die App und macht welche. Kommt dann keins, sagen es Board und PR.
   ask_when_missing: true
+  # Playwright für Python und sein Chromium installiert die Factory selbst, sobald eine Task die Oberfläche ändert
+  # (factory/tools.py): in die Python-Umgebung der Factory, den Browser in einen eigenen Ordner neben dem eines Projekts.
+  # Leer: nichts installieren.
+  playwright: "1.64.0"
 
 # ---- Sicherheit und Budgets --------------------------------------------------
 limits:

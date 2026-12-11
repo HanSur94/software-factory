@@ -1024,6 +1024,10 @@
         "ask_when_missing": {
           "type": "boolean",
           "description": "An interface change without pictures gets the photographer once per ticket."
+        },
+        "playwright": {
+          "type": ["string", "null"],
+          "description": "Version of Playwright for Python that the factory installs for the screenshot helper (factory/tools.py); empty: none."
         }
       }
     },

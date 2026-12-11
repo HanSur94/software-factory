@@ -344,6 +344,7 @@
   "gh.evidence.none": "**Evidence:** no pictures, although the change touches the interface ({files}).",
   "gh.evidence.why": " Reason: {why}",
   "gh.evidence.look": " Please look yourself.",
+  "gh.tools.missing": "**{tool}** could not be set up on this runner ({why}). Pictures that need a click first (a dialog, a panel) are missing because of it.",
   "gh.evidence.title": "**Evidence** ({n} pictures, also on the board)",
   "gh.evidence.pair": "| {title}: before | after |",
   "gh.evidence.side.before": "before",
