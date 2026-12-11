@@ -263,7 +263,7 @@ function timetableView(box) {
   runners.forEach(r => names.set(r.name, []));
   cards.forEach(c => (c.bays || []).forEach(([full, s, e, st]) => {
     if (T(e) < start) return; const n = bayName(full); if (!names.has(n)) names.set(n, []);
-    names.get(n).push([st === "judge" ? "verify" : ["planner", "intake", "plan_check", "triage"].includes(st) ? "plan" : st === "rework" ? "rework" : ["implementer"].includes(st) ? "build" : "verify", T(s), T(e), c]);
+    names.get(n).push([st === "judge" ? "verify" : ["planner", "intake", "plan_check", "designer", "triage"].includes(st) ? "plan" : st === "rework" ? "rework" : ["implementer"].includes(st) ? "build" : "verify", T(s), T(e), c]);
   }));
   runners.forEach(r => { if (r.busy && r.job) { const c = cards.find(x => x.number === r.job.ticket); if (c) names.get(r.name).push(["build", end - (r.job.minutes || 0) * 60e3, end, c, true]); } });
   if (names.size) {

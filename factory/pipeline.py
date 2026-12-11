@@ -9,7 +9,7 @@ import traceback
 import unicodedata
 from pathlib import Path
 
-from . import checks, contracts, events, evidence, floormap, gitops, orchestrator, split, stations, warm, workers
+from . import checks, contracts, design, events, evidence, floormap, gitops, orchestrator, split, stations, warm, workers
 from . import distributed, i18n
 from .context import Ctx
 from .deliver import JUDGE_UNSATISFIED
@@ -181,9 +181,14 @@ def _resume(ctx: Ctx, issue: dict) -> bool:
         ctx.emit("human", "human", outcome="answered", detail=waiting["reason"])
         if waiting["reason"] == "plan_approval":
             if "/approve" in ctx.feedback:
-                st["plan_approved"], st["phase"], ctx.feedback = True, "implement", None
+                st["plan_approved"], st["phase"], ctx.feedback = True, "design", None
             else:
                 st["phase"] = "plan"
+        elif waiting["reason"] == "design_approval":
+            if "/approve" in ctx.feedback:
+                st["design_approved"], st["phase"], ctx.feedback = True, "implement", None
+            else:
+                st["phase"] = "design"   # the answer goes to the designer as a change request
         elif waiting["reason"] == "intake_questions":
             st["phase"] = "intake"
         else:
@@ -392,6 +397,7 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
             plan = stations.plan(ctx, wt, feedback)
             st["plan_rounds"] += 1
             st["plan_approved"] = False
+            st["design_approved"] = False   # a new plan gets a new design (pipeline.modes.design)
             if plan.get("questions"):
                 since = host.comment(_questions(plan["questions"], ctx.t("gh.questions.plan"), plan.get("proposals"), ctx.lang))
                 raise Park("plan_questions", since)
@@ -420,6 +426,10 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
                 split.split(ctx, plan, issue)
                 st["phase"] = "split"
                 return "split"
+            st["phase"] = "design"
+
+        elif phase == "design":
+            _design(ctx, wt)   # nothing to do unless pipeline.modes.design is on and a task changes the interface
             st["phase"] = "implement"
 
         elif phase == "implement":
@@ -516,6 +526,89 @@ def _run_phases(ctx: Ctx, wt: Path, issue: dict) -> str:
 
         else:
             raise Stop(ctx.t("gh.stop.phase", phase=phase))
+
+
+def _design(ctx: Ctx, wt: Path) -> None:
+    """The designer, for a plan with interface tasks (factory/design.py). Raises Park when the owner is to approve the
+    design; whatever goes wrong here is a note, never a reason for the ticket to stop."""
+    st, host = ctx.status, ctx.host
+    mode = design.mode(ctx, "design")
+    if mode == "off" or st.get("design_approved"):
+        return
+    tasks = design.ui_tasks(ctx, stations.load_plan(ctx))
+    if not tasks:
+        ctx.emit("designer", "pipeline", outcome="skipped", detail="no interface task")
+        return
+    feedback, ctx.feedback = ctx.feedback, None
+    _time_check(ctx)
+    pen = design.pen_file(ctx, wt)
+    new_file = pen.stat().st_size == 0
+    opened = design.open_in_app(ctx, pen)
+    try:
+        made, servers = stations.design(ctx, wt, tasks, feedback, opened)
+    except StationError as exc:
+        design.guard(ctx, wt)
+        gitops.discard_changes(wt)   # half a design helps nobody; the tasks are built without one
+        st["design_approved"] = True
+        ctx.emit("designer", "pipeline", outcome="failed", detail=str(exc)[:200])
+        ctx.note(ctx.t("gh.design.failed", error=str(exc)[:300]))
+        return
+    undone = design.guard(ctx, wt)
+    if undone:
+        ctx.emit("designer", "guard", outcome="reverted", detail="outside the design folder: " + ", ".join(undone)[:300])
+    if new_file and pen.exists() and pen.stat().st_size == 0:
+        pen.unlink()   # Pencil never saved it: no empty document on the branch
+    screens = design.name_pictures(ctx, wt, made.get("screens") or [])
+    why = "" if screens else (servers.get("missing", {}).get("pencil") or opened
+                              or ("" if "pencil" in (servers.get("offered") or []) else ctx.t("gh.design.no_pencil")))
+    st["design_rounds"] = st.get("design_rounds", 0) + 1
+    record = {"round": st["design_rounds"], "summary": made["summary"], "folder": design.folder(ctx),
+              "spec": f"{design.folder(ctx)}/{design.SPEC}", "screens": design.publish(ctx, wt, screens),
+              "tasks": made.get("tasks") or [], "ui_tasks": [t["id"] for t in tasks], "pencil": bool(screens),
+              "why": why[:300], "reference": made.get("reference"), "design_system": made.get("design_system")}
+    st["design"] = record
+    _commit(ctx, wt, f"design, round {st['design_rounds']}")
+    ctx.emit("designer", "pipeline", outcome="designed", detail=f"{len(screens)} pictures, round {st['design_rounds']}")
+    gate = mode == "gate"
+    if gate and stations.policy(ctx) == "assume":
+        ctx.note(ctx.t("gh.design.unapproved"))
+        gate = False
+    last = st["design_rounds"] >= int(ctx.cfg["pipeline"].get("max_design_rounds") or 2)
+    how = ("last" if last else "approve") if gate else "go"
+    since = host.comment(design.comment(ctx, record, how))
+    if how == "approve":
+        raise Park("design_approval", since)
+    st["design_approved"] = True
+
+
+def _design_check(ctx: Ctx, wt: Path) -> bool:
+    """The design check after green checks (factory/design.py). False when it sent the change back for rework."""
+    st = ctx.status
+    mode = design.mode(ctx, "design_check")
+    if mode == "off" or not st.get("design"):
+        return True
+    designed, built = design.pictures(ctx)
+    if not built:
+        st["design_check"] = {"verdict": "skipped", "why": ctx.t("gh.design.check_no_pictures")}
+        ctx.emit("design_check", "verdict", outcome="skipped", detail="no pictures of the build")
+        return True
+    try:
+        result = stations.design_check(ctx, wt, designed, built)
+    except StationError as exc:
+        st["design_check"] = {"verdict": "skipped", "why": str(exc)[:300]}
+        ctx.emit("design_check", "verdict", outcome="skipped", detail=str(exc)[:200])
+        return True
+    st["design_check"] = {k: result.get(k) or [] for k in ("blocking", "minor", "pairs")} | {"verdict": result["verdict"]}
+    ctx.emit("design_check", "verdict", outcome=result["verdict"], detail=f"{len(result['blocking'])} blocking")
+    if result["verdict"] != "changes" or mode != "gate":
+        return True
+    if st["rework_rounds"] >= ctx.cfg["pipeline"]["max_rework_rounds"]:
+        # The checks are green; more rounds about the look would stop the ticket. The owner sees the pairs in the PR.
+        ctx.note(ctx.t("gh.design.check_open", points=len(result["blocking"])))
+        return True
+    findings = "\n".join(f"- {f['screen']}: {f['text']}" for f in result["blocking"]) or "The design check asked for changes."
+    _rework(ctx, wt, "design", findings)
+    return False
 
 
 def _resolve_base(ctx: Ctx, wt: Path) -> None:
@@ -623,6 +716,8 @@ def _checks_and_review(ctx: Ctx, wt: Path) -> None:
         # photographer once per ticket; what is still missing then is said on the board and in the pull request.
         evidence.ensure(ctx, wt, evidence.gather(ctx, wt), lambda files: stations.photograph(ctx, wt, files))
         floormap.overlay(ctx, wt)  # where on the project's floor plan this change lies (never stops the ticket)
+        if not _design_check(ctx, wt):
+            continue   # sent back for the look: checks again first
         mode = ctx.mode("review")
         if mode == "off":
             return

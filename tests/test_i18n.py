@@ -16,7 +16,7 @@ READERS = ["machine.html", "theme.js", "machine.py", "board.html",   # every fil
            # what the factory writes on issues and pull requests (area `gh`), in the project's language (ui.language)
            "pipeline.py", "deliver.py", "summary.py", "split.py", "orchestrator.py", "aftermerge.py", "judge.py",
            "prreview.py", "hosts.py", "backlog.py", "checks.py", "evidence.py", "floormap.py", "cli.py",
-           "distributed.py", "mergelock.py"]
+           "distributed.py", "mergelock.py", "design.py"]
 KEY = re.compile(r"""["'`]((?:%s)\.[\w.-]*)["'`]""" % "|".join(sorted({k.split(".")[0] for k in i18n.catalog("de")})))
 
 

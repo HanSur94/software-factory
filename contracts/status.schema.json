@@ -22,6 +22,7 @@
         "intake",
         "plan",
         "plan_check",
+        "design",
         "implement",
         "checks",
         "rework_judge",
@@ -80,7 +81,8 @@
           "enum": [
             "intake_questions",
             "plan_questions",
-            "plan_approval"
+            "plan_approval",
+            "design_approval"
           ]
         },
         "since": {
@@ -122,6 +124,29 @@
     },
     "plan_approved": {
       "type": "boolean"
+    },
+    "design_rounds": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Design rounds of this ticket (pipeline.modes.design)."
+    },
+    "design_approved": {
+      "type": "boolean",
+      "description": "The owner approved the design with /approve, or the ticket went on without waiting."
+    },
+    "design": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "The last design round: summary, folder, spec, screens (name, file, tasks), the interface tasks, whether Pencil drew it, and why not."
+    },
+    "design_check": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "The last design check: verdict (pass, changes or skipped), blocking and minor findings, pairs of pictures, why it was skipped."
     },
     "plan_feedback": {
       "type": [

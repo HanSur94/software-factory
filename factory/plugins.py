@@ -4,7 +4,8 @@ A pack is a git repository (plugins.<name>.repo at plugins.<name>.ref). Most kee
 lives in a folder of a larger repository names it with `path` (frontend-design sits in
 anthropics/claude-plugins-official under plugins/frontend-design). A pack whose skills call their own scripts names
 those under `commands`, with {dir} for the plugin folder: a run that loads the pack and may write may start them,
-and no others. A clone or fetch that fails is tried again: a short network error at the start of a run must not
+and no others. A pack with `kind: reference` is no plugin but a folder of documents (awesome-design-md: design systems
+of known products): a role that names it under `references` gets the folder to read, nothing is loaded. A clone or fetch that fails is tried again: a short network error at the start of a run must not
 cost the run its skills. A pack that still cannot be fetched is left out, and the run goes on without its skills.
 """
 from __future__ import annotations
@@ -91,7 +92,7 @@ def fetch(cfg: dict, workdir: Path) -> list[str]:
     root = plugin_root(workdir)
     root.mkdir(parents=True, exist_ok=True)
     for name, spec in (cfg.get("plugins") or {}).items():
-        if not spec.get("enabled"):
+        if not spec.get("enabled") or (spec.get("kind") == "reference" and not read_by_a_running_role(cfg, name)):
             continue
         dest = root / name
         if not _there(spec, dest):
@@ -127,6 +128,33 @@ def commands(cfg: dict, workdir: Path, names: list[str]) -> list[str]:
         spec = (cfg.get("plugins") or {}).get(name) or {}
         folder = str(plugin_dir(cfg, workdir, name))
         out += [c.replace("{dir}", folder) for c in spec.get("commands") or []]
+    return out
+
+
+# Roles that run only when a switch of the pipeline is on: a reference pack only they read is not fetched otherwise.
+SWITCHED = {"designer": "design", "design_check": "design_check"}
+
+
+def read_by_a_running_role(cfg: dict, name: str) -> bool:
+    """Whether a role that runs reads the reference pack (roles.<role>.references)."""
+    modes = (cfg.get("pipeline") or {}).get("modes") or {}
+    return any(name in (rc.get("references") or []) and (role not in SWITCHED or (modes.get(SWITCHED[role]) or "off") != "off")
+               for role, rc in (cfg.get("roles") or {}).items())
+
+
+def is_reference(cfg: dict, name: str) -> bool:
+    """A reference pack is a folder of documents (kind: reference), never a plugin to load."""
+    return ((cfg.get("plugins") or {}).get(name) or {}).get("kind") == "reference"
+
+
+def references(cfg: dict, workdir: Path, rc: dict) -> list[tuple[str, Path, str]]:
+    """The reference packs a role reads (roles.<role>.references) that are there: name, folder, note for the prompt.
+    One that is switched off or was not fetched drops out, like a skill pack."""
+    out = []
+    for name in rc.get("references") or []:
+        if is_reference(cfg, name) and available(cfg, workdir, name):
+            spec = (cfg.get("plugins") or {}).get(name) or {}
+            out.append((name, plugin_dir(cfg, workdir, name), " ".join(str(spec.get("note") or "").split())))
     return out
 
 

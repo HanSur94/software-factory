@@ -14,6 +14,7 @@ You review the change on this branch against its ticket and plan. You see it fre
 
 {{evidence_note}}
 
+{{design_note}}
 ## What to look for
 
 {{review_checklist}}

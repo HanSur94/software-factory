@@ -14,6 +14,9 @@ from pathlib import Path
 # other, so the worker jobs of pipeline.distributed_workers can be tried on real runners without a model call.
 WAVE = re.compile(r"\bwave of ([2-6])\b", re.I)
 PART = "FACTORY_DRYRUN_{}.md"
+# The smallest PNG there is (1×1 pixel): the designer's picture in a dry run.
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f"
+                    "15c4890000000b49444154789c63f80f040009fb03fdfb5e6b2b0000000049454e44ae426082")
 
 
 def _wave(values: dict) -> int:
@@ -68,6 +71,17 @@ def run(role: str, values: dict, cwd: Path, out: Path | None) -> None:
             marker = Path(cwd) / "FACTORY_FIX.md"
             marker.write_text((marker.read_text() if marker.exists() else "# Dry run fix\n") + "\n- fixed\n")
         out.write_text("Dry run: no model was asked.\n")
+    elif role == "designer":
+        # A spec, one picture as Pencil would export it (named after its frame) and the record of the round.
+        folder = Path(values["folder"])
+        folder.mkdir(parents=True, exist_ok=True)
+        Path(values["spec"]).write_text("# Dry run design\n\n## T1 – Leave a dry run marker\n\n- The marker is there.\n")
+        (folder / "dryRun1.png").write_bytes(PNG)
+        out.write_text("---\nschema: design/1\nsummary: Dry run design.\npencil: true\ndesign_system: null\n"
+                       "reference: null\nscreens:\n  - name: Dry run screen\n    node: dryRun1\n    tasks: [T1]\n"
+                       "tasks:\n  - id: T1\n    section: \"T1 – Leave a dry run marker\"\n---\n\nDry run.\n")
+    elif role == "design_check":
+        out.write_text(json.dumps({"schema": "design-check/1", "verdict": "pass", "blocking": [], "minor": []}))
     elif role in ("reviewer", "pr_reviewer"):
         out.write_text("---\nschema: review/1\nverdict: approve\nblocking: []\nminor: []\n---\n\nDry run.\n")
     elif role == "scenario_writer":

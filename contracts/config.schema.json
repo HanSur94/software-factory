@@ -126,6 +126,14 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]+$"
           }
+        },
+        "references": {
+          "type": "array",
+          "description": "Reference packs (plugins with kind: reference) this role may read: their folder is added to the run, nothing is loaded as a plugin.",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          }
         }
       }
     },
@@ -211,6 +219,12 @@
         },
         "photographer": {
           "$ref": "#/$defs/role"
+        },
+        "designer": {
+          "$ref": "#/$defs/role"
+        },
+        "design_check": {
+          "$ref": "#/$defs/role"
         }
       }
     },
@@ -236,6 +250,14 @@
             },
             "judge": {
               "$ref": "#/$defs/mode"
+            },
+            "design": {
+              "$ref": "#/$defs/mode",
+              "description": "The designer: interface tasks get a design before they are built. advisory: the design is made and posted, the ticket goes on. gate: the ticket waits for /approve (not with questions: assume). Missing: off."
+            },
+            "design_check": {
+              "$ref": "#/$defs/mode",
+              "description": "The design check after green checks: the built interface against the design. gate: blocking differences go back to the implementer. Missing: off."
             }
           }
         },
@@ -268,6 +290,11 @@
         "max_plan_rounds": {
           "type": "integer",
           "minimum": 1
+        },
+        "max_design_rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Design rounds of a ticket in gate mode: after the last one the ticket goes on without waiting."
         },
         "max_rework_rounds": {
           "type": "integer",
@@ -902,6 +929,17 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          "kind": {
+            "enum": [
+              "plugin",
+              "reference"
+            ],
+            "description": "plugin (default): a Claude plugin with skills, loaded with --plugin-dir. reference: a folder of documents a role reads (roles.<role>.references), never loaded as a plugin."
+          },
+          "note": {
+            "type": "string",
+            "description": "For a reference pack: one or two sentences for the prompt, what the folder holds."
           }
         }
       }
@@ -1223,6 +1261,15 @@
             "type": "number",
             "exclusiveMinimum": 0,
             "description": "How long the server may take to answer before a run (default 15)."
+          },
+          "open": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "A command that opens a document in the server's app, the file's path appended (Pencil: open -g -a Pen). The designer's document is opened with it before the run."
           }
         }
       }

@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from . import contracts, events, evidence, floormap, projectci, prreview, split, summary
+from . import contracts, design, events, evidence, floormap, projectci, prreview, split, summary
 from .context import Ctx
 from . import aftermerge, gitops, i18n, mergelock
 
@@ -52,6 +52,7 @@ def _pr_body(ctx: Ctx, verdict: dict | None) -> str:
         findings(ctx.t("gh.pr.judge.failures"), [f["symptom"] for f in verdict["failures"]])
     findings(ctx.t("gh.pr.notes"), ctx.status["notes"])
 
+    parts += design.pr_section(ctx, evidence.image(ctx))
     parts += evidence.pr_section(ctx)
     plan_of_floor = floormap.section(ctx.run_dir, lang=ctx.lang)
     if plan_of_floor:

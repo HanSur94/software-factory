@@ -25,9 +25,9 @@ CATEGORY_WORDS = {"correctness": "Verhalten", "tests": "Tests", "scope": "Umfang
 # A verdict that sends a ticket back to the implementer, when a rework round follows it.
 SENDS_BACK = {("checks", "verdict", "fail"): "checks", ("review", "verdict", "changes"): "review",
               ("judge", "verdict", "fail"): "judge", ("ci", "verdict", "fail"): "ci",
-              ("human", "human", "rework"): "human"}
+              ("human", "human", "rework"): "human", ("design_check", "verdict", "changes"): "design"}
 CAUSE_WORDS = {"checks": "Checks", "review": "Review", "judge": "Richter", "ci": "CI des Projekts",
-               "human": "dein Review"}
+               "human": "dein Review", "design": "Design-Abgleich"}
 WEEKS = 8
 # What can be switched on against rework rounds, and the station whose runs carry it (factory/stations.py).
 MEASURES = ("self_review", "observable_criteria")
@@ -68,7 +68,7 @@ def ticket(events: list[dict]) -> dict:
         key = (e.get("station"), e.get("kind"), e.get("outcome"))
         if key in SENDS_BACK:
             pending = SENDS_BACK[key]
-        elif e.get("kind") == "verdict" and e.get("station") in ("checks", "review", "judge", "ci"):
+        elif e.get("kind") == "verdict" and e.get("station") in ("checks", "review", "judge", "ci", "design_check"):
             pending = None   # a good verdict: a later rework round is not its doing
         elif e.get("station") == "rework" and e.get("kind") == "agent" and pending:
             causes[pending] += 1   # one round, however many runs it took (a repair, a fallback model)

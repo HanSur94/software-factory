@@ -6,7 +6,7 @@ import os
 import re
 from pathlib import Path
 
-from . import contracts, events, evidence, fake, gitops, plugins, quality
+from . import contracts, design as designs, events, evidence, fake, gitops, plugins, quality
 from . import harness as harnesses
 from .agent import AgentResult, redact, run_agent, runtime_info
 from .config import ROOT, fake_agent
@@ -101,11 +101,21 @@ def station_skills(ctx: Ctx, rc: dict, sensitive: bool = False) -> tuple[list[st
     A pack that is switched off or was not fetched drops out, and with it its skills. A pack's scripts (a skill
     that searches its design data) go only to roles that may write: such a script can save files, and a read-only
     role works from the skill's texts."""
-    loaded = [n for n in plugins.needed_by(rc) if plugins.available(ctx.cfg, ctx.workdir, n)]
+    loaded = [n for n in plugins.needed_by(rc)
+              if plugins.available(ctx.cfg, ctx.workdir, n) and not plugins.is_reference(ctx.cfg, n)]
     skills = list(rc.get("skills") or []) + (list(rc.get("sensitive_skills") or []) if sensitive else [])
     usable = [s for s in skills if ":" not in s or s.split(":", 1)[0] in loaded]
     scripts = plugins.commands(ctx.cfg, ctx.workdir, loaded) if rc.get("tools", "read") in ("write", "run") else []
     return loaded, usable, scripts
+
+
+def references_note(found: list[tuple[str, Path, str]]) -> str:
+    """The prompt's part about the reference folders of a role (plugins with kind: reference)."""
+    if not found:
+        return ""
+    return ("\n## Reference folders\n\n"
+            "These folders are there to read, not to change:\n\n"
+            + "\n".join(f"- `{folder}` ({name})" + (f": {note}" if note else "") for name, folder, note in found) + "\n")
 
 
 def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out: Path | None, loader, *,
@@ -128,7 +138,9 @@ def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out
     # The factory's own helpers a run may start besides the project's commands: the scripts of the skill packs it
     # loads and, for the roles that take pictures, the screenshot helper.
     extra = scripts + evidence.commands(ctx, role)
-    prompt = render(template, values, ctx.cfg.get("prompts")) + commands_note(ctx, rc, extra) + evidence.note(ctx, role)
+    refs = plugins.references(ctx.cfg, ctx.workdir, rc)
+    prompt = (render(template, values, ctx.cfg.get("prompts")) + commands_note(ctx, rc, extra) + evidence.note(ctx, role)
+              + references_note(refs))
     h = harnesses.for_role(ctx.cfg, role)
     prompt += skills_note(rc, usable, h)
     entry = rc.get("entry") or ""
@@ -176,7 +188,8 @@ def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out
                 result = run_agent(
                     ctx.cfg, ctx.profile, role, prompt + repair, cwd, model=attempt_model, effort=attempt_effort,
                     budget_usd=min(float(rc.get("budget_usd", 2.0)), ctx.budget_left(), budget_cap or float("inf")),
-                    dirs=[ctx.run_dir, *extra_dirs, *evidence.dirs(ctx, role)], env_extra=evidence.env(ctx, role),
+                    dirs=[ctx.run_dir, *extra_dirs, *evidence.dirs(ctx, role), *(folder for _, folder, _ in refs)],
+                    env_extra=evidence.env(ctx, role),
                     plugin_dirs=[plugins.plugin_dir(ctx.cfg, ctx.workdir, n) for n in loaded], on_tool=on_tool,
                     on_event=on_event, extra_commands=extra,
                 )
@@ -326,7 +339,7 @@ def implement(ctx: Ctx, cwd: Path, task: dict, budget_cap: float | None = None) 
         "task_id": task["id"], "task_title": task["title"], "task_goal": task["goal"],
         "task_acceptance": _bullets(task["acceptance"]), "task_files": _bullets(task.get("files") or []),
         "checks": _check_commands(ctx), "notes_path": ctx.run_dir / f"notes-{task['id']}.md",
-        "self_review": _self_review(ctx),
+        "self_review": _self_review(ctx), "design_block": designs.implementer_block(ctx, task),
     }
     run_station(ctx, "implementer", ctx.cfg["roles"]["implementer"]["prompt"], values, cwd, None, None,
                 readonly=False, task=task["id"], budget_cap=budget_cap, measures=_used(ctx, "self_review"))
@@ -352,6 +365,10 @@ def rework(ctx: Ctx, cwd: Path, source: str, findings: str, escalate: bool) -> N
                 "it after delivery, checks that are red on it, or discussions on it that nobody resolved. Take up "
                 "every point and fix its cause. Where you decide against a point, say why in your notes instead of "
                 "ignoring it. Do not change anything the findings did not ask for.")
+    elif source == "design":
+        hint = ("These findings come from the design check: it compared pictures of what you built with the designer's "
+                "pictures of the same screens. Build to the design where it differs; where the design cannot be built "
+                "as drawn, say why in your notes. Take new screenshots of the screens you changed.")
     elif source == "ci":
         hint = ("These findings come from the project's own CI on the pull request: workflows that need a machine "
                 "you do not have here (a licensed engine, a GPU). You cannot run them. Read the log for the first real error, "
@@ -360,7 +377,7 @@ def rework(ctx: Ctx, cwd: Path, source: str, findings: str, escalate: bool) -> N
         "ticket_path": ctx.run_dir / "ticket.json", "plan_path": ctx.run_dir / "plan.md", "source": source,
         "findings": findings, "source_hint": hint, "checks": _check_commands(ctx),
         "notes_path": ctx.run_dir / f"notes-rework-{ctx.status['rework_rounds'] + 1}.md",
-        "self_review": _self_review(ctx),
+        "self_review": _self_review(ctx), "design_block": designs.implementer_block(ctx, None),
     }
     esc = ctx.cfg["roles"].get("escalation") or {}
     run_station(ctx, "implementer", ctx.cfg["roles"]["implementer"]["rework_prompt"], values, cwd, None, None,
@@ -423,7 +440,7 @@ def photograph(ctx: Ctx, cwd: Path, files: list[str]) -> str:
     out = ctx.run_dir / "photographer.md"
     values = {"ticket_path": ctx.run_dir / "ticket.json", "plan_path": ctx.run_dir / "plan.md",
               "base": ctx.status["base_sha"], "files": _bullets(f"`{f}`" for f in files), "out": out,
-              "inbox": evidence.inbox(ctx), "shot": evidence.shot_command(),
+              "inbox": evidence.inbox(ctx), "shot": evidence.shot_command(), "design_hint": designs.photographer_hint(ctx),
               "view_hint": evidence.view_hint(ctx) or "(the profile says nothing; find it in the repository)"}
     _, report = run_station(ctx, "photographer", ctx.cfg["roles"]["photographer"]["prompt"], values, cwd, out,
                             contracts.read_text, readonly=True)
@@ -439,7 +456,7 @@ def review(ctx: Ctx, cwd: Path, ticket: dict) -> dict:
         "earlier_review": _earlier_review(out),
         "ticket_path": ctx.run_dir / "ticket.json", "plan_path": ctx.run_dir / "plan.md",
         "base": ctx.status["base_sha"], "out": out,
-        "evidence_note": _evidence_note(ctx),
+        "evidence_note": _evidence_note(ctx), "design_note": designs.reviewer_note(ctx),
         "review_checklist": prompt_text(CHECKLIST, ctx.cfg.get("prompts")).strip(),
         "sensitive_block": ("The ticket is marked sensitive: also review for security problems "
                             "(input handling, secrets, access checks, data loss)." if sensitive else ""),
@@ -447,6 +464,71 @@ def review(ctx: Ctx, cwd: Path, ticket: dict) -> dict:
     _, loaded = run_station(ctx, "reviewer", ctx.cfg["roles"]["reviewer"]["prompt"], values, cwd, out,
                             lambda p: contracts.read_frontmatter(p, "review"), readonly=True, sensitive=sensitive)
     return loaded[0]
+
+
+SYSTEM = {
+    "project": ("The project has a design system of its own: `{path}`. It is the source of truth: take its tokens "
+                "(colours, type, radii, spacing) into the document's variables and follow it. Do not choose another."),
+    "reference": ("The project has no design system yet; its profile names `{name}` from the reference folder. Read "
+                  "that one DESIGN.md, adapt it to this product and write the result as `{root}/DESIGN.md`, so later "
+                  "tickets follow the same system."),
+    "choose": ("The project has no design system yet. First look at what the product already looks like (its styles, "
+               "components and running screens): an existing look wins over any reference. If there is no look to "
+               "speak of, read only the `description:` lines of the DESIGN.md files in the reference folder, read at "
+               "most three whole files that fit this product, pick one and say why in spec.md. Adapt it to this "
+               "product and write it as `{root}/DESIGN.md`, so later tickets follow the same system."),
+}
+
+
+def design(ctx: Ctx, cwd: Path, tasks: list[dict], feedback: str | None, opened: str) -> tuple[dict, dict]:
+    """The designer, for the interface tasks of the plan. Returns its record (design/1) and the run's MCP servers
+    (offered, missing), so the owner learns why a design came without pictures."""
+    out = ctx.run_dir / "design.md"
+    pen = designs.pen_file(ctx, cwd)
+    base = cwd / designs.folder(ctx)
+    base.mkdir(parents=True, exist_ok=True)
+    found = designs.system(ctx, cwd)
+    block = "This is the first design round for this ticket."
+    if feedback:
+        block = ("The owner looked at the previous design round and asked for changes. Revise the design in place, "
+                 "keep what was not criticised, and export the pictures again.\n\nThe owner's answer:\n" + feedback)
+    values = {
+        "ticket_path": ctx.run_dir / "ticket.json", "plan_path": ctx.run_dir / "plan.md",
+        "ui_tasks": _bullets(f"{t['id']} – {t['title']}: {t['goal']}" for t in tasks),
+        "folder": base, "folder_rel": designs.folder(ctx), "pen_file": pen, "pen_uri": pen.resolve().as_uri(),
+        "html": base / designs.HTML, "spec": base / designs.SPEC, "root": designs.root(ctx),
+        "system_block": SYSTEM[found["kind"]].format(root=designs.root(ctx), **{k: v for k, v in found.items() if k != "kind"}),
+        "opened": (f"Opening the document in the app did not work ({opened}): call get_app_state; if the document is "
+                   "not listed, work without Pencil." if opened else "The document is open in the app."),
+        "feedback_block": block, "out": out,
+    }
+
+    def load(path: Path) -> dict:
+        record = contracts.read_frontmatter(path, "design")[0]
+        if not (base / designs.SPEC).is_file():
+            raise ContractError(f"{designs.folder(ctx)}/{designs.SPEC} was not written")
+        return record
+
+    result, record = run_station(ctx, "designer", ctx.cfg["roles"]["designer"]["prompt"], values, cwd, out, load,
+                                 readonly=False)
+    return record, dict(result.mcp or {})
+
+
+def design_check(ctx: Ctx, cwd: Path, designed: list[dict], built: list[dict]) -> dict:
+    """Compare the pictures of the build with the design's. Read-only."""
+    out = ctx.run_dir / "design-check.json"
+    record = ctx.status["design"]
+    folder = ctx.run_dir / "evidence"
+    values = {
+        "ticket_path": ctx.run_dir / "ticket.json", "spec": cwd / record["spec"], "base": ctx.status["base_sha"],
+        "designed": _bullets(f"`{folder / i['file']}` ({i['file']}): {i['title']}" for i in designed)
+        if designed else "- (none: the design has no pictures; compare with spec.md)",
+        "built": _bullets(f"`{folder / i['file']}` ({i['file']}): {evidence.describe(i)}" for i in built),
+        "out": out,
+    }
+    _, result = run_station(ctx, "design_check", ctx.cfg["roles"]["design_check"]["prompt"], values, cwd, out,
+                            lambda p: contracts.read_json(p, "design-check"), readonly=True)
+    return result
 
 
 def judge(ctx: Ctx, cwd: Path, manifest: Path, out: Path, scenarios_dir: Path) -> dict:

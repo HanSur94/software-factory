@@ -113,9 +113,11 @@ def changed_files(cwd: Path, base: str) -> list[str]:
     return sorted(set(filter(None, committed + pending)))
 
 
-def changed_lines(cwd: Path, base: str) -> int:
+def changed_lines(cwd: Path, base: str, exclude: tuple = ()) -> int:
+    """Lines added and removed since the base; `exclude` names paths that do not count (the designer's files)."""
     total = 0
-    for line in git(cwd, "diff", "--numstat", f"{base}...HEAD").splitlines():
+    spec = ["--", ".", *(f":(exclude){p}" for p in exclude)] if exclude else []
+    for line in git(cwd, "diff", "--numstat", f"{base}...HEAD", *spec).splitlines():
         added, removed, _ = line.split("\t", 2)
         if added != "-":  # binary files have no line counts
             total += int(added) + int(removed)

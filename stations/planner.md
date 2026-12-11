@@ -15,7 +15,8 @@ You decide what gets built and why, and cut it into tasks. How it is built is th
 2. Cut the work into tasks. Each task is one change that can be verified on its own and leaves the checks green. Prefer few tasks: a small ticket is one task. Split where a later task builds on a finished earlier one, or where parts of the work are independent of each other. Independent tasks are worked on at the same time by separate workers, each in its own copy of the repository that does not see the others' changes; their results are put together afterwards. So two tasks are independent only if neither needs the other's result and they change different files. Do not split one piece of work just to make it parallel.
 3. Give every task acceptance criteria that a test can check. Together the tasks must cover every acceptance criterion of the ticket and nothing beyond it.{{criteria_rule}}
 4. Estimate for each task how many lines it changes (`estimated_lines`): added plus removed, tests included, generated files (asset metadata, scenes, lock files) left out. Be honest rather than modest: above a limit the pipeline turns every task into a ticket of its own with its own pull request, which is the point of the estimate. Each task must then make sense as its own change.
-5. For each task, list the files or folders it will most likely touch, test files included, and under `depends_on` every task whose result it needs. Tasks with overlapping files must name the earlier one under `depends_on`. The pipeline reads exactly these two fields to decide what runs at the same time: a missing `depends_on` makes a worker start without the code it needs, and a task without `files` runs on its own.
+5. Give every task `ui: true` if it changes what a user sees or touches (a page, panel, dialog, component, layout, styles, on-screen text, animation), else `ui: false`. A designer may design the `ui: true` tasks before they are built; backend, data, CLI and test-only work is `ui: false`.
+6. For each task, list the files or folders it will most likely touch, test files included, and under `depends_on` every task whose result it needs. Tasks with overlapping files must name the earlier one under `depends_on`. The pipeline reads exactly these two fields to decide what runs at the same time: a missing `depends_on` makes a worker start without the code it needs, and a task without `files` runs on its own.
 
 {{questions_rule}}
 
@@ -37,6 +38,7 @@ tasks:
     files: [path/or/folder]
     depends_on: []
     estimated_lines: 120
+    ui: true
 questions: []
 proposals: []
 assumptions: []

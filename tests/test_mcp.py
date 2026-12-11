@@ -113,14 +113,16 @@ def test_without_a_server_the_command_line_is_as_before(tmp_path, monkeypatch):
 
 
 def test_a_project_switches_a_server_on_in_its_overrides():
-    cfg = deep_merge(load_config(), {"mcp": {"pencil": {"enabled": True, "tools": "write"}}})
+    cfg = deep_merge(load_config(), {"mcp": {"pencil": {"enabled": True}}})
     assert problems(cfg) == []
-    assert list(mcp.servers(cfg, "implementer")) == ["pencil"] and list(mcp.servers(cfg, "reviewer")) == ["pencil"]
+    assert list(mcp.servers(cfg, "designer")) == ["pencil"]   # the designer is the only one that draws (issue #82)
+    assert mcp.servers(cfg, "implementer") == {} and mcp.servers(cfg, "reviewer") == {}
     assert mcp.servers(cfg, "planner") == {} and mcp.servers(cfg, "judge") == {}
-    spec = mcp.servers(cfg, "implementer")["pencil"]
+    spec = mcp.servers(cfg, "designer")["pencil"]
     assert spec["args"] == ["--app", "desktop", "--agent", "claudeCodeCLI"] and spec["note"]   # the rest stays as shipped
+    assert spec["open"] == ["open", "-g", "-a", "Pen"]
     assert mcp.access(spec, "write") == "write" and mcp.access(spec, "read") == "read"
-    assert mcp.access(load_config()["mcp"]["pencil"], "write") == "read"                      # shipped read-only
+    assert mcp.access(deep_merge(spec, {"tools": "read"}), "write") == "read"                 # a project may narrow it
     assert problems(deep_merge(load_config(), {"mcp": {"x": {"enabled": True}}}))            # no command
     assert problems(deep_merge(load_config(), {"mcp": {"x": {"command": "x", "tools": "all"}}}))
     assert problems(deep_merge(load_config(), {"mcp": {"bad name": {"command": "x"}}}))
