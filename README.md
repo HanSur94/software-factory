@@ -70,8 +70,10 @@ On the board choose "+ Projekt verbinden" (connect project, see [Connecting a pr
 | Intake | Haiku 5.5 | the issue | `ticket.json` with a fixed mandate, or a question in the issue |
 | Planner | Fable 5.2 | ticket, repo | `plan.md`: tasks with acceptance criteria |
 | Plan check | Opus 5.5 | ticket, plan | `plan-review.json` |
+| Designer (optional) | Opus 5.5 | ticket, plan, repo, Pencil | `design/<ticket>/`: spec, pictures, `.pen` file; waits for `/approve` in gate mode |
 | Implementer | Sonnet 5.5 | one task | code and tests; independent tasks at the same time, each in its own folder |
 | Checks | the project's commands | the branch | the result; on failure Haiku 5.5 sums up the logs |
+| Design check (optional) | Sonnet 5.5 | pictures of design and build | `design-check.json` |
 | Reviewer | Opus 5.5 | diff, ticket, plan | `review.md` |
 | Judge | Opus 5.5 | the built state, the scenario repo | `verdict.json`: score and failure, never the scenario text |
 | Delivery | script | the verdict | the pull request with the reviewer's findings as a review on it and, in dark mode, the merge; or the next round |
@@ -181,12 +183,13 @@ mcp:
     enabled: false                 # a project switches it on: settings page or overrides in its profile
     command: /Applications/Pen.app/Contents/Resources/app.asar.unpacked/out/mcp-server-darwin-arm64
     args: ["--app", "desktop", "--agent", "claudeCodeCLI"]
-    tools: read                    # read: only tools that change nothing; write: all, for roles that may write
+    tools: write                   # read: only tools that change nothing; write: all, for roles that may write
+    open: ["open", "-g", "-a", "Pen"]   # opens the ticket's document in the app before the run
 roles:
-  implementer:
-    mcp: [pencil, open_design]
-  reviewer:
+  designer:
     mcp: [pencil]
+  implementer:
+    mcp: [open_design]
 ```
 
 - **Only the role's servers:** a run gets a configuration file with the servers its role names and that are switched on. Other roles do not see them, and servers configured on the machine stay out.
@@ -194,7 +197,7 @@ roles:
 - **A server that fails is left out:** before a run the server is started for a moment and asked for its tools. If the program is missing on the runner, does not start or does not answer, the run goes on without it. The agent event and the board say which servers a run had, which were left out and why, and which tools it called.
 - **What the server is for** goes into the prompt of the roles that have it (`note`).
 
-Two servers are prepared and switched off: Pencil (`.pen` design files) and Open Design. Pencil's server belongs to the desktop app, so it works on a runner where that app is installed (your own Mac), not on a GitHub runner. Open Design's server (`od mcp`) needs its daemon running; on macOS `od` is often `/usr/bin/od`, so enter the full path the app shows. Design files the runner should read belong in the project's repository (for example `design/*.pen`), and the ticket names the file.
+Two servers are prepared and switched off: Pencil (`.pen` design files) and Open Design. Pencil's server belongs to the desktop app, so it works on a runner where that app is installed and signed in (your own Mac), not on a GitHub runner. Only the designer has it: reading a design's content takes Pencil's `execute` tool, which also writes, so the implementer and the reviewer get the designer's exported files instead. Open Design's server (`od mcp`) needs its daemon running; on macOS `od` is often `/usr/bin/od`, so enter the full path the app shows. Design files the runner should read belong in the project's repository (for example `design/*.pen`), and the ticket names the file.
 
 ### Harnesses
 
@@ -243,6 +246,18 @@ A skill pack is a git repository pinned to a commit (`plugins.<name>.repo`, `ref
 Two packs are for tickets that change an interface: `ui-ux-pro-max` (styles, palettes, font pairings, UX and accessibility rules, with a local search script) and `frontend-design` (design of new views). The implementer reads them only when a task changes what a user sees, and follows the project's own look first. The reviewer reads the rules of `ui-ux-pro-max` only when the diff changes the interface: a broken acceptance criterion or basic accessibility (contrast, keyboard, focus, reduced motion) is blocking, taste is minor. Both packs can be switched off per project on the settings page.
 
 An interface change needs pictures. The implementer gets a screenshot helper (`factory/shot.py`, needs Playwright or a Chrome on the runner). When a round changes interface files and no picture came, the photographer station starts the app once per ticket and takes them (`evidence.ask_when_missing`). If none comes then either, the board and the pull request say so. A project helps with two lines in its profile: `evidence.ui_paths` (globs of the files users see; without it the kind of file and folders like `web/` or `components/` decide) and `evidence.view` (the command that starts the app and the address to open).
+
+### Designer and design check
+
+A ticket whose plan has a task users see can get a design before it is built (`pipeline.modes.design`, off by default; issues #81 to #83). The planner marks such tasks `ui: true`; a plan without the field is read by the tasks' files.
+
+- **Designer** (Opus 5.5): between the plan check and the implementation. It works in Pencil (pen.dev) and writes only in `design/<ticket>/` of the repository: `spec.md` (screens, states, tokens, visual acceptance criteria per task), a PNG per screen, `screens.html` (Pencil's HTML export) and the `.pen` file. Its look comes from the project's `DESIGN.md`; a project without one gets one adapted from the reference pack [awesome-design-md](https://github.com/VoltAgent/awesome-design-md) (DESIGN.md files of known products, a folder to read, nothing to load), and it is committed as `design/DESIGN.md` for later tickets. The designer also has `ui-ux-pro-max`. Whatever it changes outside its folder is undone.
+- **Gate:** `gate` posts the design on the issue and waits for `/approve`; any other answer goes back to the designer, up to `pipeline.max_design_rounds`. `advisory` posts it and builds at once. With `questions: assume` nothing waits.
+- **Implementer:** needs no Pencil. Its prompt points at `spec.md` and the pictures of its task, and it names its screenshots after them (`after-<screen>.png`).
+- **Design check** (Sonnet 5.5, `pipeline.modes.design_check`): after green checks, before the review, it compares the pictures of the build with the design's. In `gate` blocking differences go back to the implementer like review findings; the pull request shows design and build side by side with the findings.
+- **Without Pencil** (a GitHub runner, an app that is not signed in) the designer writes `spec.md` only, and the check is skipped for lack of pictures. A designer that fails never stops the ticket. Design files do not count toward `max_changed_lines`.
+
+Pencil needs its desktop app, signed in, on the runner (a Mac of your own): `mcp.pencil.open` opens the ticket's document in it before the designer starts. On the Mac mini the app starts at login (a LaunchAgent with `open -g -a Pen`). A profile can name its own `design.dir`, `design.file` (a `.pen` file to keep working in), `design.system` and `design.reference` (a folder name of the pack).
 
 ## Dark mode
 

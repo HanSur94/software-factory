@@ -43,7 +43,8 @@ roles:
     prompt: stations/implementer.md
     rework_prompt: stations/rework.md
     tools: write
-    mcp: [pencil, open_design]       # MCP-Server (Abschnitt mcp unten); wirkt nur, wenn ein Projekt sie einschaltet
+    mcp: [open_design]               # MCP-Server (Abschnitt mcp unten); wirkt nur, wenn ein Projekt sie einschaltet.
+                                     # Pencil hat nur der Designer: der Implementierer baut nach den Bildern und spec.md.
     budget_usd: 4.00
     timeout_minutes: 60
     skills:
@@ -73,7 +74,6 @@ roles:
     effort: high
     prompt: stations/reviewer.md
     tools: read
-    mcp: [pencil]                    # eine Rolle, die nur liest, bekommt nur die lesenden Werkzeuge
     budget_usd: 2.50
     timeout_minutes: 30
     skills: [code-review, "ui-ux-pro-max:ui-ux-pro-max"]
@@ -123,6 +123,26 @@ roles:
     tools: run                       # startet die App und den Screenshot-Helfer, ändert nichts im Repo
     budget_usd: 1.00
     timeout_minutes: 15
+  designer:                        # entwirft die Oberflächen-Tasks eines Tickets vor dem Bau (pipeline.modes.design, factory/design.py)
+    model: claude-opus-5-5
+    effort: high
+    prompt: stations/designer.md
+    tools: write                     # schreibt nur in den Design-Ordner des Tickets; alles andere nimmt die Factory zurück
+    mcp: [pencil]                    # mit Schreibzugriff (mcp.pencil.tools: write); ohne Pencil nur spec.md
+    references: [awesome-design-md]  # Design-Systeme bekannter Produkte als Ordner zum Lesen (plugins unten)
+    budget_usd: 3.00
+    timeout_minutes: 30
+    skills: ["ui-ux-pro-max:ui-ux-pro-max"]
+  design_check:                    # vergleicht die gebaute Oberfläche mit dem Design (pipeline.modes.design_check)
+    model: claude-sonnet-5-5
+    effort: medium
+    prompt: stations/design-check.md
+    tools: read
+    budget_usd: 1.00
+    timeout_minutes: 15
+    skills: ["ui-ux-pro-max:ui-ux-pro-max"]
+    skill_when:
+      ui-ux-pro-max:ui-ux-pro-max: "read the skill's references/quick-reference.md (you cannot run its search script) and use its accessibility and interaction rules (contrast, focus, touch targets) for what the design leaves open"
   backlog:                         # schlägt neue Tickets vor, wenn die Factory nichts zu tun hat
     model: claude-sonnet-5-5         # gedrosselt: Vorschläge prüft ohnehin ein Mensch (mode: manual)
     effort: medium
@@ -147,7 +167,12 @@ pipeline:
   # advisory = läuft und berichtet, blockiert aber nicht
   # gate     = blockiert und schickt zurück
   # off      = Station wird übersprungen
-  modes: { plan_check: advisory, review: advisory, judge: advisory }
+  modes: { plan_check: advisory, review: advisory, judge: advisory, design: "off", design_check: "off" }
+  # design:       der Designer entwirft Oberflächen-Tasks vor dem Bau. advisory: Design kommt ins Issue, das Ticket läuft
+  #               weiter. gate: das Ticket wartet auf /approve (bei questions: assume nicht). Anderes geht als Wunsch an ihn.
+  # design_check: nach grünen Checks vergleicht ein Agent Bilder des Baus mit dem Design. gate: Abweichungen gehen
+  #               als Nacharbeit zurück, wie beim Review.
+  max_design_rounds: 2             # Design-Runden im gate-Modus; nach der letzten läuft das Ticket ohne zu warten weiter
   promote_after: { agreement: 0.9, tickets: 20 }   # Beispielwerte, noch offen
   human_plan_approval_above: { tasks: 5 }
   # Was bei Unklarheiten passiert:
@@ -420,12 +445,14 @@ agent:
 # die sie unter roles.<rolle>.mcp nennt. Vor jedem Lauf wird der Server kurz gestartet und nach seinen Werkzeugen
 # gefragt. Fehlt das Programm oder antwortet es nicht, läuft das Ticket ohne ihn; Board und Ereignis sagen es.
 mcp:
-  pencil:                          # .pen-Design-Dateien (pen.dev); braucht die Desktop-App auf dem Runner
+  pencil:                          # .pen-Design-Dateien (pen.dev); braucht die Desktop-App, angemeldet, auf dem Runner (#81)
     enabled: false
     command: /Applications/Pen.app/Contents/Resources/app.asar.unpacked/out/mcp-server-darwin-arm64
     args: ["--app", "desktop", "--agent", "claudeCodeCLI"]
-    tools: read                      # read: nur Werkzeuge, die nichts ändern. write: alle, für Rollen, die schreiben dürfen
-    note: "The ticket or the plan may name a .pen design file in the repository. Read it with these tools (never with Read or grep: the files are encrypted) and build to it. Do not change the design unless the ticket asks for it."
+    tools: write                     # read: nur Werkzeuge, die nichts ändern. write: alle, für Rollen, die schreiben dürfen.
+                                     # Den Inhalt eines Designs liest nur execute, und das ändert auch: lesen allein reicht nicht.
+    open: ["open", "-g", "-a", "Pen"]   # öffnet die Design-Datei des Tickets in der App, bevor der Designer startet
+    note: "pen.dev, the design app. Its own skill (read_skill) explains the .pen format and the execute tool: read SKILL.md, execute.md and pen-schema.md before your first execute. The document of this ticket is already open in the app; get_app_state lists it."
   open_design:                     # Open Design (nexu-io/open-design); braucht den laufenden OD-Daemon
     enabled: false
     command: od                      # auf macOS ist `od` oft /usr/bin/od: dann den vollen Pfad aus der App eintragen
@@ -454,6 +481,13 @@ plugins:
     ref: 5f07a0a7df167885abcea9e612a338d33dc6992f
     path: plugins/frontend-design    # das Plugin liegt in einem Ordner des Repos
     enabled: true
+  awesome-design-md:               # Design-Systeme bekannter Produkte als DESIGN.md (MIT); liest der Designer, kein Plugin
+    repo: VoltAgent/awesome-design-md
+    ref: 7bbe41f49bf73c902d5825b4374976c3be3f3f62
+    path: design-md
+    kind: reference
+    enabled: true
+    note: "One folder per product (linear.app, stripe, vercel, ...), each with a DESIGN.md: YAML tokens for colours, type, radii and spacing, then prose on how the system is used. About 24 KB each: read the description lines first, then at most three whole files."
   egm:
     repo: google/elephant-goldfish-model
     ref: 72d06f52a2482885d9a64bd24b291c6e8628942c

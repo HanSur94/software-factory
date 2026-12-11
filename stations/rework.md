@@ -14,6 +14,7 @@ The change on this branch was sent back by: **{{source}}**. Fix what is describe
 
 {{source_hint}}
 
+{{design_block}}
 ## Method
 
 - For each finding, first see the problem yourself: run the failing check, or reproduce the behaviour. Then find the cause and fix the cause.

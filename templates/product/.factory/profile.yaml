@@ -26,6 +26,13 @@ judge:
   pattern: "scenarios/**/*.md"
   notes: "So startet man das Programm: ..."
 
+# Entwürfe vor dem Bau (pipeline.modes.design): wohin der Designer schreibt und woher das Aussehen kommt.
+# design:
+#   dir: design                    # je Ticket ein Ordner darunter
+#   file: design/app.pen           # eine eigene .pen-Datei, in der jedes Ticket weiterarbeitet
+#   system: DESIGN.md              # das Design-System des Projekts
+#   reference: linear.app          # ohne eigenes: ein Ordner aus awesome-design-md als Vorlage
+
 # Einzelne Werte aus factory.yaml für dieses Projekt überschreiben.
 # overrides:
 #   pipeline: { modes: { review: gate } }

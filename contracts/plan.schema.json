@@ -72,6 +72,10 @@
             "type": "integer",
             "minimum": 0,
             "description": "The planner's estimate of the lines this task changes, tests included, generated files left out."
+          },
+          "ui": {
+            "type": "boolean",
+            "description": "The task changes what a user sees or touches (a page, panel, component, layout, styles, on-screen text). The designer station designs these tasks before they are built (pipeline.modes.design)."
           }
         }
       }

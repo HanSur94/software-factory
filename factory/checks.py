@@ -211,7 +211,9 @@ def protect_paths(ctx: Ctx, cwd: Path, restore: bool = False) -> list[str]:
 
 def size_limit(ctx: Ctx, cwd: Path) -> None:
     limit = (ctx.cfg["verify"].get("limits") or {}).get("max_changed_lines")
-    lines = gitops.changed_lines(cwd, ctx.status["base_sha"])
+    from . import design   # a design is pictures, a .pen file and an HTML export: no lines of the change
+    own = str(design.conf(ctx).get("file") or "")
+    lines = gitops.changed_lines(cwd, ctx.status["base_sha"], exclude=(design.root(ctx), *([own] if own else [])))
     ctx.status["changed_lines"] = lines
     if limit and lines > limit:
         ctx.emit("guard", "guard", outcome="over_limit", detail=f"{lines} changed lines, limit {limit}")

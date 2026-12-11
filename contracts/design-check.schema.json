@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "design-check/1",
+  "description": "Written by the design check: does the built interface match the ticket's design?",
+  "type": "object",
+  "required": ["schema", "verdict", "blocking", "minor"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "design-check/1" },
+    "verdict": { "enum": ["pass", "changes"] },
+    "blocking": { "$ref": "#/$defs/findings" },
+    "minor": { "$ref": "#/$defs/findings" },
+    "pairs": {
+      "type": "array",
+      "description": "Design and build pictures that show the same screen, by their file names in the evidence folder.",
+      "items": {
+        "type": "object",
+        "required": ["screen", "design", "build"],
+        "additionalProperties": false,
+        "properties": {
+          "screen": { "type": "string", "minLength": 1 },
+          "design": { "type": "string", "minLength": 1 },
+          "build": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["screen", "text"],
+        "additionalProperties": false,
+        "properties": {
+          "screen": { "type": "string", "minLength": 1, "description": "The screen or state of spec.md the finding is about." },
+          "text": { "type": "string", "minLength": 1, "description": "What the design shows and what the build shows instead." }
+        }
+      }
+    }
+  }
+}

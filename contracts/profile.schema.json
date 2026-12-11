@@ -141,6 +141,29 @@
           "minLength": 1
         }
       }
+    },
+    "design": {
+      "description": "Where the designer works (pipeline.modes.design). dir: the folder for designs in the repository (default design; each ticket gets <dir>/<ticket>/). file: the project's own .pen file the designer works in, instead of a new one per ticket. system: the project's DESIGN.md (default DESIGN.md in the root, when it exists). reference: a design system from the reference pack (e.g. linear.app) when the project has none.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9_./-]+$"
+        },
+        "file": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9_./ -]+\\.pen$"
+        },
+        "system": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9_./ -]+$"
+        },
+        "reference": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        }
+      }
     }
   }
 }

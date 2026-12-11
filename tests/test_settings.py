@@ -23,7 +23,8 @@ def test_save_writes_only_what_differs_and_load_applies_it(overlay):
     assert result["ok"]
     assert yaml.safe_load(overlay.read_text()) == {"pipeline": {"modes": {"review": "gate"}}, "delivery": {"auto_merge": True}}
     cfg = config.load_config()
-    assert cfg["pipeline"]["modes"] == {"plan_check": "advisory", "review": "gate", "judge": "advisory"}
+    assert cfg["pipeline"]["modes"] == {"plan_check": "advisory", "review": "gate", "judge": "advisory",
+                                        "design": "off", "design_check": "off"}
     assert cfg["delivery"]["auto_merge"] is True
 
     # back to the default: the setting disappears from the file again

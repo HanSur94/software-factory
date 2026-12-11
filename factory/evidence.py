@@ -138,7 +138,8 @@ def note(ctx: Ctx, role: str) -> str:
 
 def describe(item: dict) -> str:
     source = {"agent": "saved by the implementer", "repo": f"changed in the repository ({item.get('path', '')})",
-              "capture": "from the capture command"}.get(item.get("source"), "")
+              "capture": "from the capture command",
+              "design": "the designer's design, what it should look like, not the build"}.get(item.get("source"), "")
     side = {"before": "before the change", "after": "after the change"}.get(item.get("side") or "", "")
     return ", ".join(x for x in (item.get("title"), side, source) if x)
 
@@ -216,13 +217,17 @@ def candidates(ctx: Ctx, wt: Path, captured: dict | None = None) -> list[dict]:
             changed = gitops.changed_files(wt, base)
         except gitops.GitError:
             changed = []
+        from . import design
         for rel in changed:
             p = wt / rel
             if p.suffix.lower() in IMAGES and p.is_file():
+                if design.is_design_path(ctx, rel):   # the designer's picture of a screen: what it should look like
+                    found.append({"path": p, "source": "design", "side": None, "key": p.stem, "title": p.stem, "rel": rel})
+                    continue
                 side, key = _pair(p.stem)
                 found.append({"path": p, "source": "repo", "side": side, "key": key, "title": key, "rel": rel})
     # Within each source a pair stays together, before first; the sources keep their order.
-    rank = {"capture": 0, "agent": 1, "repo": 2}
+    rank = {"capture": 0, "agent": 1, "design": 2, "repo": 3}
     side = {"before": 0, "after": 1, None: 2}
     return sorted(found, key=lambda f: (rank[f["source"]], f["key"].lower(), side[f["side"]]))
 
@@ -286,22 +291,28 @@ def ui_files(ctx: Ctx, wt: Path) -> list[str]:
     except gitops.GitError:
         return []
     patterns = list((ctx.profile.get("evidence") or {}).get("ui_paths") or [])
-    return [f for f in changed if is_ui(f, patterns)]
+    from . import design   # the designer's files (an HTML export, a .pen file) are no change to the interface
+    return [f for f in changed if is_ui(f, patterns) and not design.is_design_path(ctx, f)]
 
 
-def mark_missing(ctx: Ctx, files: list[str], why: str = "") -> dict:
-    """Record that this round changed the interface and has no picture of it."""
+def mark_missing(ctx: Ctx, files: list[str], why: str = "", keep: list[dict] | None = None) -> dict:
+    """Record that this round changed the interface and has no picture of it. `keep`: the designer's pictures."""
     record = {"round": ctx.status.get("round", 1), "rework_round": ctx.status.get("rework_rounds", 0),
-              "ts": events.now(), "items": [], "skipped": 0, "missing": files[:20], "why": why.strip()[:400]}
+              "ts": events.now(), "items": list(keep or []), "skipped": 0, "missing": files[:20], "why": why.strip()[:400]}
     (ctx.run_dir / "evidence.json").write_text(json.dumps(record, ensure_ascii=False, indent=1) + "\n")
     ctx.emit("evidence", "missing", outcome="warn", detail=f"{len(files)} Oberflächen-Dateien ohne Bild")
     return record
 
 
+def _of_the_build(record: dict | None) -> bool:
+    """Whether the round has a picture of what was built: the designer's pictures show what it should look like."""
+    return any(i.get("source") != "design" for i in (record or {}).get("items") or [])
+
+
 def ensure(ctx: Ctx, wt: Path, record: dict, photograph) -> dict:
     """After gather(): if this round changed the interface and brought no picture, ask the photographer once per
     ticket (photograph(files) -> why it could not, or ""), collect again, and record what is still missing."""
-    if not enabled(ctx) or (record or {}).get("items"):
+    if not enabled(ctx) or _of_the_build(record):
         return record
     files = ui_files(ctx, wt)
     if not files:
@@ -319,10 +330,11 @@ def ensure(ctx: Ctx, wt: Path, record: dict, photograph) -> dict:
         except Exception as exc:
             ctx.note(f"Bild-Belege nicht gesammelt: {exc}"[:300])
             record = {}
-        if record.get("items"):
+        if _of_the_build(record):
             return record
+    designed = [i for i in (record or {}).get("items") or [] if i.get("source") == "design"]
     try:
-        return mark_missing(ctx, files, why)
+        return mark_missing(ctx, files, why, keep=designed)
     except OSError:
         return record
 
@@ -426,22 +438,21 @@ def pr_section(ctx: Ctx) -> list[str]:
     """Markdown for the pull request: before/after pairs side by side, then the rest."""
     record = manifest(ctx.run_dir)
     items = record.get("items") or []
-    repo = getattr(ctx.host, "repo", None)
-    if not items and record.get("missing"):
+    warning = []
+    if not _of_the_build(record) and record.get("missing"):   # the designer's pictures alone show nothing built
         files = ", ".join(f"`{f}`" for f in record["missing"][:6]) + (" …" if len(record["missing"]) > 6 else "")
-        return ["", ctx.t("gh.evidence.none", files=files)
-                + (ctx.t("gh.evidence.why", why=record["why"]) if record.get("why") else "") + ctx.t("gh.evidence.look"), ""]
+        warning = ["", ctx.t("gh.evidence.none", files=files)
+                   + (ctx.t("gh.evidence.why", why=record["why"]) if record.get("why") else "") + ctx.t("gh.evidence.look"), ""]
     if not items:
-        return []
-    branch = ctx.cfg["storage"]["branch"]
-
-    def img(i: dict) -> str:
-        if not repo:
-            return f"`{i['file']}`"
-        url = f"https://github.com/{repo}/blob/{branch}/tickets/{ctx.ticket}/evidence/{i['file']}?raw=true"
-        return f'<img src="{url}" alt="{i["title"]}" width="420">'
-
-    lines, done = ["", ctx.t("gh.evidence.title", n=len(items)), ""], set()
+        return warning
+    img = image(ctx)
+    if (getattr(ctx, "status", None) or {}).get("design"):
+        from . import design   # pairs of design and build stand side by side in the design's own section
+        shown = {x["file"] for _, d, b in design.pairs(ctx) for x in (d, b)}
+        items = [i for i in items if i["file"] not in shown]
+    if not items:
+        return warning
+    lines, done = warning + ["", ctx.t("gh.evidence.title", n=len(items)), ""], set()
     pairs = [i for i in items if i.get("pair")]
     for i in pairs:
         if i["pair"] in done:
@@ -457,10 +468,23 @@ def pr_section(ctx: Ctx) -> list[str]:
     return lines
 
 
+def image(ctx: Ctx):
+    """How the pull request shows one picture of the evidence folder: an image from the state branch."""
+    repo = getattr(ctx.host, "repo", None)
+    branch = ctx.cfg["storage"]["branch"]
+
+    def img(i: dict) -> str:
+        if not repo:
+            return f"`{i['file']}`"
+        url = f"https://github.com/{repo}/blob/{branch}/tickets/{ctx.ticket}/evidence/{i['file']}?raw=true"
+        return f'<img src="{url}" alt="{i["title"]}" width="420">'
+    return img
+
+
 def caption(item: dict, lang: str) -> str:
     """One picture's line: its title, whether it is the state before or after, and where it comes from."""
     source = (i18n.t(lang, "gh.evidence.source." + item["source"], path=item.get("path", ""))
-              if item.get("source") in ("agent", "repo", "capture") else "")
+              if item.get("source") in ("agent", "repo", "capture", "design") else "")
     side = i18n.t(lang, "gh.evidence.side." + item["side"]) if item.get("side") in ("before", "after") else ""
     sep = i18n.t(lang, "gh.evidence.sep")
     return f"*{item['title']}*" + (f"{sep}{side}" if side else "") + (f"{sep}{source}" if source else "")

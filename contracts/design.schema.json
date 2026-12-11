@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "design/1",
+  "description": "YAML front matter of design.md in the run folder, written by the designer. The design itself (spec.md, the exported pictures, the .pen file) lies in the ticket's design folder of the repository.",
+  "type": "object",
+  "required": ["schema", "summary", "screens", "tasks"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "design/1" },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Two or three sentences for the owner: what the design shows and the main choices."
+    },
+    "pencil": {
+      "type": "boolean",
+      "description": "Whether the design was made in Pencil. false: only spec.md, no pictures."
+    },
+    "design_system": {
+      "type": ["string", "null"],
+      "description": "The DESIGN.md the design follows, as a path in the repository; null when there is none."
+    },
+    "reference": {
+      "type": ["string", "null"],
+      "description": "The reference design system the look comes from (a folder of the reference pack, e.g. linear.app), when the project had no DESIGN.md of its own."
+    },
+    "screens": {
+      "type": "array",
+      "description": "Every exported screen or state, in the order a reader should see them.",
+      "items": {
+        "type": "object",
+        "required": ["name", "node"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "description": "What the picture shows, e.g. 'Settings panel, empty'." },
+          "node": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$", "description": "The id of the exported top-level frame; Export wrote <node>.png." },
+          "tasks": { "type": "array", "items": { "type": "string", "pattern": "^T[0-9]+$" } }
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "description": "For each interface task of the plan, the heading of its section in spec.md.",
+      "items": {
+        "type": "object",
+        "required": ["id", "section"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^T[0-9]+$" },
+          "section": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

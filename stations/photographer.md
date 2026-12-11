@@ -9,6 +9,7 @@ The change in the current directory alters what users see, and nobody has pictur
 {{files}}
 - How to see the project running, as its profile says: {{view_hint}}
 
+{{design_hint}}
 ## Method
 
 1. Read the ticket and the diff of the files above. Decide which views show the change: a page, a panel, a dialog, a state of a component. Two to five pictures are enough; one per view the ticket is about.

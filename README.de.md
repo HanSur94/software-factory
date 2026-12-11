@@ -70,8 +70,10 @@ Im Board „+ Projekt verbinden“ wählen (siehe [Ein Projekt anbinden](#ein-pr
 | Eingang | Haiku 5.5 | Issue | `ticket.json` mit festem Auftrag, oder eine Rückfrage im Issue |
 | Planer | Fable 5.2 | Ticket, Repo | `plan.md`: Tasks mit Abnahmekriterien |
 | Plan-Prüfung | Opus 5.5 | Ticket, Plan | `plan-review.json` |
+| Designer (wahlweise) | Opus 5.5 | Ticket, Plan, Repo, Pencil | `design/<Ticket>/`: Beschreibung, Bilder, `.pen`-Datei; wartet in `gate` auf `/approve` |
 | Implementierer | Sonnet 5.5 | einen Task | Code und Tests; unabhängige Tasks gleichzeitig, jeder im eigenen Ordner |
 | Checks | Kommandos des Projekts | den Branch | Ergebnis; bei Fehlern fasst Haiku 5.5 die Logs zusammen |
+| Design-Abgleich (wahlweise) | Sonnet 5.5 | Bilder von Entwurf und Bau | `design-check.json` |
 | Reviewer | Opus 5.5 | Diff, Ticket, Plan | `review.md` |
 | Richter | Opus 5.5 | gebauten Stand, Szenarien-Repo | `verdict.json`: Wert und Fehlerbild, nie der Szenario-Text |
 | Auslieferung | Skript | Verdict | Pull Request und im Dark-Modus der Merge, oder die nächste Runde |
@@ -181,12 +183,13 @@ mcp:
     enabled: false                 # ein Projekt schaltet ihn ein: Einstellungsseite oder overrides im Profil
     command: /Applications/Pen.app/Contents/Resources/app.asar.unpacked/out/mcp-server-darwin-arm64
     args: ["--app", "desktop", "--agent", "claudeCodeCLI"]
-    tools: read                    # read: nur Werkzeuge, die nichts ändern; write: alle, für Rollen, die schreiben dürfen
+    tools: write                   # read: nur Werkzeuge, die nichts ändern; write: alle, für Rollen, die schreiben dürfen
+    open: ["open", "-g", "-a", "Pen"]   # öffnet das Dokument des Tickets vor dem Lauf in der App
 roles:
-  implementer:
-    mcp: [pencil, open_design]
-  reviewer:
+  designer:
     mcp: [pencil]
+  implementer:
+    mcp: [open_design]
 ```
 
 - **Nur die Server der Rolle:** Ein Lauf bekommt eine Konfigurationsdatei mit den Servern, die seine Rolle nennt und die eingeschaltet sind. Andere Rollen sehen sie nicht, und Server, die auf dem Rechner eingerichtet sind, bleiben draußen.
@@ -194,7 +197,7 @@ roles:
 - **Ein Server, der ausfällt, bleibt weg:** Vor einem Lauf wird der Server kurz gestartet und nach seinen Werkzeugen gefragt. Fehlt das Programm auf dem Runner, startet es nicht oder antwortet es nicht, läuft der Lauf ohne ihn. Agent-Ereignis und Board sagen, welche Server ein Lauf hatte, welche wegblieben und warum, und welche Werkzeuge er aufgerufen hat.
 - **Wofür der Server da ist,** steht im Prompt der Rollen, die ihn haben (`note`).
 
-Zwei Server sind vorbereitet und ausgeschaltet: Pencil (`.pen`-Design-Dateien) und Open Design. Der Server von Pencil gehört zur Desktop-App: Er läuft auf einem Runner, auf dem die App installiert ist (dein eigener Mac), nicht auf einem GitHub-Runner. Der Server von Open Design (`od mcp`) braucht dessen laufenden Daemon; auf macOS ist `od` oft `/usr/bin/od`, trag dann den vollen Pfad ein, den die App zeigt. Design-Dateien, die der Runner lesen soll, gehören ins Repository des Projekts (zum Beispiel `design/*.pen`), und das Ticket nennt die Datei.
+Zwei Server sind vorbereitet und ausgeschaltet: Pencil (`.pen`-Design-Dateien) und Open Design. Der Server von Pencil gehört zur Desktop-App: Er läuft auf einem Runner, auf dem die App installiert und angemeldet ist (dein eigener Mac), nicht auf einem GitHub-Runner. Nur der Designer hat ihn: Den Inhalt eines Entwurfs liest man mit dem Werkzeug `execute` von Pencil, das auch schreibt; Implementierer und Review bekommen deshalb die exportierten Dateien des Designers. Der Server von Open Design (`od mcp`) braucht dessen laufenden Daemon; auf macOS ist `od` oft `/usr/bin/od`, trag dann den vollen Pfad ein, den die App zeigt. Design-Dateien, die der Runner lesen soll, gehören ins Repository des Projekts (zum Beispiel `design/*.pen`), und das Ticket nennt die Datei.
 
 ### Harnesses
 
@@ -243,6 +246,18 @@ Ein Skill-Paket ist ein Git-Repository, festgelegt auf einen Commit (`plugins.<n
 Zwei Pakete sind für Tickets, die eine Oberfläche ändern: `ui-ux-pro-max` (Stile, Paletten, Schriftpaare, Regeln für UX und Barrierefreiheit, mit lokalem Suchskript) und `frontend-design` (Gestaltung neuer Ansichten). Der Implementierer liest sie nur, wenn eine Aufgabe ändert, was ein Nutzer sieht, und hält sich zuerst an das Aussehen des Projekts. Das Review liest die Regeln von `ui-ux-pro-max` nur, wenn der Diff die Oberfläche ändert: Ein verletztes Akzeptanzkriterium oder grundlegende Barrierefreiheit (Kontrast, Tastatur, Fokus, reduzierte Bewegung) blockiert, Geschmack ist ein kleiner Befund. Beide Pakete lassen sich auf der Einstellungsseite je Projekt ausschalten.
 
 Eine Änderung an der Oberfläche braucht Bilder. Der Implementierer bekommt einen Screenshot-Helfer (`factory/shot.py`, braucht Playwright oder ein Chrome auf dem Runner). Ändert eine Runde Dateien der Oberfläche und kam kein Bild, startet die Station Fotograf einmal je Ticket die App und macht welche (`evidence.ask_when_missing`). Kommt auch dann keins, sagen es Board und Pull Request. Ein Projekt hilft mit zwei Zeilen im Profil: `evidence.ui_paths` (Globs der Dateien, die Nutzer sehen; ohne sie entscheiden Dateiart und Ordner wie `web/` oder `components/`) und `evidence.view` (der Befehl, der die App startet, und die Adresse zum Öffnen).
+
+### Designer und Design-Abgleich
+
+Ein Ticket, dessen Plan eine Task hat, die Nutzer sehen, kann vor dem Bau einen Entwurf bekommen (`pipeline.modes.design`, ab Werk aus; Issues #81 bis #83). Der Planer markiert solche Tasks mit `ui: true`; ein Plan ohne das Feld wird an den Dateien der Tasks gelesen.
+
+- **Designer** (Opus 5.5): zwischen Plan-Prüfung und Umsetzung. Er arbeitet in Pencil (pen.dev) und schreibt nur in `design/<Ticket>/` des Repositorys: `spec.md` (Bildschirme, Zustände, Tokens, sichtbare Abnahmekriterien je Task), ein PNG je Bildschirm, `screens.html` (der HTML-Export von Pencil) und die `.pen`-Datei. Sein Aussehen kommt aus dem `DESIGN.md` des Projekts; ein Projekt ohne bekommt eines, angepasst aus dem Referenz-Paket [awesome-design-md](https://github.com/VoltAgent/awesome-design-md) (DESIGN.md-Dateien bekannter Produkte, ein Ordner zum Lesen, nichts zum Laden), und es landet als `design/DESIGN.md` für spätere Tickets. Der Designer hat auch `ui-ux-pro-max`. Was er außerhalb seines Ordners ändert, wird zurückgenommen.
+- **Freigabe:** `gate` zeigt den Entwurf im Issue und wartet auf `/approve`; jede andere Antwort geht zurück an den Designer, bis `pipeline.max_design_rounds`. `advisory` zeigt ihn und baut sofort. Mit `questions: assume` wartet nichts.
+- **Implementierer:** braucht kein Pencil. Sein Prompt verweist auf `spec.md` und die Bilder seiner Task, und er benennt seine Screenshots danach (`after-<Bildschirm>.png`).
+- **Design-Abgleich** (Sonnet 5.5, `pipeline.modes.design_check`): nach grünen Checks, vor dem Review vergleicht er die Bilder des Baus mit denen des Entwurfs. In `gate` gehen blockierende Abweichungen wie Review-Befunde zurück an den Implementierer; der Pull Request zeigt Entwurf und Bau nebeneinander mit den Befunden.
+- **Ohne Pencil** (ein GitHub-Runner, eine nicht angemeldete App) schreibt der Designer nur `spec.md`, und der Abgleich fällt mangels Bildern aus. Ein Designer, der scheitert, hält das Ticket nie an. Design-Dateien zählen nicht zu `max_changed_lines`.
+
+Pencil braucht seine Desktop-App, angemeldet, auf dem Runner (ein eigener Mac): `mcp.pencil.open` öffnet das Dokument des Tickets darin, bevor der Designer startet. Auf dem Mac mini startet die App beim Anmelden (ein LaunchAgent mit `open -g -a Pen`). Ein Profil kann eigene Werte nennen: `design.dir`, `design.file` (eine `.pen`-Datei, in der weitergearbeitet wird), `design.system` und `design.reference` (ein Ordnername des Pakets).
 
 ## Dark-Modus
 

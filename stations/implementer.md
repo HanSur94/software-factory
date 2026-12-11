@@ -16,6 +16,7 @@ Acceptance criteria:
 Files the planner expects you to touch (a hint, not a limit):
 {{task_files}}
 
+{{design_block}}
 ## Method
 
 - Test first. For each acceptance criterion write a test, watch it fail for the right reason, then make it pass. A test that was never red proves nothing.

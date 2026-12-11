@@ -36,6 +36,7 @@ COLUMNS = [
 ]
 PHASES = {
     "intake": ("queue", "Eingang"), "plan": ("plan", "Planer"), "plan_check": ("plan", "Plan-Prüfung"),
+    "design": ("plan", "Designer"),
     "implement": ("build", "Implementierer"), "rework_judge": ("build", "Nacharbeit nach dem Richter"),
     "rework_ci": ("build", "Nacharbeit nach der CI"),
     "rework_human": ("build", "Nacharbeit nach deinem Review"),
@@ -47,7 +48,7 @@ PHASES = {
     "rejected": ("done", "abgelehnt"), "split": ("done", "aufgeteilt in Teil-Tickets"),
 }
 WAITING = {"intake_questions": "Rückfrage zum Issue", "plan_questions": "Rückfrage des Planers",
-           "plan_approval": "Plan wartet auf /approve"}
+           "plan_approval": "Plan wartet auf /approve", "design_approval": "Design wartet auf /approve"}
 
 QUERY = """
 query($owner: String!, $name: String!, $tree: String!, $sweeps: String!, $backlog: String!, $prs: String!) {
@@ -82,14 +83,16 @@ def _json(text: str | None):
 # The stations of one ticket, in order, with the event names that belong to each.
 STATIONS = [
     ("intake", "Eingang", ("intake",)), ("planner", "Planer", ("planner",)),
-    ("plan_check", "Plan-Prüfung", ("plan_check",)), ("implementer", "Implementierer", ("implementer", "rework")),
-    ("checks", "Checks", ("checks", "triage")), ("review", "Review", ("reviewer", "review")),
+    ("plan_check", "Plan-Prüfung", ("plan_check",)), ("design", "Designer", ("designer",)),
+    ("implementer", "Implementierer", ("implementer", "rework")),
+    ("checks", "Checks", ("checks", "triage")), ("review", "Review", ("reviewer", "review", "design_check")),
     ("judge", "Richter", ("judge",)), ("deliver", "Auslieferung", ("pipeline",)),
 ]
-PHASE_INDEX = {"intake": 0, "plan": 1, "plan_check": 2, "implement": 3, "rework_judge": 3, "rework_ci": 3, "rework_human": 3, "rework_pr": 3, "rework_base": 3, "checks": 4, "judge": 6,
-               "delivered": 8, "merged": 8, "rejected": 0, "split": 3}
-CURRENT_INDEX = {"intake": 0, "planner": 1, "plan_check": 2, "implementer": 3, "rework": 3, "checks": 4, "triage": 4,
-                 "reviewer": 5, "judge": 6}
+PHASE_INDEX = {"intake": 0, "plan": 1, "plan_check": 2, "design": 3, "implement": 4, "rework_judge": 4, "rework_ci": 4,
+               "rework_human": 4, "rework_pr": 4, "rework_base": 4, "checks": 5, "judge": 7,
+               "delivered": 9, "merged": 9, "rejected": 0, "split": 4}
+CURRENT_INDEX = {"intake": 0, "planner": 1, "plan_check": 2, "designer": 3, "implementer": 4, "rework": 4, "checks": 5,
+                 "triage": 5, "reviewer": 6, "design_check": 6, "judge": 7}
 
 
 def _front_matter(text: str | None) -> dict:
@@ -138,7 +141,7 @@ def workflow(status: dict, ticket: dict, verdict: dict | None, events: list[dict
     phase = status.get("phase", "intake")
     active = CURRENT_INDEX.get(status.get("current"), PHASE_INDEX.get(phase, 0))
     if finished or phase in ("delivered", "merged", "reverted"):
-        active = 8
+        active = len(STATIONS)
     summaries = {}
     if ticket:
         summaries["intake"] = f"Größe {ticket.get('size', '?')}" + (", sensibel" if ticket.get("sensitive") else "")
@@ -154,6 +157,12 @@ def workflow(status: dict, ticket: dict, verdict: dict | None, events: list[dict
     e = last(("plan_check",))
     if e:
         summaries["plan_check"] = ("bestanden" if e["outcome"] == "pass" else "Überarbeitung verlangt") + f" ({e.get('detail', '')})"
+    e = last(("designer",), "pipeline")
+    if e:
+        design = status.get("design") or {}
+        summaries["design"] = {"designed": f"{len(design.get('screens') or [])} Bilder, Runde {design.get('round', 1)}"
+                               + (", freigegeben" if status.get("design_approved") else ""),
+                               "skipped": "keine Oberflächen-Task", "failed": "nicht fertig geworden"}.get(e["outcome"], "")
     e = last(("checks",))
     if e:
         summaries["checks"] = "grün" if e["outcome"] == "pass" else f"rot: {e.get('detail', '')}"
@@ -208,6 +217,8 @@ def workflow(status: dict, ticket: dict, verdict: dict | None, events: list[dict
         if sid == "checks":
             seconds += sum(e.get("duration_s", 0.0) for e in events if e["station"] == "checks" and e["kind"] == "check")
         touched = any(e["station"] in names for e in events)
+        if sid == "design" and not touched and phase != "design":
+            continue   # a ticket without a design: the step is not there at all (pipeline.modes.design)
         if phase == "split" and index >= active:
             state = "skipped"   # the parts build it, each with its own run through these stations
         elif index < active:
@@ -277,7 +288,8 @@ query($owner: String!, $name: String!, $tree: String!) {
 """
 # Files a station leaves behind, shown next to its sessions.
 OUTPUTS = {"intake": ("ticket.json",), "planner": ("plan.md",), "plan_check": ("plan-review.json",),
-           "implementer": ("notes-",), "checks": ("triage.md",), "review": ("review.md",), "judge": ("verdict.json",)}
+           "design": ("design.md",), "implementer": ("notes-",), "checks": ("triage.md",),
+           "review": ("review.md", "design-check.json"), "judge": ("verdict.json",)}
 NOTES = {
     "judge": "Der Richter prüft mit Szenarien, die der Implementierer nie sieht. Du siehst hier alles: live, solange "
              "er läuft, und jede Runde danach. Die Sitzung liegt nur auf diesem Rechner, nie auf GitHub.",
