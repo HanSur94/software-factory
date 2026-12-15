@@ -4,8 +4,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import time
+from itertools import groupby
 from pathlib import Path
 
 from . import checks, contracts, events, evidence, gitops, i18n, stations
@@ -13,18 +15,47 @@ from .context import Ctx
 from .stations import BudgetExceeded, StationError
 
 WITHHELD = i18n.t(i18n.DEFAULT, "gh.judge.withheld")
+REDACTED = "[…]"     # stands where a passage of the scenario was cut out of a failure picture
+MIN_KEPT = 30        # fewer letters and digits of the judge's own words left than this: withheld as a whole
+
+
+def _fold(text: str) -> str:
+    """Lower case, one character for one: the positions found in the folded text are the positions in the text."""
+    return "".join(low if len(low := c.lower()) == 1 else c for c in text)
+
+
+def _leaks(text: str, haystack: str, window: int) -> list[int]:
+    """Where a passage of `window` characters of the text also stands in the (folded) scenario."""
+    needle = _fold(text)
+    return [i for i in range(len(needle) - window + 1) if needle[i:i + window] in haystack]
 
 
 def safe_symptom(symptom: str, scenario_text: str, window: int = 40, lang: str = i18n.DEFAULT) -> str:
-    """A failure picture must not carry the scenario back to the implementer."""
+    """A failure picture must not carry the scenario back to the implementer: no passage of `window` characters of
+    the scenario may reach it. Such passages are cut out and marked, the rest of the picture stays, since a judge
+    tends to restate what the scenario asked for next to what the product did, and the second half is what the
+    implementer needs. Only a picture with too little of the judge's own words left is withheld as a whole."""
     flat = " ".join((symptom or "").split())[:500]
     if not flat:
         return i18n.t(lang, "gh.judge.no_description")
-    haystack = " ".join(scenario_text.split()).lower()
-    needle = flat.lower()
-    if len(needle) >= window and any(needle[i:i + window] in haystack for i in range(len(needle) - window + 1)):
+    haystack = _fold(" ".join(scenario_text.split()))
+    leaks = _leaks(flat, haystack, window)
+    if not leaks:
+        return flat
+    cut = [False] * len(flat)
+    for i in leaks:
+        cut[i:i + window] = [True] * window
+    parts, own = [], 0
+    for removed, run in groupby(range(len(flat)), key=lambda k: cut[k]):
+        piece = "".join(flat[k] for k in run)
+        parts.append(f" {REDACTED} " if removed else piece)
+        own += 0 if removed else sum(c.isalnum() for c in piece)
+    kept = re.sub(r"(?<=…\]) (?=[,.;:!?])", "", " ".join("".join(parts).split()))
+    # The marks and spaces between the kept pieces are new text: checked once more, so that no passage of the
+    # scenario can arise across a cut either.
+    if own < MIN_KEPT or _leaks(kept, haystack, window):
         return i18n.t(lang, "gh.judge.withheld")
-    return flat
+    return kept
 
 
 def generating(ctx: Ctx) -> bool:

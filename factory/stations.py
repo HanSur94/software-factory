@@ -352,7 +352,8 @@ def rework(ctx: Ctx, cwd: Path, source: str, findings: str, escalate: bool) -> N
     if source == "judge":
         hint = ("These findings come from acceptance scenarios you cannot see; you get the observed symptom only. "
                 "Reproduce each symptom yourself first, find its cause, and fix the cause. A fix that only "
-                "special-cases the symptom will fail the next scenario.")
+                "special-cases the symptom will fail the next scenario. Where a symptom shows […], words were cut "
+                "out because they repeated the hidden scenario; work with what is left.")
     elif source == "base":
         hint = ("A merge of the newest base branch into this branch is open and stopped at conflicts. Resolve every "
                 "conflict so that both sides keep working: the base's change and this ticket's change. Read what the "

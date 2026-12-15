@@ -167,6 +167,7 @@ Dieselben Werte lassen sich in den Dateien ändern. Die häufigsten Handgriffe:
 
 - **Modell einer Rolle ändern:** die Zeile `model` unter `roles.<rolle>`.
 - **Station scharf schalten:** `pipeline.modes`. `advisory` berichtet nur, `gate` blockiert und schickt zurück, `off` überspringt. Am Anfang sind Plan-Prüfung, Review und Richter beratend; `python3 -m factory report` zeigt, ab wann eine Station oft genug mit deinem Urteil übereinstimmt.
+- **Richter-Runden:** Ein Richter als Tor schickt den Stand bis zu `pipeline.max_judge_rounds` Mal zurück, dann wartet das Ticket auf dich. Es hält auch an, sobald zwei Urteile nacheinander dieselbe Punktzahl und dieselben durchgefallenen Szenarien haben (`stop_repeating_judge`). Schreib einen Kommentar für den Implementierer, bevor du es wieder startest: Ein Neustart ohne hält sofort wieder an (`judge_restart_needs_comment`).
 - **Runner tauschen:** `runtime.capabilities` sagt, wo eine Fähigkeit läuft. Ein Projekt nennt in seinem Profil nur die Fähigkeit (`runtime: { work: unity }`).
 - **Für ein Projekt abweichen:** Abschnitt `overrides` im Profil des Projekts.
 - **Agent-CLI wählen:** `agent.harness` für alle Stationen, `roles.<rolle>.harness` für eine einzelne (auch auf der Einstellungsseite, je Station). Es gibt `claude` (Claude Code) und `codex` (Codex CLI).

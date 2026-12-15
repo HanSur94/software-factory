@@ -12,7 +12,7 @@ from pathlib import Path
 from . import checks, contracts, design, events, evidence, floormap, gitops, orchestrator, split, stations, warm, workers
 from . import distributed, i18n
 from .context import Ctx
-from .deliver import JUDGE_UNSATISFIED
+from .deliver import JUDGE_STOPS
 from .stations import BudgetExceeded, StationError
 from . import quality
 
@@ -196,9 +196,7 @@ def _resume(ctx: Ctx, issue: dict) -> bool:
     if st.get("stopped"):
         # The owner started the ticket again after a stop: fresh budget, fresh loop counters. What the
         # owner wrote since the stop goes to the implementer as guidance.
-        log = events.read(ctx.run_dir)
-        since = st.get("stopped_at") or (log[-1]["ts"] if log else "")   # tickets stopped before stopped_at existed
-        guidance = [c["body"] for c in issue["comments"] if c["by_owner"] and since and c["created_at"] >= since]
+        guidance = _guidance(ctx, issue)
         if guidance:
             ctx.feedback = "\n\n".join(guidance)
         if st["phase"] == "reverted":
@@ -208,7 +206,7 @@ def _resume(ctx: Ctx, issue: dict) -> bool:
                 st["phase"] = "rework_ci"   # otherwise it stops again in _run_phases: nothing left to work on
             if "reverted" in ctx.cfg["human"]["labels"]:
                 ctx.host.labels(remove=[ctx.label("reverted")])
-        if st["phase"] == "judge" and st["stopped"] in JUDGE_UNSATISFIED and _judge_findings(ctx) is not None:
+        if _after_judge(ctx):
             # stopped because the judge stayed unsatisfied: one more round of rework
             st["phase"], st["round"] = "rework_judge", st["round"] + 1
         # Any other stop in phase judge (the state could not be saved, the judge job died, a gate without a
@@ -217,6 +215,39 @@ def _resume(ctx: Ctx, issue: dict) -> bool:
         st["human_rounds"] = 0
         st.pop("open_findings", None)
         st.pop("review_stalled", None)
+    return True
+
+
+def _guidance(ctx: Ctx, issue: dict) -> list[str]:
+    """What the owner wrote on the ticket since it stopped."""
+    log = events.read(ctx.run_dir)
+    since = ctx.status.get("stopped_at") or (log[-1]["ts"] if log else "")   # tickets stopped before stopped_at existed
+    return [c["body"] for c in issue["comments"] if c["by_owner"] and since and c["created_at"] >= since]
+
+
+def _after_judge(ctx: Ctx) -> bool:
+    """The ticket stopped because the judge stayed unsatisfied (or repeated itself), with its findings on file."""
+    st = ctx.status
+    return st["phase"] == "judge" and st.get("stopped") in JUDGE_STOPS and _judge_findings(ctx) is not None
+
+
+def _blind_restart(ctx: Ctx, issue: dict) -> bool:
+    """A restart after the judge stayed unsatisfied, without a word from the owner since the stop. Another round would
+    give the implementer the same findings as the round that just failed, and end the same way: tickets went to
+    round 10 like this, with the same score every round. The ticket stops again at once, before any agent runs, and
+    asks for a comment; a restart after one goes on as before. pipeline.judge_restart_needs_comment: false lets
+    such a restart run a round as it did before."""
+    st, L = ctx.status, ctx.label
+    if not ctx.cfg["pipeline"].get("judge_restart_needs_comment", True) or st.get("waiting") or not _after_judge(ctx):
+        return False
+    if _guidance(ctx, issue):
+        return False
+    st["current"], st["queued"] = None, None
+    ctx.emit("pipeline", "guard", outcome="needs_guidance", detail=f"Neustart nach dem Richter ohne Kommentar, Runde {st['round']}")
+    st["stopped_at"] = ctx.host.comment(ctx.t("gh.judge.needs_guidance", round=st["round"], go=L("go")))
+    ctx.host.labels(add=[L("needs_human")], remove=[L("running"), L("go"), L("queued")])
+    ctx.save("restart after the judge without a comment: stopped again")
+    print("[factory] restart after the judge without a comment from the owner: stopped again, asking for one", flush=True)
     return True
 
 
@@ -293,6 +324,8 @@ def work(ctx: Ctx) -> str:
     if ctx.label("aborted") in issue["labels"]:
         print("[factory] ticket was aborted by hand; the board's restart takes the label away", flush=True)
         return _abort(ctx)
+    if _blind_restart(ctx, issue):
+        return "failed"
     if not _resume(ctx, issue):
         print("[factory] ticket still waits for an answer from the owner", flush=True)
         return "waiting_human"
