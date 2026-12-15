@@ -1152,7 +1152,15 @@
         "max_reviews_per_sweep": {
           "type": "integer",
           "minimum": 0,
-          "description": "How many reviews and fix rounds one sweep of the orchestrator starts at most."
+          "description": "How many reviews one sweep of the orchestrator starts at most."
+        },
+        "max_fixes_per_sweep": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How many fix rounds one sweep of the orchestrator starts at most, counted apart from the reviews. null: as many as max_reviews_per_sweep."
         },
         "fix": {
           "enum": [
@@ -1213,6 +1221,14 @@
             "min_age_minutes": {
               "type": "number",
               "minimum": 0
+            },
+            "own_checks": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Names of the checks of the PR agent's own review run (the caller job pr calling review-pr.yml: pr / review). Once the review of the head is stored they do not count as pending or red."
             },
             "required_checks": {
               "type": "array",

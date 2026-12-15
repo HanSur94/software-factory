@@ -1001,3 +1001,107 @@ def test_with_assume_the_review_approves_and_says_who_decides(product, tmp_path,
         assert host.reviews[0]["event"] == event
         assert ("entscheidet in diesem Projekt die Factory selbst" in host.reviews[0]["body"]) == bool(over)
         assert ("muss ein Mensch entscheiden" in host.reviews[0]["body"]) != bool(over)
+
+
+# ---- merging as soon as a pull request is ready (#94) ---------------------------------------
+
+def test_the_own_review_check_does_not_hold_a_reviewed_head():
+    own = {"ci": "green", "pr / review": "pending"}
+    assert gate(checks=own) == []                                           # its review is stored for this head
+    assert gate(checks={"ci": "green", "pr / review": "red"}) == []
+    p = pr(sha="b" * 40)
+    held = gate(p=p, record=reviewed(pr()), checks=own)                     # a new head: the review is still to come
+    assert any("pr / review" in r for r in held)
+    assert any("ci" in r for r in gate(checks={"ci": "pending", "pr / review": "pending"}))   # the CI still counts
+    assert any("pr / review" in r for r in gate(checks=own, c=conf(merge={"own_checks": []})))
+    c = conf(merge={"required_checks": ["ci", "pr / review"]})
+    assert gate(c=c, checks=own) == [] and any("fehlen" in r for r in gate(c=c, checks={"ci": "green"}))
+
+
+def test_fix_rounds_have_an_allowance_of_their_own(tmp_path):
+    assert pragent.settings(load_config())["max_fixes_per_sweep"] == 2      # not set: as many as reviews
+    assert pragent.settings({"pr_agent": {"max_reviews_per_sweep": 4}})["max_fixes_per_sweep"] == 4
+    assert pragent.settings({"pr_agent": {"max_fixes_per_sweep": 0}})["max_fixes_per_sweep"] == 0
+    config.check(deep_merge(load_config(), {"pr_agent": {"max_fixes_per_sweep": 5, "merge": {"own_checks": ["x / y"]}}}), "test")
+    pulls = [pr(1, sha="1" * 40), pr(2, sha="2" * 40), pr(3, sha="3" * 40), pr(4, sha="4" * 40)]
+    host = Host(pulls, checks={"ci": "red"})
+    ctx = sweep_ctx(tmp_path, host, fix="all", max_reviews_per_sweep=1, max_fixes_per_sweep=1)
+    for p in pulls[2:]:
+        pragent.store_record(pragent.pr_dir(ctx.store, p["number"]), reviewed(p))
+    done = pragent.sweep(ctx, [])
+    assert done["reviews"] == [1] and done["fixes"] == [3]                  # a review does not use up the fix round
+
+
+def test_a_review_run_waits_out_the_minimum_age_and_merges(tmp_path, monkeypatch):
+    from conftest import own_sleep
+    p = pr(7)
+    clock = {"now": time.time()}
+    slept = []
+    monkeypatch.setattr(pragent, "_now", lambda: clock["now"])
+
+    def sleep(seconds):
+        slept.append(seconds)
+        clock["now"] += seconds
+    own_sleep(monkeypatch, pragent, sleep)
+    host = Host([p])
+    ctx = sweep_ctx(tmp_path, host)
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p, minutes_ago=4))
+    assert pragent.run(ctx, 7) == "already reviewed" and host.merged == [] and slept == []   # the sweep's way: no wait
+    assert pragent.run(ctx, 7, wait=True) == "merged" and len(host.merged) == 1
+    assert len(slept) == 1 and 55 <= slept[0] <= 65
+
+    later = tmp_path / "later"
+    later.mkdir()
+    host = Host([p])
+    ctx = sweep_ctx(later, host, merge={"min_age_minutes": 60})
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p, minutes_ago=4))
+    assert pragent.run(ctx, 7, wait=True) == "already reviewed" and host.merged == [] and len(slept) == 1   # too long
+
+    red = tmp_path / "red"
+    red.mkdir()
+    host = Host([p], checks={"ci": "red"})
+    ctx = sweep_ctx(red, host)
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p, minutes_ago=4))
+    assert pragent.run(ctx, 7, wait=True) == "already reviewed" and len(slept) == 1                    # not only the age
+
+
+def test_a_green_ci_merges_a_reviewed_pull_request_at_once(tmp_path):
+    p = pr(7, ref="feature")
+    host = Host([p], checks={"ci": "green"})
+    ctx = sweep_ctx(tmp_path, host)
+    assert pragent.ci_green(ctx, "feature", p["head"]["sha"]) == "unreviewed" and host.merged == []
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(p))
+    assert pragent.ci_green(ctx, "other") == "no pull request"
+    assert pragent.ci_green(ctx, "feature", "b" * 40) == "stale"             # an older commit's CI
+    assert pragent.ci_green(sweep_ctx(tmp_path / "r", Host([p]), mode="review"), "feature") == "off"
+    host.checks = {"ci": "green", "e2e": "pending"}
+    assert pragent.ci_green(ctx, "feature").startswith("held") and host.merged == []
+    host.checks = {"ci": "green", "e2e": "green"}
+    assert pragent.ci_green(ctx, "feature", p["head"]["sha"]) == "merged" and len(host.merged) == 1
+    assert pragent.ci_green(ctx, "feature") == "unreviewed" and len(host.merged) == 1   # merged is merged
+
+
+def test_a_green_ci_leaves_a_factory_pull_request_to_deliver_until_it_is_held(tmp_path, monkeypatch):
+    p = pr(30, ref="factory/12-add-x", login="github-actions[bot]")
+    host = Host([p])
+    ctx = sweep_ctx(tmp_path, host)
+    ctx.cfg["delivery"]["auto_merge"] = True
+    t = ctx.store.open(12)
+    (t / "status.json").write_text(json.dumps({"phase": "delivered"}))
+    pragent.store_record(pragent.pr_dir(ctx.store, 30), reviewed(p))
+    assert pragent.ci_green(ctx, "factory/12-add-x") == "factory" and host.merged == []
+    (t / "events.jsonl").write_text(json.dumps({"outcome": "merge_held", "detail": "zu groß"}) + "\n")
+    closed = []
+    monkeypatch.setattr(pragent, "_close_ticket", lambda c, n: closed.append(n))
+    assert pragent.ci_green(ctx, "factory/12-add-x") == "merged" and closed == [12]
+
+
+def test_the_ci_result_of_any_branch_reaches_the_pr_agent(product, monkeypatch, capsys):
+    from factory import cli
+    seen = []
+    monkeypatch.setattr(cli, "_pr_agent_ci", lambda args, store=None: seen.append((args.branch, args.conclusion)) or "merged")
+    base = ["ci-result", "--repo", str(product.repo), "--workflow", "ci", "--run-id", "1"]
+    assert cli.main(base + ["--branch", "feature", "--conclusion", "success"]) == 0
+    assert seen == [("feature", "success")] and "status=merged" in capsys.readouterr().out
+    assert cli.main(base + ["--branch", "feature", "--conclusion", "failure"]) == 0
+    assert len(seen) == 1 and "status=ignored" in capsys.readouterr().out

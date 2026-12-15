@@ -523,7 +523,8 @@ pr_agent:
   # renovate, …), factory (Pull Requests der Factory, die deliver für dich liegen ließ) oder GitHub-Namen.
   authors: [owner, collaborators, bots, factory]
   budget_usd: 3.00                 # je Review
-  max_reviews_per_sweep: 2         # so viele Reviews und Reparatur-Runden startet ein Lauf des Orchestrators höchstens
+  max_reviews_per_sweep: 2         # so viele Reviews startet ein Lauf des Orchestrators höchstens
+  max_fixes_per_sweep: null        # so viele Reparatur-Runden, für sich gezählt; null: wie max_reviews_per_sweep
   # Hält den Pull Request nur noch, was ein Agent beheben kann (blockierende Befunde des Reviews, rote Checks,
   # ein Merge-Konflikt, offene Diskussionen), geht das zurück an einen Agenten, bis der Pull Request gemergt ist.
   # off: nie. factory: nur Pull Requests der Factory (das Ticket geht zur Nacharbeit). all: auch deine und die
@@ -543,7 +544,10 @@ pr_agent:
   merge:
     method: squash
     max_changed_lines: 800         # größere Änderungen bleiben beim Menschen; null: keine Grenze
-    min_age_minutes: 5             # so lange nach dem letzten Push wartet er mindestens
+    min_age_minutes: 5             # so lange nach dem Review wartet er mindestens (der Review-Lauf wartet selbst)
+    # Die Checks seines eigenen Review-Laufs (Job pr in factory.yml, der review-pr.yml aufruft): Ist das Review
+    # des neuesten Stands gespeichert, zählen sie nicht mehr als laufend oder rot, und er merged gleich.
+    own_checks: ["pr / review"]
     required_checks: []            # leer: jeder Check muss grün sein, und es muss mindestens einen geben
     never_paths: [".github/", ".factory/"]
     require_threads_resolved: true

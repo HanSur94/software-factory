@@ -237,7 +237,7 @@ function sections() {
     { path: ["pr_agent", "authors"], label: "Wessen Pull Requests", type: "list", help: "owner, collaborators, bots (Dependabot, Renovate), factory (Pull Requests der Factory, die sie für dich liegen ließ) oder GitHub-Namen." },
     { path: ["pr_agent", "merge", "method"], label: "Art des Merges", type: "select", options: [["squash", "squash"], ["merge", "merge"], ["rebase", "rebase"]] },
     { path: ["pr_agent", "merge", "max_changed_lines"], label: "Höchstens geänderte Zeilen", type: "number", min: 1, step: 1, none: "keine Grenze", help: "Größere Pull Requests prüft er, merged sie aber nicht. Für alle Projekte heißt leer: keine Grenze." },
-    { path: ["pr_agent", "merge", "min_age_minutes"], label: "Wartet nach dem Review mindestens (Minuten)", type: "number", min: 0, step: 1, help: "Zeit, das Label zum Anhalten zu setzen." },
+    { path: ["pr_agent", "merge", "min_age_minutes"], label: "Wartet nach dem Review mindestens (Minuten)", type: "number", min: 0, step: 1, help: "Zeit, das Label zum Anhalten zu setzen. Der Review-Lauf wartet sie selbst ab und merged dann." },
     { path: ["pr_agent", "merge", "required_checks"], label: "Verlangte Checks", type: "list", help: "Namen der Checks. Leer: Jeder Check auf dem Commit muss grün sein." },
     { path: ["pr_agent", "merge", "never_paths"], label: "Nie automatisch bei Änderungen an", type: "list" },
     { path: ["pr_agent", "merge", "require_threads_resolved"], label: "Alle Diskussionen müssen erledigt sein", type: "select", options: ONOFF },
@@ -246,6 +246,7 @@ function sections() {
     { path: ["pr_agent", "fix"], label: "Angehaltene Pull Requests reparieren", type: "select", options: [["off", "nie"], ["factory", "nur Pull Requests der Factory"], ["all", "auch deine und die von Mitarbeitenden"]], help: "Hält den Pull Request nur noch, was ein Agent beheben kann (blockierende Befunde des Reviews, rote Checks, ein Merge-Konflikt, offene Diskussionen), geht das an einen Agenten zurück, bis gemergt ist. Bei deinen Pull Requests pusht der Fixer auf deinen Branch. Forks und Bots nie. Nur mit „prüfen und automatisch mergen“." },
     { path: ["pr_agent", "max_fix_rounds"], label: "Reparatur-Runden höchstens", type: "number", min: 0, step: 1, help: "Je Pull Request; danach bleibt er für dich. 0: keine Grenze. Jede Runde kostet einen Fixer-Lauf und ein Review." },
     { path: ["pr_agent", "fix_budget_usd"], label: "Budget je Reparatur-Runde ($)", type: "number", min: 0, step: 0.5 },
+    { path: ["pr_agent", "max_fixes_per_sweep"], label: "Reparatur-Runden je Lauf des Orchestrators", type: "number", min: 0, step: 1, none: "wie Reviews je Lauf", help: "Für sich gezählt, neben den Reviews je Lauf." },
     { path: ["pr_agent", "needs_human"], label: "Punkte, die das Review dir überlässt", type: "select", options: [["hold", "warten auf dich"], ["assume", "entscheidet die Factory selbst"]], help: "Eine gesenkte Hürde, eine geänderte Schnittstelle, eine neue Abhängigkeit. „entscheidet selbst“: Eine Reparatur-Runde nimmt die Lesart, die sich später am leichtesten ändern lässt, und schreibt ihre Annahmen in den Pull Request. Wirkt nur, wo Reparatur-Runden laufen." },
   ] });
   out.push({ title: "Backlog-Planer", help: "Hat die Factory nichts zu tun, schlägt ein Agent aus den Design-Dokumenten des Projekts die nächsten Tickets vor.", fields: [
