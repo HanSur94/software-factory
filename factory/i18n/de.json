@@ -265,6 +265,8 @@
   "gh.hold.checks_after_base": "nach dem Einarbeiten des Basis-Branches schlagen Checks fehl: {checks}",
   "gh.hold.conflict_limit": "Merge-Konflikt mit {base} nach {limit} Runden",
   "gh.hold.update_refused": "GitHub konnte den Branch nicht auf den Stand der Basis bringen: {error}",
+  "gh.hold.conflict_stays": "Merge-Konflikt mit {base}: die Factory hat dessen Stand {sha} schon eingearbeitet, und der Konflikt besteht weiter",
+  "gh.hold.update_conflict": "GitHub kann {base} nicht ohne Konflikt in den Branch einarbeiten",
   "gh.rejudge": "**Der Richter prüft noch einmal:** Vor dem Merge wurde `{base}` eingearbeitet, und {why}. Der Richter hat den Stand davor geprüft, also urteilt er jetzt über den neuen.",
   "gh.rejudge.why": "die eingearbeitete Basis hat Dateien dieses Tickets geändert ({files})",
   "gh.rejudge.more": " und {n} weitere",

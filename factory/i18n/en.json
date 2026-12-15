@@ -265,6 +265,8 @@
   "gh.hold.checks_after_base": "after merging in the base branch checks fail: {checks}",
   "gh.hold.conflict_limit": "merge conflict with {base} after {limit} rounds",
   "gh.hold.update_refused": "GitHub could not bring the branch up to date with the base: {error}",
+  "gh.hold.conflict_stays": "merge conflict with {base}: the factory has already merged in its state {sha}, and the conflict remains",
+  "gh.hold.update_conflict": "GitHub cannot merge {base} into the branch without a conflict",
   "gh.rejudge": "**The judge looks again:** Before the merge `{base}` was merged in, and {why}. The judge saw the state before that, so it now judges the new one.",
   "gh.rejudge.why": "the base that was merged in changed files of this ticket ({files})",
   "gh.rejudge.more": " and {n} more",

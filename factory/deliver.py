@@ -1,6 +1,7 @@
 """Delivery: act on the verdict. Opens the pull request or sends the ticket back."""
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
@@ -312,8 +313,11 @@ def _merge_in_turn(ctx: Ctx, url: str, verdict: dict | None) -> list[str]:
     try:
         if lock.held and getattr(host, "behind_base", lambda u: 0)(url):
             pr = host.pull_request(url) or {}
-            if pr.get("head") and update_base(ctx, pr["head"]) == "refused":
+            updated = update_base(ctx, pr["head"]) if pr.get("head") else "tried"
+            if updated == "refused":
                 return [ctx.t("gh.hold.behind_refused", base=base)]
+            if updated == "conflict":   # the orchestrator's sweep takes it from here (a rework round, or held)
+                return [ctx.t("gh.hold.update_conflict", base=base)]
             return [ctx.t("gh.hold.behind_updating", base=base)]
         return _merge(ctx, url, verdict)
     finally:
@@ -530,16 +534,45 @@ def base_conflict(ctx: Ctx, base_sha: str) -> str:
     return "rework"
 
 
+def conflict_stays(ctx: Ctx, base_sha: str) -> str:
+    """A delivered pull request still conflicts with a base the factory already took in once (base_conflict tried
+    this base commit, or its rounds are used up). Retrying the merge cannot help, and the orchestrator sends it back
+    only once per base commit: it is handed on as merge_held with the conflict as the reason, so the PR agent's fix
+    round takes it (pragent.left_for_human) or the owner sees it. Said once. Returns held, or already when the merge
+    is held for a person anyway."""
+    st = ctx.status
+    if st.get("phase") != "delivered":
+        return "ignored"
+    hold = last_hold(events.read(ctx.run_dir))
+    if hold and hold[0] == "merge_held":
+        return "already"
+    base = st.get("base_branch") or ctx.host.default_branch()
+    _hold(ctx, [ctx.t("gh.hold.conflict_stays", base=base, sha=base_sha[:7])], waiting=False)
+    ctx.save("merge conflict handed on")
+    return "held"
+
+
+CONFLICT = re.compile(r"conflict", re.I)   # how GitHub says that update-branch failed on a merge conflict
+
+
 def update_base(ctx: Ctx, head: str) -> str:
     """GitHub reports the pull request as behind its base: the branch protection wants it on the newest base before
     it may be merged. GitHub merges the base in itself (no conflict, or it would say dirty); the project's checks then
-    run again on the new head, and the sweep merges once they are green. Once per head commit."""
+    run again on the new head, and the sweep merges once they are green. Once per head commit.
+
+    A refusal because of a merge conflict is not asked again for this head: the head is marked (update_conflict), and
+    the orchestrator treats the pull request as conflicting (a rework round, or conflict_stays)."""
     st, host = ctx.status, ctx.host
     if st.get("phase") != "delivered" or not st.get("pr"):
         return "ignored"
     if st.get("updated_from") == head:
-        return "tried"   # GitHub has not put the merge commit on the branch yet
+        return "conflict" if st.get("update_conflict") == head else "tried"   # GitHub has not moved the branch yet
     error = host.update_branch(st["pr"], head)
+    if error and CONFLICT.search(error):
+        st["updated_from"] = st["update_conflict"] = head
+        _hold(ctx, [ctx.t("gh.hold.update_refused", error=error)], waiting=True)
+        ctx.save("branch update refused: merge conflict")
+        return "conflict"
     if error:   # tried again at the next sweep
         _hold(ctx, [ctx.t("gh.hold.update_refused", error=error)], waiting=True)
         ctx.save("branch update refused")

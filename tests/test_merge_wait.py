@@ -151,10 +151,10 @@ def test_github_reports_the_merge_state_and_is_asked_again_while_it_computes(mon
 def test_a_branch_update_github_refuses_is_tried_again(product, monkeypatch):
     _delivered(product)
     _github(monkeypatch, [], merge_state="behind")
-    answers = ["Unprocessable Entity: merge conflict between base and head", None]
+    answers = ["Unprocessable Entity: expected head sha didn't match current head ref", None]
     monkeypatch.setattr(hosts.LocalHost, "update_branch", lambda self, url, head: answers.pop(0))
     assert _sweep(product)["ci"] == []
-    assert "merge conflict" in _outcomes(product, "merge_waiting")[-1]["detail"]
+    assert "expected head sha" in _outcomes(product, "merge_waiting")[-1]["detail"]
     assert _sweep(product)["ci"] == [(1, "updated")] and answers == []
 
 
@@ -164,3 +164,64 @@ def test_a_red_ci_is_caught_up_while_github_still_works_out_the_merge(product, m
     monkeypatch.setattr(hosts.LocalHost, "checks_state", lambda self, sha: "red")
     monkeypatch.setattr(hosts.LocalHost, "failed_check", lambda self, sha: ("suite", "77"), raising=False)
     assert _sweep(product)["ci"] == [(1, "rework")]
+
+
+# ---- a conflict that stays is handed on, not retried (#88) ----------------------------------
+
+def _base_at(monkeypatch, sha="b" * 40):
+    monkeypatch.setattr(hosts.LocalHost, "branch_head", lambda self, branch: sha)
+
+
+def test_a_conflict_that_stays_on_the_same_base_is_handed_to_the_pr_agent(product, monkeypatch):
+    from factory import pragent
+    _delivered(product)
+    merged = _github(monkeypatch, [], merge_state="dirty")
+    _base_at(monkeypatch)
+    done = _sweep(product)                                                    # one round on this base
+    assert done["conflicts"] == [1] and product.status()["phase"] == "rework_base" and len(dispatches(product)) == 1
+
+    t = ticket_ctx(product)                                                   # the round delivered again
+    t.status["phase"] = "delivered"
+    t.emit("pipeline", "pipeline", outcome="delivered", detail=PR)
+    t.save("delivered again")
+    tickets = product.run_dir.parent
+    assert not pragent.left_for_human(t.cfg, tickets, 1)                      # deliver may still merge it
+    done = _sweep(product)                                                    # GitHub still sees the conflict
+    assert done["conflicts"] == [] and done["ci"] == [] and merged == [] and len(dispatches(product)) == 1
+    held = [e for e in _outcomes(product, "merge_held") if "besteht weiter" in e["detail"]]
+    assert len(held) == 1 and "bbbbbbb" in held[0]["detail"]
+    assert done["decisions"][-1]["action"] == "left" and "PR-Agent" in done["decisions"][-1]["why"]
+    assert pragent.left_for_human(t.cfg, tickets, 1)                          # the PR agent's fix round takes it now
+    count = len(_outcomes(product, "merge_held"))
+    _sweep(product)
+    assert len(_outcomes(product, "merge_held")) == count and merged == []    # said once, nothing retried
+
+
+def test_a_branch_update_refused_for_a_conflict_is_not_asked_again(product, monkeypatch):
+    _delivered(product)
+    merged = _github(monkeypatch, [], merge_state="behind")
+    _base_at(monkeypatch)
+    asked = []
+    monkeypatch.setattr(hosts.LocalHost, "update_branch",
+                        lambda self, url, head: asked.append(head) or "gh api -X PUT failed: merge conflict")
+    done = _sweep(product)                                                    # refused: a conflict, so one rework round
+    st = product.status()
+    assert asked == ["a" * 40] and st["update_conflict"] == "a" * 40 and done["conflicts"] == [1]
+    assert st["phase"] == "rework_base" and merged == []
+
+    t = ticket_ctx(product)                                                   # delivered again on the same base and
+    t.status["phase"] = "delivered"                                           # GitHub refuses the same head again
+    t.status["updated_from"] = t.status["update_conflict"] = None
+    t.emit("pipeline", "pipeline", outcome="delivered", detail=PR)
+    t.save("delivered again")
+    _sweep(product)
+    assert len(asked) == 2 and "besteht weiter" in _outcomes(product, "merge_held")[-1]["detail"]
+    for _ in range(3):
+        _sweep(product)
+    assert len(asked) == 2 and merged == []                                   # not asked again for this head
+    assert deliver.update_base(ticket_ctx(product), "a" * 40) == "conflict"
+
+
+def dispatches(product):
+    path = product.run_dir / "dispatched.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
