@@ -39,7 +39,7 @@ judge:
 
 # Entwürfe vor dem Bau (pipeline.modes.design): wohin der Designer schreibt und woher das Aussehen kommt.
 # design:
-#   dir: design                    # je Ticket ein Ordner darunter
+#   dir: design                    # hierhin kommt DESIGN.md; die Dateien je Ticket liegen auf dem Zustands-Branch
 #   file: design/app.pen           # eine eigene .pen-Datei, in der jedes Ticket weiterarbeitet
 #   system: DESIGN.md              # das Design-System des Projekts
 #   reference: linear.app          # ohne eigenes: ein Ordner aus awesome-design-md als Vorlage

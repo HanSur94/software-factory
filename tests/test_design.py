@@ -65,21 +65,29 @@ def test_advisory_designs_hands_over_and_builds_without_waiting(product, ui_plan
     st = product.status()
     assert st["phase"] == "delivered" and st["design_rounds"] == 1 and st["design_approved"] is True
     assert stations_run(product)[:4] == ["intake", "planner", "plan_check", "designer"]
-    files = branch_files(product)
-    # Pencil's <node>.png is named after its screen; the empty .pen document that was never saved is not committed.
-    assert {"design/1/spec.md", "design/1/dry-run-screen.png"} <= set(files) and "design/1/dryRun1.png" not in files
-    assert "design/1/design.pen" not in files
+    # The design is a working file of the ticket: it lies on the state branch, beside plan.md, and the product's
+    # ticket branch (so its pull request) gets none of it (issue #106).
+    assert not any(f.startswith("design/") for f in branch_files(product))
+    folder = product.run_dir / "design"
+    # Pencil's <node>.png is named after its screen; the empty .pen document that was never saved is not kept.
+    assert (folder / "spec.md").is_file() and (folder / "dry-run-screen.png").is_file()
+    assert not (folder / "dryRun1.png").exists() and not (folder / "design.pen").exists()
     record = st["design"]
-    assert record["screens"][0]["file"] == "design/1/dry-run-screen.png" and record["ui_tasks"] == ["T1"]
-    assert (product.run_dir / "design" / record["screens"][0]["shown"]).is_file()   # a copy for the issue and board
+    assert record["store"] == "state" and record["folder"] == "design" and record["spec"] == "design/spec.md"
+    assert record["screens"][0]["file"] == "design/dry-run-screen.png" and record["ui_tasks"] == ["T1"]
+    assert (folder / "shown" / record["screens"][0]["shown"]).is_file()   # a small copy for the issue and board
     block = ui_plan["implementer"][0]["design_block"]
-    assert "design/1/spec.md" in block and "T1 – Leave a dry run marker" in block and "design/1/dry-run-screen.png" in block
+    assert f"`{folder / 'spec.md'}`" in block and "T1 – Leave a dry run marker" in block
+    assert f"`{folder / 'dry-run-screen.png'}`" in block and "not in the repository" in block
     assert "after-dry-run-screen.png" in block
+    assert str(folder / "spec.md") in ui_plan["reviewer"][0]["design_note"]
     comments = (product.run_dir / "comments.md").read_text()
     assert "**Design für dieses Ticket** (Runde 1)" in comments and "Jetzt beginnt die Umsetzung" in comments
-    assert "**Design** (`design/1/`)" in (product.run_dir / "pr.md").read_text()
+    assert "`tickets/1/design/spec.md`" in comments and "Zustands-Branch" in comments
+    assert "**Design** (`tickets/1/design/`)" in (product.run_dir / "pr.md").read_text()
     designer = ui_plan["designer"][0]
-    assert designer["pen_file"].name == "design.pen" and "first design round" in designer["feedback_block"]
+    assert designer["pen_file"] == folder / "design.pen" and designer["folder"] == folder
+    assert designer["folder_rel"] == "tickets/1/design" and "first design round" in designer["feedback_block"]
     assert "no design system yet" in designer["system_block"]
 
 
@@ -129,7 +137,7 @@ def test_assume_does_not_wait_for_the_design(product, ui_plan):
     assert "ohne Freigabe" in json.dumps(st["notes"], ensure_ascii=False)
 
 
-def test_whatever_the_designer_changes_outside_the_design_folder_is_undone(product, ui_plan, monkeypatch):
+def test_whatever_the_designer_changes_in_the_repository_is_undone_but_the_design_system(product, ui_plan, monkeypatch):
     switch(product, design="advisory")
     inner = fake.run
 
@@ -139,10 +147,15 @@ def test_whatever_the_designer_changes_outside_the_design_folder_is_undone(produ
             (Path(cwd) / "README.md").write_text("# changed by the designer\n")
             (Path(cwd) / "src").mkdir(exist_ok=True)
             (Path(cwd) / "src" / "app.css").write_text("body { color: red }\n")
+            # The old place of the ticket's files is not allowed any more; the design system for later tickets is.
+            (Path(cwd) / "design" / "1").mkdir(parents=True, exist_ok=True)
+            (Path(cwd) / "design" / "1" / "spec.md").write_text("# in the product\n")
+            (Path(cwd) / "design" / "DESIGN.md").write_text("# the look\n")
     monkeypatch.setattr(fake, "run", run)
     assert cli.main(product.args) == 0
     files = branch_files(product)
-    assert "src/app.css" not in files and "design/1/spec.md" in files
+    assert "src/app.css" not in files and "design/1/spec.md" not in files and "design/DESIGN.md" in files
+    assert (product.run_dir / "design" / "spec.md").is_file()
     readme = sh(product.repo, "git", "show", f"{product.status()['branch']}:README.md")
     assert readme == "# tiny"
     assert any(e["station"] == "designer" and e["kind"] == "guard" for e in product.events())
@@ -156,6 +169,45 @@ def test_a_designer_that_fails_does_not_stop_the_ticket(product, ui_plan, monkey
     assert st["phase"] == "delivered" and not st.get("design") and st["design_approved"] is True
     assert "Pencil did not answer" in json.dumps(st["notes"])
     assert not any(f.startswith("design/") for f in branch_files(product))
+    assert not (product.run_dir / "design").exists()   # half a design helps nobody
+
+
+def test_a_failed_second_round_leaves_the_first_design_as_it_was(product, ui_plan, monkeypatch):
+    switch(product, design="gate", max_design_rounds=2)
+    cli.main(product.args)
+    spec = product.run_dir / "design" / "spec.md"
+    first = spec.read_text()
+
+    def broken(ctx, wt, *a, **k):
+        spec.write_text("half a redesign\n")
+        (spec.parent / "stray.png").write_bytes(fake.PNG)
+        raise StationError("designer", "Pencil did not answer")
+    monkeypatch.setattr(stations, "design", broken)
+    answer(product, "Make the button bigger.")
+    assert cli.main(product.args) == 0
+    st = product.status()
+    assert st["phase"] == "delivered" and st["design"]["round"] == 1
+    assert spec.read_text() == first and not (spec.parent / "stray.png").exists()
+
+
+def test_a_ticket_designed_before_the_move_still_reads_its_design_from_the_repository(tmp_path):
+    """A ticket whose design round ran before this change has its files on its ticket branch, and a record without
+    `store`: its later stations keep reading them there."""
+    ctx = Ctx()
+    ctx.run_dir = tmp_path / "state" / "tickets" / "7"
+    ctx.status = {"design": {"round": 1, "folder": "design/7", "spec": "design/7/spec.md", "ui_tasks": ["T1"],
+                             "screens": [{"name": "Panel", "file": "design/7/panel.png", "tasks": ["T1"]}]}}
+    wt = tmp_path / "wt"
+    assert design.base(ctx, wt) == wt and design.where(ctx, "design/7/spec.md") == "design/7/spec.md"
+    block = design.implementer_block(ctx, {"id": "T1"})
+    assert "in the repository in `design/7/`" in block and "`design/7/panel.png`" in block
+    assert "`design/7/`" in design.reviewer_note(ctx)
+    shown = ctx.run_dir / "design" / "panel.png"   # its small copy, where those lay before shown/
+    shown.parent.mkdir(parents=True)
+    shown.write_bytes(fake.PNG)
+    assert design.keep(ctx) is None and not shown.exists()   # a new round must not take it for one of its pictures
+    ctx.status["design"] |= {"store": "state", "folder": "design", "spec": "design/spec.md"}
+    assert design.base(ctx, wt) == ctx.run_dir and design.where(ctx, "design/spec.md") == str(ctx.run_dir / "design" / "spec.md")
 
 
 # ---- the design check ------------------------------------------------------------------------------------------
@@ -196,9 +248,10 @@ def test_the_design_check_sends_blocking_differences_back(product, ui_plan, monk
     assert runs.count("design_check") == 2 and runs.index("rework") > runs.index("design_check")
     rework = ui_plan["implementer"][-1]   # the rework runs as the implementer
     assert rework["source"] == "design" and "The marker is missing." in rework["findings"]
-    assert "design check" in rework["source_hint"] and "design/1/spec.md" in rework["design_block"]
+    assert "design check" in rework["source_hint"] and str(product.run_dir / "design" / "spec.md") in rework["design_block"]
     check = ui_plan["design_check"][0]
     assert "dry-run-screen" in check["designed"] and "dry-run-screen" in check["built"]
+    assert check["spec"] == product.run_dir / "design" / "spec.md"
     body = (product.run_dir / "pr.md").read_text()
     assert "Design | Bau" in body   # the pair side by side (the check named files that are not there: matched by name)
 
@@ -233,9 +286,11 @@ def test_without_pictures_of_the_build_the_check_is_skipped(product, ui_plan):
 # ---- pieces -------------------------------------------------------------------------------------------------------
 
 class Ctx:
-    def __init__(self, profile=None, cfg=None):
+    def __init__(self, profile=None, cfg=None, run_dir=None):
         self.profile, self.ticket, self.status = profile or {}, 7, {}
         self.cfg = cfg or config.load_config()
+        self.run_dir = run_dir or Path("/state/tickets/7")
+        self.host = None
 
 
 def test_interface_tasks_come_from_the_planner_and_else_from_the_files():
@@ -252,9 +307,21 @@ def test_interface_tasks_come_from_the_planner_and_else_from_the_files():
 
 def test_the_design_folder_and_the_projects_own_document_count_as_design():
     ctx = Ctx(profile={"design": {"dir": "docs/design", "file": "ui/app.pen"}})
-    assert design.folder(ctx) == "docs/design/7"
+    assert design.folder(ctx) == Path("/state/tickets/7/design") and design.state_path(ctx) == "tickets/7/design"
     assert design.is_design_path(ctx, "docs/design/7/spec.md") and design.is_design_path(ctx, "ui/app.pen")
     assert not design.is_design_path(ctx, "docs/designer.md") and not design.is_design_path(ctx, "ui/app.css")
+    # In the repository the designer may write only the design system and the project's own document.
+    assert design.may_write(ctx, "docs/design/DESIGN.md") and design.may_write(ctx, "ui/app.pen")
+    assert not design.may_write(ctx, "docs/design/7/spec.md") and not design.may_write(ctx, "src/app.css")
+
+
+def test_links_point_at_the_state_branch():
+    ctx = Ctx()
+    ctx.host = type("H", (), {"repo": "o/p"})()
+    branch = ctx.cfg["storage"]["branch"]
+    assert design.state_url(ctx) == f"https://github.com/o/p/tree/{branch}/tickets/7/design"
+    assert design.state_url(ctx, "design/spec.md") == f"https://github.com/o/p/blob/{branch}/tickets/7/design/spec.md"
+    assert design._img(ctx, "a.png", "A").startswith(f'<img src="https://github.com/o/p/blob/{branch}/tickets/7/design/shown/a.png?raw=true"')
 
 
 def test_the_design_system_comes_from_the_project_first(tmp_path):
@@ -267,15 +334,15 @@ def test_the_design_system_comes_from_the_project_first(tmp_path):
 
 
 def test_pictures_are_named_after_their_screens(tmp_path):
-    ctx = Ctx()
-    folder = tmp_path / "design" / "7"
+    ctx = Ctx(run_dir=tmp_path)
+    folder = tmp_path / "design"
     folder.mkdir(parents=True)
     (folder / "aB3.png").write_bytes(fake.PNG)
     (folder / "x9.png").write_bytes(fake.PNG)
-    screens = design.name_pictures(ctx, tmp_path, [{"name": "Settings, empty", "node": "aB3", "tasks": ["T1"]},
+    screens = design.name_pictures(ctx, [{"name": "Settings, empty", "node": "aB3", "tasks": ["T1"]},
                                                    {"name": "Settings, empty", "node": "x9"},
                                                    {"name": "Not exported", "node": "zz"}])
-    assert [s["file"] for s in screens] == ["design/7/settings-empty.png", "design/7/settings-empty-2.png"]
+    assert [s["file"] for s in screens] == ["design/settings-empty.png", "design/settings-empty-2.png"]
     assert sorted(p.name for p in folder.iterdir()) == ["settings-empty-2.png", "settings-empty.png"]
 
 

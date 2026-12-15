@@ -216,13 +216,20 @@ def candidates(ctx: Ctx, wt: Path, captured: dict | None = None) -> list[dict]:
     for p in _pictures(inbox(ctx)):
         side, key = _pair(p.stem)
         found.append({"path": p, "source": "agent", "side": side, "key": key, "title": key})
+    from . import design
+    if design.on_state(ctx.status.get("design")):
+        # The designer's pictures of the screens, in the ticket's design folder on the state branch (not shown/: the
+        # small copies of the same pictures).
+        for p in sorted(design.folder(ctx).glob("*")):
+            if p.is_file() and p.suffix.lower() in IMAGES:
+                rel = design.state_path(ctx, f"{design.FOLDER}/{p.name}")
+                found.append({"path": p, "source": "design", "side": None, "key": p.stem, "title": p.stem, "rel": rel})
     base = ctx.status.get("base_sha")
     if base:
         try:
             changed = gitops.changed_files(wt, base)
         except gitops.GitError:
             changed = []
-        from . import design
         for rel in changed:
             p = wt / rel
             if p.suffix.lower() in IMAGES and p.is_file():
