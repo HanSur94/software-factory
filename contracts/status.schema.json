@@ -289,6 +289,20 @@
       "type": "string",
       "description": "The commit of the base the factory last merged in because GitHub reported the pull request as conflicting; the same conflict on the same base is not tried again."
     },
+    "update_conflict": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The head GitHub's update-branch refused because of a merge conflict; it is not asked again, the orchestrator treats the pull request as conflicting (deliver.update_base)."
+    },
+    "merge_retry": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "GitHub's refusals of the merge (deliver._refusal): the base commit they were counted on, how often per reason, and when the sweep may try again (next)."
+    },
     "conflict_rounds": {
       "type": "integer",
       "minimum": 0,

@@ -640,6 +640,26 @@
           "type": "boolean",
           "description": "Post the reviewer's findings as a review on the pull request, blocking ones on their lines (factory/prreview.py)."
         },
+        "merge_retry": {
+          "type": "object",
+          "description": "How the orchestrator tries a merge again that GitHub refused for now (deliver.retry_due).",
+          "additionalProperties": false,
+          "properties": {
+            "backoff_minutes": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0
+              },
+              "description": "Pauses between the tries, per ticket and reason; the last one repeats. Empty: every sweep."
+            },
+            "hold_after": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "After this many refusals for the same reason on the same base commit the pull request is held (merge_held) for the PR agent or the owner. 0: never."
+            }
+          }
+        },
         "merge_lock": {
           "description": "One automatic merge at a time per base branch (factory/mergelock.py). false switches it off.",
           "type": [

@@ -305,7 +305,7 @@ Der Merge eines Tickets bei der Auslieferung folgt den Regeln in `delivery.auto_
 - die Änderung hat keine geschützten Pfade angefasst
 - der Branch enthält den aktuellen Basis-Branch; hat sich dieser inzwischen bewegt, wird er eingearbeitet und die Checks laufen erneut
 
-Ist eine Regel nicht erfüllt, bleibt der Pull Request offen, und der Kommentar am Issue nennt den Grund; im Dark-Modus übernimmt ihn dann der PR-Agent, prüft ihn und merged ihn nach seinen eigenen Regeln. Neue Projekte starten ohne Auto-Merge.
+Lehnt GitHub den Merge vorerst ab (Checks laufen noch, der Branch liegt hinter der Basis), versucht der Orchestrator es mit wachsendem Abstand wieder (`delivery.merge_retry`, Standard 15, 30, 60, 120 Minuten); nach `hold_after` Ablehnungen aus demselben Grund auf demselben Stand der Basis (Standard 5) bleibt der Pull Request für den PR-Agenten oder dich. Ist eine Regel nicht erfüllt, bleibt der Pull Request offen, und der Kommentar am Issue nennt den Grund; im Dark-Modus übernimmt ihn dann der PR-Agent, prüft ihn und merged ihn nach seinen eigenen Regeln. Neue Projekte starten ohne Auto-Merge.
 
 ## Mehr Autonomie
 
@@ -330,7 +330,7 @@ overrides:
 - **Orchestrator** (`python3 -m factory orchestrate`, im Aufruf-Workflow nach Zeitplan): schaut nach allen Tickets des Projekts und
   - startet Tickets neu, deren Lauf abgebrochen ist (kein Lauf und seit `orchestrator.stale_minutes` kein Ereignis; ein neuerer Lauf lässt es nur warten, solange er noch der eigene des Tickets sein kann: nicht der Lauf eines anderen Tickets, kein Review und kein Orchestrator-Lauf, und nicht älter als `stale_minutes`) oder die an einem Fehler der Maschinerie hängen geblieben sind, höchstens `orchestrator.max_auto_restarts` Mal; Stopps, die an der Arbeit liegen (Budget, Nacharbeitsrunden, Richter), bleiben für dich;
   - holt CI-Ergebnisse nach, die nie angekommen sind (rot: Nacharbeit, grün: Merge);
-  - bringt ausgelieferte Pull Requests, die GitHub als Merge-Konflikt mit der Basis meldet, selbst wieder auf den Stand: der nächste Lauf arbeitet die Basis ein, der Implementierer löst den Konflikt (Phase `rework_base`), danach prüfen Checks, Review und Richter neu. Höchstens einmal pro Commit der Basis, nur bei freiem Platz und Tagesbudget; ein Konflikt, der bleibt, wartet auf dich;
+  - bringt ausgelieferte Pull Requests, die GitHub als Merge-Konflikt mit der Basis meldet, selbst wieder auf den Stand: der nächste Lauf arbeitet die Basis ein, der Implementierer löst den Konflikt (Phase `rework_base`), danach prüfen Checks, Review und Richter neu. Höchstens einmal pro Commit der Basis, nur bei freiem Platz und Tagesbudget; ein Konflikt, der auf einem schon eingearbeiteten Stand der Basis bleibt (oder bei dem GitHubs Update-Branch ablehnt), bleibt für die Reparatur-Runde des PR-Agenten oder für dich, und der Merge wird nicht mehr versucht;
   - gibt freie Plätze an wartende Tickets.
 
   Plätze und Geld begrenzen `limits.max_parallel_tickets` und `limits.daily_budget_usd` (Ausgaben aller Tickets eines UTC-Tages). Ein Ticket ohne Platz wartet mit dem Label `factory:queued`; jeder Lauf, der endet, startet das älteste wartende selbst, der Zeitplan ist nur das Netz darunter.

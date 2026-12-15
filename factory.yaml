@@ -336,6 +336,13 @@ delivery:
   # Wie oft die Factory einen Merge-Konflikt ihres Pull Requests mit der Basis selbst auflöst (je neuem Stand
   # der Basis eine Runde); danach bleibt er für dich.
   max_conflict_rounds: 3
+  # Lehnt GitHub einen Merge vorerst ab (Merge abgelehnt, Branch nicht aktualisierbar, Merge-Queue nimmt ihn
+  # nicht), versucht der Orchestrator es mit wachsendem Abstand wieder (Minuten; der letzte Abstand wiederholt
+  # sich). Nach hold_after Ablehnungen aus demselben Grund auf demselben Stand der Basis bleibt der Pull Request
+  # für den PR-Agenten oder dich. hold_after: 0 heißt nie; backoff_minutes: [] versucht es bei jedem Lauf.
+  merge_retry:
+    backoff_minutes: [15, 30, 60, 120]
+    hold_after: 5
   # Ein Merge nach dem anderen je Basis-Branch: Basis einarbeiten, Checks und Merge laufen unter einer Sperre,
   # damit zwei Tickets, die gleichzeitig fertig werden, je auf dem Stand des anderen geprüft sind
   # (factory/mergelock.py). Ein Lauf wartet so lange auf die Sperre; danach merged der Orchestrator.

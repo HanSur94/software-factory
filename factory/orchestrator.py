@@ -19,8 +19,10 @@ a schedule in the project's caller workflow and repairs what no event reports:
   in, or that GitHub's update-branch refused, is handed on as merge_held for the PR agent's fix
   round or the owner, and its merge is not tried again;
 - a delivered pull request that is only behind its base is brought up to date by GitHub, and a
-  merge GitHub refused for now (merge_waiting) is tried again; a deliver that merges starts
-  a sweep at once, so the others need not wait for the schedule;
+  merge GitHub refused for now (merge_waiting) is tried again, with a growing pause between the
+  tries (delivery.merge_retry); after hold_after refusals for the same reason on the same base it
+  is held for the PR agent or the owner. A deliver that merges starts a sweep at once, so the
+  others need not wait for the schedule;
 - waiting tickets get the slots that are free.
 
 Restarts are counted per ticket (orchestrator.max_auto_restarts); after that a ticket
@@ -317,6 +319,17 @@ def sweep(ctx, ticket_ctx) -> dict:
     from . import aftermerge
     aftermerge.sweep(ctx, ticket_ctx, done, decisions)   # a merge that turned the base red; the merge queue
     room = _room(ctx, len(running))   # slots a conflicted pull request may take in this sweep
+    heads: dict[str, str | None] = {}   # the newest commit of each base branch, asked once per sweep
+
+    def due(status: dict) -> bool:
+        """Whether a merge GitHub refused may be tried again now (deliver.retry_due: a growing pause)."""
+        if not (status.get("merge_retry") or {}).get("next"):
+            return True
+        branch = status.get("base_branch") or host.default_branch()
+        if branch not in heads:
+            heads[branch] = host.branch_head(branch)
+        return deliver.retry_due(status, heads[branch])
+
     checked = 0
     taken_over = set()
     for number in ctx.store.unsaved_tickets():
@@ -401,7 +414,7 @@ def sweep(ctx, ticket_ctx) -> dict:
             if may_merge and pr.get("merge_state") == "behind" and state != "red":
                 # The branch protection wants the newest base before a merge: no need to wait for checks that would
                 # have to run again on the updated branch anyway.
-                updated = deliver.update_base(ticket_ctx(number), sha)
+                updated = deliver.update_base(ticket_ctx(number), sha) if due(status) else "later"
                 if updated == "updated":
                     done["ci"].append((number, "updated"))
                     decisions.append({"ticket": number, "action": "ci", "why": f"Branch hinter {status.get('base_branch')}: "
@@ -427,12 +440,12 @@ def sweep(ctx, ticket_ctx) -> dict:
                     decisions.append({"ticket": number, "action": "ci",
                                       "why": f"CI-Ergebnis nachgeholt: {failed[0]} rot, {outcome}"})
             elif no_ci and may_merge:   # GitHub refused at delivery (branch behind, mergeability unknown): try again
-                if deliver.retry_merge(ticket_ctx(number)) == "merged":
+                if due(status) and deliver.retry_merge(ticket_ctx(number)) == "merged":
                     done["ci"].append((number, "merged"))
                     decisions.append({"ticket": number, "action": "ci",
                                       "why": "gemergt ohne CI des Projekts: nur die Prüfungen der Factory (allow_without_ci)"})
-            elif state == "green" and may_merge and hold:   # GitHub refused for now: try again
-                if deliver.retry_merge(ticket_ctx(number)) == "merged":
+            elif state == "green" and may_merge and hold:   # GitHub refused for now: try again, with a growing pause
+                if due(status) and deliver.retry_merge(ticket_ctx(number)) == "merged":
                     done["ci"].append((number, "merged"))
                     decisions.append({"ticket": number, "action": "ci", "why": f"gemergt, nachdem GitHub warten ließ ({hold[1]})"[:300]})
             elif state == "green" and may_merge:
