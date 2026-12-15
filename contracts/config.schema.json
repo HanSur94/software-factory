@@ -249,6 +249,12 @@
         },
         "design_check": {
           "$ref": "#/$defs/role"
+        },
+        "security_triage": {
+          "$ref": "#/$defs/role"
+        },
+        "security": {
+          "$ref": "#/$defs/role"
         }
       }
     },
@@ -853,12 +859,27 @@
           "additionalProperties": {
             "type": "object",
             "properties": {
-              "input": { "type": "number", "minimum": 0 },
-              "cached_input": { "type": "number", "minimum": 0 },
-              "cache_write": { "type": "number", "minimum": 0 },
-              "output": { "type": "number", "minimum": 0 }
+              "input": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cached_input": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cache_write": {
+                "type": "number",
+                "minimum": 0
+              },
+              "output": {
+                "type": "number",
+                "minimum": 0
+              }
             },
-            "required": ["input", "output"],
+            "required": [
+              "input",
+              "output"
+            ],
             "additionalProperties": false
           }
         },
@@ -867,7 +888,9 @@
           "type": "object",
           "additionalProperties": {
             "type": "object",
-            "additionalProperties": { "$ref": "#/$defs/model" }
+            "additionalProperties": {
+              "$ref": "#/$defs/model"
+            }
           }
         },
         "versions": {
@@ -898,7 +921,10 @@
               "type": "string"
             },
             "engine": {
-              "enum": ["docker", "podman"]
+              "enum": [
+                "docker",
+                "podman"
+              ]
             },
             "network": {
               "description": "The container network of a run: bridge, none, or a network set up on the runner.",
@@ -908,7 +934,10 @@
             "args": {
               "description": "Further arguments of the engine's run command, such as --cpus 4.",
               "type": "array",
-              "items": { "type": "string", "minLength": 1 }
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           }
         },
@@ -1089,7 +1118,10 @@
           "description": "An interface change without pictures gets the photographer once per ticket."
         },
         "playwright": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "description": "Version of Playwright for Python that the factory installs for the screenshot helper (factory/tools.py); empty: none."
         }
       }
@@ -1353,6 +1385,105 @@
               "minLength": 1
             },
             "description": "A command that opens a document in the server's app, the file's path appended (Pencil: open -g -a Pen). The designer's document is opened with it before the run."
+          }
+        }
+      }
+    },
+    "maintenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Stations that are not tied to a ticket and open pull requests of their own (factory/maintenance.py).",
+      "properties": {
+        "security": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The security station (factory/security.py).",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "after_each_merge": {
+              "type": "boolean",
+              "description": "One run per merged pull request, over its diff."
+            },
+            "every": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ],
+              "description": "How often the full scan runs: 7d, 12h, a number of days, or off."
+            },
+            "skip_paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "merge": {
+              "enum": [
+                "review",
+                "auto"
+              ]
+            },
+            "merge_dependencies": {
+              "enum": [
+                "review",
+                "auto"
+              ]
+            },
+            "budget_usd": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "budget_full_scan_usd": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "scanners": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "semgrep",
+                  "bandit",
+                  "pip-audit",
+                  "npm-audit",
+                  "gitleaks"
+                ]
+              }
+            },
+            "semgrep_config": {
+              "type": "string",
+              "minLength": 1
+            },
+            "scanner_timeout_s": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "max_prs": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "check_rounds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_runs_per_sweep": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "quiet_model": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/model"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
           }
         }
       }

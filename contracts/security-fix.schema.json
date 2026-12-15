@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "security-fix/1",
+  "description": "Front matter of the security station's report on one fix (stations/security.md). The factory writes the pull request from it.",
+  "type": "object",
+  "required": ["schema", "title", "risk", "proof", "change"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "security-fix/1" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "risk": { "type": "string", "minLength": 1 },
+    "proof": { "type": "string", "minLength": 1 },
+    "change": { "type": "string", "minLength": 1 },
+    "behaviour_change": { "type": ["string", "null"] },
+    "workflow_change": { "type": ["string", "null"], "description": "A change to a protected path (.github/, .factory/) the fix needs, proposed for the owner." },
+    "tests": { "type": "array", "items": { "type": "string" } }
+  }
+}

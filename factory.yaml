@@ -162,6 +162,27 @@ roles:
     budget_usd: 4.00
     timeout_minutes: 12
     skills: ["floorplan:floorplan"]
+  security_triage:                 # Sicherheits-Station (maintenance.security): sortiert die Funde der Scanner, ändert nichts
+    model: claude-opus-5-5
+    effort: medium
+    prompt: stations/security-triage.md
+    tools: read
+    budget_usd: 1.00
+    timeout_minutes: 20
+    sensitive_skills: [security-review]
+  security:                        # Sicherheits-Station: beweist einen Fund mit einem Test, behebt ihn, öffnet einen PR
+    model: claude-opus-5-5
+    effort: medium
+    prompt: stations/security.md
+    tools: write
+    budget_usd: 2.00
+    timeout_minutes: 45
+    skills:
+      - superpowers:test-driven-development
+      - superpowers:systematic-debugging
+    skill_when:
+      superpowers:test-driven-development: "before you change code: write the test that shows the finding first"
+      superpowers:systematic-debugging: "only when a test, build or check fails and the cause is not obvious at a glance"
   escalation:                      # übernimmt die Nacharbeit nach "escalate_after" Runden
     model: claude-fable-5-2
     effort: high
@@ -605,4 +626,39 @@ backlog:
   closed_days: 30
   sources: [README.md, docs/]
 
-
+# ---- Wartung: Stationen ohne Ticket, die Code ändern und eigene Pull Requests öffnen (factory/maintenance.py) ----
+# Ein Lauf arbeitet auf einem eigenen Branch factory/maint-<Station>-<JJJJMMTT>[-n] vom aktuellen Basis-Branch:
+# Station mit Schreibrechten, Schutz von .github/ und .factory/, die Checks des Projekts müssen grün sein (sonst wird
+# nichts gepusht), der Reviewer liest den Diff, dann Push und Pull Request. Den Pull Request übernimmt der PR-Agent
+# (pr_agent oben) wie jeden anderen: Review, Reparatur-Runden, Merge-Prüfung.
+#   merge: review  der Pull Request bekommt das Label pr_agent.hold_label und wartet auf dich; entfernst du das
+#                  Label, merged der PR-Agent ihn, sobald seine Prüfung besteht (pr_agent.mode: merge)
+#   merge: auto    der PR-Agent merged ihn, sobald seine Prüfung besteht (pr_agent.mode: merge)
+# Kosten zählen zum Tagesbudget (limits.daily_budget_usd); Läufe, Funde und Kosten stehen auf dem Board beim Orchestrator.
+maintenance:
+  # Die Sicherheits-Station (factory/security.py): prüft jeden gemergten Pull Request über dessen Diff, behebt, was
+  # sie findet, und öffnet eigene Pull Requests; einmal pro Zeitraum (every) der ganze Code samt Abhängigkeiten.
+  # Ausgelöst vom Job "maintenance" in der factory.yml des Projekts (Pull Request gemergt), und im Orchestrator für
+  # jeden Merge nach der Marke "geprüft bis Commit X", der noch keinen Lauf hatte. Übersprungen: ihre eigenen und
+  # die der Doku-Station, Pull Requests nur mit Dokumentation (skip_paths) und solche ohne Code.
+  # Zuerst die Scanner (ohne Modell; nur die, die auf dem Runner installiert sind, ein fehlender wird übersprungen),
+  # dann sortiert das Modell, beweist jeden echten Fund mit einem Test und behebt ihn: ein Pull Request je Fund oder
+  # kleiner Gruppe, Abhängigkeiten in einem eigenen. Was sich nicht sicher beheben lässt, wird ein Issue (privates
+  # Repo, Label security) oder ein Entwurf einer Sicherheitsmeldung (öffentliches Repo; braucht FACTORY_PUSH_TOKEN mit
+  # dem Recht "Repository security advisories: write").
+  security:
+    enabled: false
+    after_each_merge: true         # ein Lauf je gemergtem Pull Request, über dessen Diff
+    every: 7d                      # Vollscan; 12h, 7d, off
+    skip_paths: ["docs/", "README.md", "CHANGELOG.md"]   # Pull Requests nur mit diesen Pfaden werden übersprungen
+    merge: review                  # review oder auto, siehe oben
+    merge_dependencies: auto       # Updates von Abhängigkeiten (eigener Pull Request): review oder auto
+    budget_usd: 2.00               # je Lauf nach einem Merge
+    budget_full_scan_usd: 8.00     # je Vollscan
+    scanners: [semgrep, pip-audit, npm-audit, gitleaks]   # auch bandit; nur was installiert ist, läuft
+    semgrep_config: p/default      # Regelsatz von semgrep (--config)
+    scanner_timeout_s: 600         # je Scanner
+    max_prs: 3                     # so viele Pull Requests öffnet ein Lauf höchstens; der Rest kommt im nächsten
+    check_rounds: 2                # so oft bekommt die Station die Logs roter Checks, dann wird nichts gepusht
+    max_runs_per_sweep: 1          # so viele Läufe startet ein Lauf des Orchestrators höchstens
+    quiet_model: claude-sonnet-5-5 # fanden die Scanner nichts Neues, sortiert ein günstigeres Modell

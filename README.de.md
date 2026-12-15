@@ -411,6 +411,29 @@ gh secret set FACTORY_PUSH_TOKEN --repo OWNER/REPO
 
 Die `factory.yml` aus `templates/product/` gibt das Secret an die Jobs `ticket`, `orchestrate` und `pr`; eine ältere `factory.yml` braucht dort unter `secrets:` die Zeile `FACTORY_PUSH_TOKEN: ${{ secrets.FACTORY_PUSH_TOKEN }}`. Das Token bekommen die Jobs, die pushen (Arbeit, Zusammenführen, Auslieferung, Orchestrator und PR-Agent); der Richter, der den Code des Produkts ausführt, bekommt es nicht. Agenten und die Checks des Projekts starten mit einer bereinigten Umgebung und sehen es nie, und aus allem, was die Factory aufschreibt, wird es entfernt. Ein Token, das GitHub ablehnt (abgelaufen oder ohne Zugriff), hält kein Ticket auf: Dann pusht der Job-Token, wie ohne das Secret. Dateien unter `.github/workflows/` kann das Token nur ändern, wenn du ihm zusätzlich „Workflows: Read and write“ gibst; die Factory ändert sie nie.
 
+## Wartungs-Stationen
+
+Stationen, die zu keinem Ticket gehören und trotzdem Code ändern und eigene Pull Requests öffnen (`factory/maintenance.py`). Jeder Lauf arbeitet auf einem Branch `factory/maint-<Station>-<JJJJMMTT>[-n]` vom aktuellen Basis-Branch: die Station mit Schreibrechten, der Schutz, der `.github/` und `.factory/` zurücksetzt, die Checks des Projekts (nach `check_rounds` Versuchen noch rot: es wird nichts gepusht), der Reviewer auf dem Diff (blockierende Punkte gehen einmal an die Station zurück), dann Push und Pull Request. Der Branch hat keine Ticketnummer, also übernimmt der PR-Agent den Pull Request wie jeden anderen: Review, Reparatur-Runden, Merge-Prüfung. Mit `merge: review` trägt der Pull Request das Label `do-not-merge` (`pr_agent.hold_label`) und wartet auf dich; entfernst du das Label, merged ihn der PR-Agent, sobald seine Prüfung besteht. Mit `merge: auto` merged ihn der PR-Agent selbst (beides braucht `pr_agent.mode: merge`). Läufe, Funde und Kosten stehen im Orchestrator-Panel des Boards und zählen zu `limits.daily_budget_usd`; jeder Lauf liegt unter `maint/<Station>/runs/` auf dem State-Branch.
+
+**Sicherheits-Station** (`maintenance.security`, standardmäßig aus, `factory/security.py`): Nach jedem gemergten Pull Request prüft sie dessen Diff, und alle `every` (Standard `7d`) das ganze Repository samt Abhängigkeiten.
+
+```yaml
+overrides:
+  maintenance:
+    security:
+      enabled: true
+      merge: review              # Sicherheits-Fixes warten auf dich; auto: der PR-Agent merged sie
+      merge_dependencies: auto   # Updates von Abhängigkeiten, in einem eigenen Pull Request
+      scanners: [semgrep, pip-audit, npm-audit, gitleaks]   # auch bandit; nur installierte laufen
+```
+
+- *Vorgehen:* Zuerst laufen die Scanner, ohne Modell; einer, der auf dem Runner fehlt, wird mit einem Hinweis übersprungen. Eine Triage ohne Schreibrechte (`stations/security-triage.md`) sortiert Fehlalarme mit Begründung aus, ergänzt, was die Scanner im geänderten Code übersehen, und gruppiert die echten Funde. Jede Gruppe, höchstens `max_prs` je Lauf und die schwersten zuerst, wird ein Pull Request (`stations/security.md`): ein Test, der den Fund beweist, wo das geht, die Behebung der Ursache, grüne Checks und eine Beschreibung von Risiko, Beweis und Änderung. Updates von Abhängigkeiten bekommen einen eigenen Pull Request.
+- *Nicht behebbare Funde:* ein Issue mit dem Label `security` in einem privaten Repository; ein Entwurf einer Sicherheitsmeldung (Security Advisory) in einem öffentlichen, damit keine Details eines Angriffs veröffentlicht werden. Das Token des Jobs darf keine Advisories schreiben: Gib `FACTORY_PUSH_TOKEN` das Recht "Repository security advisories: write", sonst öffnet die Station ein Issue, das nur sagt, dass ein Fund dich braucht, ohne Details. In einem öffentlichen Repository bleiben die Sitzungen der Station auf dem Runner, und der State-Branch enthält keine Titel von Funden.
+- *Keine Doppelten, keine Konflikte:* Jeder Fund hat einen Fingerabdruck; einer mit offenem Pull Request oder Issue, oder einer, der in den letzten 30 Tagen als Fehlalarm verworfen wurde, wird nicht noch einmal aufgenommen. Dateien, die offene Pull Requests oder laufende Tickets ändern, bleiben in diesem Lauf unberührt.
+- *Übersprungen:* die eigenen Pull Requests der Wartungs-Stationen, Pull Requests, die nur `skip_paths` ändern (Dokumentation), und Pull Requests ohne Code.
+- *Auslöser:* Der Job `maintenance` der `factory.yml` startet `maintenance.yml`, wenn ein Pull Request gemergt wird (`after-merge:<N>`); dessen Arbeits-Job läuft nur, wenn eine Wartungs-Station eingeschaltet ist. Ein Merge mit dem Token des Jobs startet keinen Workflow, und ein Lauf kann scheitern: Der Orchestrator führt eine Marke ("geprüft bis Commit X") und startet für jeden Merge danach, der noch keinen Lauf hatte, einen (höchstens `max_runs_per_sweep` je Lauf), und den Vollscan, wenn er fällig ist, über die Eingabe `maintenance` der `factory.yml` (`security:pr:<N>`, `security:full`; auch von Hand). Eine `factory.yml` ohne diese Eingabe bekommt den Lauf im eigenen Job des Orchestrators.
+- *Eine ältere factory.yml eines Projekts:* Ergänze die Eingabe `maintenance` unter `workflow_dispatch`, `&& !inputs.maintenance` im `if:` des Jobs `ticket`, `|| inputs.maintenance` in der `concurrency`-Gruppe und den Job `maintenance` aus `templates/product/.github/workflows/factory.yml`.
+
 ## Ein Projekt anbinden
 
 Am einfachsten über die Web-Oberfläche: im Board oben rechts „+ Projekt verbinden" (oder `http://127.0.0.1:8787/settings#verbinden`).

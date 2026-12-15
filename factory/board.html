@@ -2082,6 +2082,9 @@ const ACTION = { started: ["▶", "gestartet", "acc"], restarted: ["↻", "neu a
                  pr_fix: ["↻", "PR-Reparatur angestoßen", "acc"] };
 ACTION.reverted = ["↶", "Merge zurückgenommen", "bad"];   // its merge turned the base red (factory/aftermerge.py)
 ACTION.resumed = ["▶", "Auto-Merge läuft wieder", "ok"];   // the base is green again after a revert (aftermerge._recover)
+ACTION.maint = ["⚙", "Wartung", "acc"];                    // a maintenance station's run (factory/maintenance.py)
+// The maintenance stations by the key they use in a sweep's decisions and helpers.
+const MAINT = { security: "Sicherheits-Station" };
 const sinceMin = ts => (Date.now() - Date.parse(ts)) / 60000;
 
 // How the orchestrator is doing: on time, late, or never seen.
@@ -2376,8 +2379,8 @@ function sweepFold(p, sw, i) {
   const list = el("div", "decs");
   for (const x of sw.decisions.filter(x => !x.action.startsWith("pr_"))) {   // the PR agent's are in its own log
     const [mark, , tone] = ACTION[x.action] || ["·", x.action, ""];
-    const row = el("div", "dec"), num = el("button", "linkbtn", "#" + x.ticket); num.type = "button";
-    const target = x.action.startsWith("pr_") ? null : cards.find(c => c.number === x.ticket);
+    const row = el("div", "dec"), num = el("button", "linkbtn", x.station && !x.ticket ? (MAINT[x.station] || x.station) : "#" + x.ticket); num.type = "button";
+    const target = x.action.startsWith("pr_") || x.action === "maint" ? null : cards.find(c => c.number === x.ticket);
     if (target) num.onclick = () => { orchOpen = false; selected = key(target); draw(); };
     else if (x.url) num.onclick = () => window.open(x.url, "_blank", "noopener");   // a pull request of the PR agent
     else num.disabled = true;
@@ -2388,7 +2391,7 @@ function sweepFold(p, sw, i) {
   if (sw.checked) list.append(el("div", "hintline", `${sw.checked} Tickets angesehen` + (sw.decisions.length ? "" : ", bei keinem war etwas zu tun") + "."));
   const helpers = Object.entries(sw.helpers || {});
   helpers.forEach(([k, v]) => {
-    const line = el("div", "hintline", `${k === "backlog" ? "Backlog-Planer" : k === "map" ? "Kartograf" : k === "pr_agent" ? "PR-Agent" : k}: ${v}`);
+    const line = el("div", "hintline", `${k === "backlog" ? "Backlog-Planer" : k === "map" ? "Kartograf" : k === "pr_agent" ? "PR-Agent" : MAINT[k] || k}: ${v}`);
     if (k === "pr_agent" && p.pr_agent) {   // its own drawer says what it did
       const go = el("button", "linkbtn", " " + tx("pragent.open") + " ›"); go.type = "button";
       go.onclick = () => { orchOpen = false; backlogRun = null; prOpen = true; draw(); };

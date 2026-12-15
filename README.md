@@ -415,6 +415,29 @@ gh secret set FACTORY_PUSH_TOKEN --repo OWNER/REPO
 
 The `factory.yml` from `templates/product/` hands the secret to the jobs `ticket`, `orchestrate` and `pr`; an older `factory.yml` needs the line `FACTORY_PUSH_TOKEN: ${{ secrets.FACTORY_PUSH_TOKEN }}` under `secrets:` of those jobs. The jobs that push get the token (work, combine, deliver, the orchestrator and the PR agent); the judge, which runs the product's code, does not. Agents and the project's checks start with a scrubbed environment and never see it, and it is removed from everything the factory writes down. A token GitHub refuses (expired, or without access) does not stop a ticket: the job token pushes instead, as without the secret. The token cannot change files under `.github/workflows/` unless you also give it "Workflows: Read and write"; the factory never changes those.
 
+## Maintenance stations
+
+Stations that are not tied to a ticket and still change code and open pull requests of their own (`factory/maintenance.py`). Each run works on a branch `factory/maint-<station>-<YYYYMMDD>[-n]` from the current base: the station with write access, the guard that restores `.github/` and `.factory/`, the project's checks (red after `check_rounds` attempts: nothing is pushed), the reviewer on the diff (blocking points go back to the station once), then the push and the pull request. The branch has no ticket number, so the PR agent takes the pull request like any other: review, fix rounds, merge gate. With `merge: review` the pull request carries the label `do-not-merge` (`pr_agent.hold_label`) and waits for you; remove the label and the PR agent merges it once its gate passes. With `merge: auto` the PR agent merges it on its own (`pr_agent.mode: merge` needed either way). Runs, findings and cost appear in the orchestrator panel of the board and count against `limits.daily_budget_usd`; each run is kept under `maint/<station>/runs/` on the state branch.
+
+**Security station** (`maintenance.security`, off by default, `factory/security.py`): after every merged pull request it looks at that pull request's diff, and every `every` (default `7d`) at the whole repository and its dependencies.
+
+```yaml
+overrides:
+  maintenance:
+    security:
+      enabled: true
+      merge: review              # security fixes wait for you; auto: the PR agent merges them
+      merge_dependencies: auto   # dependency bumps, in a pull request of their own
+      scanners: [semgrep, pip-audit, npm-audit, gitleaks]   # also bandit; only installed ones run
+```
+
+- *Method:* the scanners run first, without a model; one that is not installed on the runner is skipped with a note. A read-only triage (`stations/security-triage.md`) drops false positives with a reason, adds what the scanners miss in the changed code, and groups the real findings. Each group, at most `max_prs` per run and the most severe first, becomes one pull request (`stations/security.md`): a failing test that proves the finding where that is possible, the fix of the cause, green checks, and a description of the risk, the proof and the change. Dependency bumps get a pull request of their own.
+- *Unfixable findings:* an issue with the label `security` in a private repository; a draft security advisory in a public one, so exploit details are not published. GitHub's job token cannot write advisories: give `FACTORY_PUSH_TOKEN` "Repository security advisories: write", otherwise the station opens an issue that says a finding needs you, without its details. In a public repository the station's sessions stay on the runner, and the state branch holds no finding titles.
+- *No duplicates, no conflicts:* each finding has a fingerprint; one with an open pull request or issue, or one dismissed as a false positive in the last 30 days, is not taken up again. Files that open pull requests or running tickets change are left alone in that run.
+- *Skipped:* the maintenance stations' own pull requests, pull requests that change only `skip_paths` (documentation) and pull requests without code.
+- *Triggers:* the job `maintenance` of `factory.yml` runs `maintenance.yml` when a pull request is merged (`after-merge:<N>`); its run job starts only when a maintenance station is on. A merge made with the job's token starts no workflow, and a run can fail: the orchestrator keeps a marker ("scanned up to commit X") and starts a run for every merge after it that has none yet (at most `max_runs_per_sweep` per sweep), and the full scan when it is due, through the input `maintenance` of `factory.yml` (`security:pr:<N>`, `security:full`; also by hand). A `factory.yml` without that input gets the run inside the orchestrator's own job.
+- *A project's factory.yml from before this:* add the input `maintenance` under `workflow_dispatch`, `&& !inputs.maintenance` to the `if:` of the job `ticket`, `|| inputs.maintenance` to the `concurrency` group, and the job `maintenance` from `templates/product/.github/workflows/factory.yml`.
+
 ## Connecting a project
 
 The easiest way is the web interface: "+ Projekt verbinden" at the top right of the board (or `http://127.0.0.1:8787/settings#verbinden`).

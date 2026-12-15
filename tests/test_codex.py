@@ -293,7 +293,7 @@ def test_the_runner_installs_codex_and_the_page_offers_it():
 
 
 def test_the_workflows_hand_the_codex_key_to_every_job_that_runs_an_agent():
-    for name in ("run-ticket.yml", "orchestrate.yml", "review-pr.yml"):
+    for name in ("run-ticket.yml", "orchestrate.yml", "review-pr.yml", "maintenance.yml"):
         text = (ROOT / ".github" / "workflows" / name).read_text()
         flow = yaml.safe_load(text)
         declared = flow[True]["workflow_call"]["secrets"]                    # yaml reads the key `on` as True
@@ -301,4 +301,4 @@ def test_the_workflows_hand_the_codex_key_to_every_job_that_runs_an_agent():
         # wherever a job gets Claude's key, it gets Codex's too
         assert text.count("CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}") == text.count("CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}") > 0, name
     template = (ROOT / "templates" / "product" / ".github" / "workflows" / "factory.yml").read_text()
-    assert template.count("CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}") == template.count("CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}") == 3
+    assert template.count("CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}") == template.count("CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}") == 4
