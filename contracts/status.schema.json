@@ -203,6 +203,16 @@
       "type": "object",
       "description": "The merge that was taken back: its commit, the revert's pull request, the red check and its run, and whether the ticket branch was restored."
     },
+    "judge_last": {
+      "type": ["object", "null"],
+      "description": "The result of the judge's last verdict: its round, the score and the failing scenario ids. Two failed verdicts in a row that agree stop the ticket (deliver.repeating).",
+      "properties": {
+        "round": { "type": ["integer", "null"] },
+        "passed": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "failing": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "rejudge_rounds": {
       "type": "integer",
       "minimum": 0,

@@ -63,9 +63,37 @@ def _pr_body(ctx: Ctx, verdict: dict | None) -> str:
     return "\n".join(parts)
 
 
-# Why a ticket stops when a judge in gate mode is still unsatisfied after the last round. A restart reads it
-# (pipeline._resume): only this stop means "one more round of rework with the judge's findings".
+# Why a ticket stops when a judge in gate mode is still unsatisfied after the last round, or gave the same result
+# twice in a row (repeating). A restart reads them (pipeline._resume): only these stops mean "one more round of
+# rework with the judge's findings", and only with a comment of the owner (pipeline._blind_restart).
 JUDGE_UNSATISFIED = i18n.every("gh.stop.judge_unsatisfied")   # in every language: a ticket keeps the one it stopped in
+JUDGE_STOPS = JUDGE_UNSATISFIED + i18n.every("gh.stop.judge_repeating")
+
+
+def _result(verdict: dict) -> dict:
+    """What two verdicts are compared by: the score and which scenarios failed."""
+    return {"passed": verdict["scenarios_passed"], "total": verdict["scenarios_total"],
+            "failing": sorted({f["id"] for f in verdict["failures"]})}
+
+
+def repeating(ctx: Ctx, verdict: dict, before: dict | None) -> bool:
+    """A failed verdict that says exactly what the one of an earlier round said: the same score and the same failing
+    scenarios. The rework in between changed nothing the judge can see, and another round without new information
+    would most likely end the same way (tickets went to round 10 with the same score every round). before: the
+    verdict on file before this one, for tickets whose status does not yet remember the last result.
+
+    A verdict of the same round (the judge looked again after a stop of the machinery, without rework in between)
+    is not a repetition."""
+    st = ctx.status
+    last = st.get("judge_last")
+    if last is None and before is not None and before.get("passed") is not None:
+        last = {"round": None, **_result(before)}
+    st["judge_last"] = {"round": st["round"], **_result(verdict)}
+    if verdict["passed"] is not False or not last or last.get("round") == st["round"]:
+        return False
+    if not ctx.cfg["pipeline"].get("stop_repeating_judge", True):
+        return False
+    return {k: last.get(k) for k in ("passed", "total", "failing")} == _result(verdict)
 
 
 def deliver(ctx: Ctx, verdict: dict | None) -> str:
@@ -73,7 +101,9 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
     if st["phase"] != "judge":
         print(f"[factory] nothing to deliver: ticket is in phase {st['phase']}", flush=True)
         return "skipped"
+    repeated = False
     if verdict is not None:
+        repeated = verdict["passed"] is not None and repeating(ctx, verdict, _verdict_on_file(ctx))
         contracts.write_json(ctx.run_dir / "verdict.json", verdict, "verdict")
         ctx.spend(float(verdict.get("cost_usd") or 0.0))
         outcome = "none" if verdict["passed"] is None else ("pass" if verdict["passed"] else "fail")
@@ -103,6 +133,15 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
     failed = verdict is not None and verdict["passed"] is False
     if failed and gate:
         symptoms = "\n".join(f"- {f['symptom']}" for f in verdict["failures"])
+        if repeated:
+            # Whatever the round count: the owner gives the next round something new to go on, or ends it.
+            ctx.emit("judge", "guard", outcome="repeating", detail=f"{verdict['scenarios_passed']}/{verdict['scenarios_total']}")
+            st["stopped"] = ctx.t("gh.stop.judge_repeating")
+            st["stopped_at"] = host.comment(ctx.t("gh.judge.repeating", round=st["round"], passed=verdict["scenarios_passed"],
+                                                  total=verdict["scenarios_total"], symptoms=symptoms, go=L("go")))
+            host.labels(add=[L("needs_human")], remove=[L("running")])
+            ctx.save("stopped: the judge repeats itself")
+            return "failed"
         if st["round"] < ctx.cfg["pipeline"]["max_judge_rounds"]:
             st["round"] += 1
             st["phase"], st["rework_rounds"] = "rework_judge", 0
@@ -117,6 +156,11 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
         ctx.save("stopped after the judge")
         return "failed"
     auto = int(ctx.cfg["pipeline"].get("advisory_judge_rounds") or 0)
+    if failed and not gate and repeated and st.get("judge_auto_rounds", 0) < auto:
+        # The rounds of an advisory judge end early: the pull request comes as it stands, with this note in it.
+        ctx.emit("judge", "guard", outcome="repeating", detail=f"{verdict['scenarios_passed']}/{verdict['scenarios_total']}")
+        ctx.note(ctx.t("gh.judge.repeating_advisory", passed=verdict["scenarios_passed"], total=verdict["scenarios_total"]))
+        st["judge_auto_rounds"] = auto
     if failed and not gate and st.get("judge_auto_rounds", 0) < auto:
         # An advisory judge does not hold the change back, but what it found is still worth one more try before
         # the owner sees the pull request: up to advisory_judge_rounds rounds, then it is delivered as it stands.
@@ -160,6 +204,15 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
     ctx.emit("pipeline", "pipeline", outcome="delivered", detail=url)
     ctx.save("delivered")
     return "delivered"
+
+
+def _verdict_on_file(ctx: Ctx) -> dict | None:
+    """The verdict of the judge's last round, before this round's replaces it."""
+    path = ctx.run_dir / "verdict.json"
+    try:
+        return contracts.read_json(path, "verdict") if path.exists() else None
+    except contracts.ContractError:
+        return None
 
 
 class BaseConflict(Exception):

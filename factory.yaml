@@ -206,6 +206,13 @@ pipeline:
   split_above_lines: 800
   escalate_after: 2
   max_judge_rounds: 2
+  # Kommt der Richter zweimal nacheinander zum selben Ergebnis (dieselbe Punktzahl, dieselben Szenarien fallen
+  # durch), hält das Ticket an und wartet auf einen Hinweis von dir, egal in welcher Runde. Ein beratender
+  # Richter bessert dann nicht weiter selbst nach.
+  stop_repeating_judge: true
+  # Ein Neustart nach „Richter nicht zufrieden“ ohne einen Kommentar von dir seit dem Halt hält sofort wieder an
+  # und bittet um einen Hinweis für den Implementierer, statt eine Runde ohne neue Information zu bezahlen.
+  judge_restart_needs_comment: true
   # Ein beratender Richter hält nichts auf. Mit einer Zahl > 0 bessert die Factory trotzdem so viele Runden
   # selbst nach, wenn er Fehlerbilder findet; danach kommt der Pull Request, wie er ist. Von Hand geht das
   # immer: Label `rework` bzw. „Nachbessern“ auf dem Board.

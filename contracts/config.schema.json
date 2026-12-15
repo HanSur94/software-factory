@@ -325,6 +325,14 @@
           "type": "integer",
           "minimum": 0
         },
+        "stop_repeating_judge": {
+          "description": "Two failed verdicts in a row with the same score and the same failing scenarios stop the ticket for the owner, whatever the round.",
+          "type": "boolean"
+        },
+        "judge_restart_needs_comment": {
+          "description": "A restart after the judge stayed unsatisfied, without a comment of the owner since the stop, stops again at once and asks for one.",
+          "type": "boolean"
+        },
         "max_ci_rounds": {
           "type": "integer",
           "minimum": 0

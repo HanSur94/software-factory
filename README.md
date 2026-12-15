@@ -167,6 +167,7 @@ The same values can be changed in the files. The most common moves:
 
 - **Change the model of a role:** the line `model` under `roles.<role>`.
 - **Arm a station:** `pipeline.modes`. `advisory` only reports, `gate` blocks and sends back, `off` skips. At the start plan check, review and judge are advisory; `python3 -m factory report` shows from when a station agrees with your verdict often enough.
+- **Judge rounds:** a judge as a gate sends the change back up to `pipeline.max_judge_rounds` times, then the ticket waits for you. It also stops as soon as two verdicts in a row have the same score and the same failing scenarios (`stop_repeating_judge`). Write a comment for the implementer before you start it again: a restart without one stops again at once (`judge_restart_needs_comment`).
 - **Swap runners:** `runtime.capabilities` says where a capability runs. A project names only the capability in its profile (`runtime: { work: unity }`).
 - **Differ for one project:** the `overrides` section in the project's profile.
 - **Choose the agent CLI:** `agent.harness` for all stations, `roles.<role>.harness` for a single one (also on the settings page, per station). There are `claude` (Claude Code) and `codex` (Codex CLI).
