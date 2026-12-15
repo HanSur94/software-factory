@@ -121,17 +121,20 @@ def references_note(found: list[tuple[str, Path, str]]) -> str:
 def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out: Path | None, loader, *,
                 readonly: bool, station: str | None = None, model: str | None = None,
                 effort: str | None = None, extra_dirs: tuple = (), sensitive: bool = False,
-                task: str | None = None, budget_cap: float | None = None, measures: list[str] | None = None):
+                task: str | None = None, budget_cap: float | None = None, measures: list[str] | None = None,
+                keep_fallback: bool = False):
     """Run one station: fresh agent, then validate the contract file it left behind.
 
     A broken file gets one repair attempt; a refusal or failure moves on to the
     role's fallback model. Everything is recorded as an event. `measures` names the quality measures
     (factory/quality.py) this run worked under, so the report can compare tickets with and without them.
+    A `model` given here replaces the role's and its fallback (the escalation), unless keep_fallback says the role's
+    fallback still applies (a model chosen by the size of the change).
     """
     rc = ctx.cfg["roles"][role]
     name = station or role
     attempts = [(model or rc["model"], effort or rc.get("effort"))]
-    if not model and rc.get("fallback"):
+    if (not model or keep_fallback) and rc.get("fallback") and rc["fallback"] != attempts[0][0]:
         attempts.append((rc["fallback"], rc.get("effort")))
 
     loaded, usable, scripts = station_skills(ctx, rc, sensitive)
@@ -458,6 +461,20 @@ def photograph(ctx: Ctx, cwd: Path, files: list[str]) -> str:
     return " ".join(str(report or "").split())[:400] or "keine Bilder gespeichert"
 
 
+def by_size(ctx: Ctx, role: str) -> tuple[str | None, str | None]:
+    """The model (and effort) for a role by the size of the change: roles.<role>.by_size, a list of
+    {max_lines, model, effort?}; the first entry the change's lines fit into wins. (None, None): the role's own model,
+    also when the lines were not counted. A small diff rarely needs the strongest model: in one project the reviewer
+    on Opus was a quarter of all cost and approved three of four changes."""
+    lines = ctx.status.get("changed_lines")
+    if lines is None:
+        return None, None
+    for entry in ctx.cfg["roles"][role].get("by_size") or []:
+        if lines <= int(entry["max_lines"]):
+            return entry["model"], entry.get("effort")
+    return None, None
+
+
 def review(ctx: Ctx, cwd: Path, ticket: dict) -> dict:
     out = ctx.run_dir / "review.md"
     sensitive = bool(ticket.get("sensitive"))
@@ -470,8 +487,10 @@ def review(ctx: Ctx, cwd: Path, ticket: dict) -> dict:
         "sensitive_block": ("The ticket is marked sensitive: also review for security problems "
                             "(input handling, secrets, access checks, data loss)." if sensitive else ""),
     }
+    model, effort = by_size(ctx, "reviewer")
     _, loaded = run_station(ctx, "reviewer", ctx.cfg["roles"]["reviewer"]["prompt"], values, cwd, out,
-                            lambda p: contracts.read_frontmatter(p, "review"), readonly=True, sensitive=sensitive)
+                            lambda p: contracts.read_frontmatter(p, "review"), readonly=True, sensitive=sensitive,
+                            model=model, effort=effort, keep_fallback=True)
     return loaded[0]
 
 

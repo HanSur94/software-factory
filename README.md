@@ -166,6 +166,7 @@ The page is the only part of the board that writes. It accepts only requests tha
 The same values can be changed in the files. The most common moves:
 
 - **Change the model of a role:** the line `model` under `roles.<role>`.
+- **The reviewer's model by the size of the change:** `roles.reviewer.by_size: [{ max_lines: 300, model: claude-sonnet-5-5 }]`. The first entry the change's lines fit into wins (an entry may also set `effort`); a larger change keeps the role's `model`, and its `fallback` still applies. Off by default. The reviewer's event records the model it ran with, its verdict event the changed lines, so the share of `changes` verdicts can be compared before it becomes a default.
 - **Arm a station:** `pipeline.modes`. `advisory` only reports, `gate` blocks and sends back, `off` skips. At the start plan check, review and judge are advisory; `python3 -m factory report` shows from when a station agrees with your verdict often enough.
 - **Swap runners:** `runtime.capabilities` says where a capability runs. A project names only the capability in its profile (`runtime: { work: unity }`).
 - **Differ for one project:** the `overrides` section in the project's profile.

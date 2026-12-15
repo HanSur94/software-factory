@@ -721,9 +721,14 @@ def _checks_and_review(ctx: Ctx, wt: Path) -> None:
         mode = ctx.mode("review")
         if mode == "off":
             return
+        try:   # the reviewer's model may depend on it (roles.reviewer.by_size)
+            checks.count_lines(ctx, wt)
+        except gitops.GitError:
+            pass
         result = stations.review(ctx, wt, ticket)
         ctx.emit("review", "verdict", outcome=result["verdict"], detail=f"{len(result['blocking'])} blocking",
-                 categories=quality.categories(result["blocking"]) or None)
+                 categories=quality.categories(result["blocking"]) or None,
+                 changed_lines=ctx.status.get("changed_lines"))   # to compare models chosen by size by outcome
         if result["verdict"] == "changes" and mode == "gate":
             findings = "\n".join(
                 f"- {f.get('file', '')}{':' + str(f['line']) if f.get('line') else ''} {f['text']}".replace("-  ", "- ")

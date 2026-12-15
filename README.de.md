@@ -166,6 +166,7 @@ Die Seite ist die einzige Stelle des Boards, die schreibt. Sie nimmt nur Anfrage
 Dieselben Werte lassen sich in den Dateien ändern. Die häufigsten Handgriffe:
 
 - **Modell einer Rolle ändern:** die Zeile `model` unter `roles.<rolle>`.
+- **Modell des Reviewers nach Größe der Änderung:** `roles.reviewer.by_size: [{ max_lines: 300, model: claude-sonnet-5-5 }]`. Der erste Eintrag, in den die geänderten Zeilen passen, gilt (ein Eintrag kann auch `effort` setzen); eine größere Änderung behält das `model` der Rolle, und ihr `fallback` gilt weiter. Standardmäßig aus. Das Ereignis des Reviewers nennt das Modell, mit dem er lief, das Ereignis seines Urteils die geänderten Zeilen: so lässt sich der Anteil der `changes`-Urteile vergleichen, bevor es Standard wird.
 - **Station scharf schalten:** `pipeline.modes`. `advisory` berichtet nur, `gate` blockiert und schickt zurück, `off` überspringt. Am Anfang sind Plan-Prüfung, Review und Richter beratend; `python3 -m factory report` zeigt, ab wann eine Station oft genug mit deinem Urteil übereinstimmt.
 - **Runner tauschen:** `runtime.capabilities` sagt, wo eine Fähigkeit läuft. Ein Projekt nennt in seinem Profil nur die Fähigkeit (`runtime: { work: unity }`).
 - **Für ein Projekt abweichen:** Abschnitt `overrides` im Profil des Projekts.

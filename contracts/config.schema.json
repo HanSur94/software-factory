@@ -127,6 +127,30 @@
             "pattern": "^[A-Za-z0-9_-]+$"
           }
         },
+        "by_size": {
+          "type": "array",
+          "description": "The model by the size of the change (changed lines, status changed_lines); the first entry the change fits into wins, a larger change keeps the role's model. Read by the reviewer. Off when missing.",
+          "items": {
+            "type": "object",
+            "required": [
+              "max_lines",
+              "model"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "max_lines": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "model": {
+                "$ref": "#/$defs/model"
+              },
+              "effort": {
+                "$ref": "#/$defs/effort"
+              }
+            }
+          }
+        },
         "references": {
           "type": "array",
           "description": "Reference packs (plugins with kind: reference) this role may read: their folder is added to the run, nothing is loaded as a plugin.",

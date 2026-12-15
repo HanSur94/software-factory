@@ -76,6 +76,10 @@ roles:
     tools: read
     budget_usd: 2.50
     timeout_minutes: 30
+    # Modell nach Größe der Änderung (geänderte Zeilen): der erste Eintrag, in den die Änderung passt, gilt; eine
+    # größere behält das Modell oben. Ohne by_size (Standard) prüft immer das Modell oben. Das gewählte Modell steht
+    # im Ereignis des Reviewers, die Zeilen im Ereignis seines Urteils.
+    # by_size: [{ max_lines: 300, model: claude-sonnet-5-5 }]
     skills: [code-review, "ui-ux-pro-max:ui-ux-pro-max"]
     sensitive_skills: [security-review]
     skill_when:
