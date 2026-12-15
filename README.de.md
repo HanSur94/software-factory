@@ -466,7 +466,7 @@ Ein kleines Kanban-Board zeigt alle Tickets nach ihrem Stand: Eingang, Planung, 
 python3 -m factory board
 ```
 
-Als Dienst, der beim Anmelden startet und nach einem Absturz wiederkommt (macOS): `setup/install-board-service.sh`.
+Als Dienst, der beim Anmelden startet und nach einem Absturz wiederkommt (macOS): `setup/install-board-service.sh`. Sein Log ist `~/Library/Logs/software-factory-board.log`; jede Zeile beginnt mit der Zeit, zu der sie geschrieben wurde (ISO 8601, UTC), damit sie sich Läufen und Ereignissen zuordnen lässt.
 
 **Das Board aktuell halten.** Tickets laufen immer mit dem neuesten Code der Factory (`run-ticket.yml@main`), das Board läuft mit dem Code, mit dem es gestartet wurde. Es kennt deshalb seinen eigenen Commit und schaut alle fünf Minuten nach `origin/main`. Ist es zurück, steht das in der Leiste jeder Seite: „Board läuft auf `e702b46`, `main` ist 3 Commits weiter“. „Aktualisieren und neu starten“ holt den neuen Stand (`git merge --ff-only origin/main`) und startet das Board neu; die Seite lädt neu, sobald es wieder antwortet. Angefasst wird nur ein sauberer Checkout von `main`. Steht der Checkout auf einem anderen Branch, hat er Änderungen ohne Commit oder eigene Commits, nennt das Board den Grund und ändert nichts.
 

@@ -331,7 +331,8 @@ def cmd_report(args) -> int:
 
 def cmd_board(args) -> int:
     """Kanban board of all tickets, served on this machine."""
-    from . import board
+    from . import board, logstamp
+    logstamp.install()   # the board's log is its output: every line gets the time it was written (UTC)
     cfg = load_config()
     conf = cfg.get("board") or {}
     repos = args.repos or conf.get("repos") or []
