@@ -305,21 +305,25 @@ NOTES = {
 
 GH_WAITS = (1.0, 3.0)   # seconds before the second and the third try
 TEMPORARY = re.compile(r"HTTP 50[0234]\b|bad gateway|gateway time-?out|service unavailable|timed out|timeout|"
-                       r"connection reset|connection refused|unexpected EOF|TLS handshake|"
+                       r"connection reset|connection refused|error connecting to|unexpected EOF|TLS handshake|"
                        r"secondary rate limit|abuse detection|submitted too quickly", re.I)
-NOT_ACCEPTED = re.compile(r"HTTP 50[0234]\b")   # GitHub answered that it did not take the request
+# GitHub answered that it did not take the request, or the request never reached it: gh says "error connecting to
+# <host>" when the host name could not be resolved, and a refused connection carried no request either.
+NOT_ACCEPTED = re.compile(r"HTTP 50[0234]\b|error connecting to|connection refused", re.I)
 
 
 def temporary(error) -> bool:
     return bool(TEMPORARY.search(str(error)))
 
 
-def gh(*args: str, retry: str = "read", timeout: float = 60, text: bool = True, input=None) -> subprocess.CompletedProcess:
+def gh(*args: str, retry: str = "read", timeout: float = 60, text: bool = True, input=None,
+       waits: tuple | None = None) -> subprocess.CompletedProcess:
     """Run gh, trying again after a temporary error. retry: "read" for a call that may be repeated freely;
     "unsent" for one that must not happen twice (starting a workflow): only an error that says GitHub did not
-    take the request is tried again, a timeout is not; "never" for a single try."""
+    take the request is tried again, a timeout is not; "never" for a single try. waits: the seconds before each
+    further try (GH_WAITS when not given); a loop in the background can afford to wait longer than a page."""
     proc = None
-    for wait in (*GH_WAITS, None):
+    for wait in (*(GH_WAITS if waits is None else waits), None):
         try:
             proc = subprocess.run(["gh", *args], text=text, capture_output=True, timeout=timeout, input=input)
         except subprocess.TimeoutExpired:
@@ -1617,6 +1621,11 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
     monitor = machine.Monitor(machine_cfg).start()
     cleaner = cleanup.Cleaner()
     scaler = runners.Scaler()   # how many runners a project has on this machine (settings page)
+    try:   # Spotlight would index every checkout of every runner here (factory/runners.py)
+        if quiet := runners.spotlight_off_everywhere():
+            print(f"[factory] Spotlight indexiert die Arbeitsordner dieser Runner nicht mehr: {', '.join(quiet)}", flush=True)
+    except OSError as exc:
+        print(f"[factory] Spotlight: {exc}", flush=True)
 
     def runners_now() -> list[dict]:
         return (monitor.tick() or {}).get("runners") or []

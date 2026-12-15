@@ -456,6 +456,7 @@ For projects that do not develop on the default branch or need a runner of their
   Running the suite in parallel (pytest-xdist's `-n auto`, `jest --maxWorkers`) pays only on a runner with cores to spare: give the work job a runner of its own or lower `limits.max_parallel_tickets`. A command that runs only the tests the base's change affects is just as possible; the project's CI on the pull request still runs the full suite.
 - **Slowly built folders:** `warm_dirs: [Library]` in the profile names folders that git ignores and that the project's tools rebuild only slowly (Unity's `Library/`). Every ticket folder and every parallel worker starts with a copy from the runner's checkout, on APFS as a clone without extra space. After green checks the runner takes over the newer state so that the next ticket starts warm.
 - **Own runner:** `runtime: { work: unity }` in the profile sends the work job to the runner of that capability. The small control jobs (route, deliver, CI report, orchestrator, outcome) run on GitHub's runners unless the calling workflow gives every `uses:` job `runner: '["factory-mac"]'`; then the whole factory runs on your own machines. On your own runners the checkout does not clear ignored folders such as Unity's `Library/`. There the agent runs without a sandbox and may only start the programs from `agent_commands`.
+- **Spotlight on a Mac with runners:** Spotlight indexes every new file, and a runner's `_work` folder gets new checkouts and build output with every job; with many runners its indexer (`mds_stores`) takes a noticeable share of the CPU. The board puts a `.metadata_never_index` file into the `_work` folder of every runner in your home folder (`~/actions-runner*`) when it starts and when the settings page adds a runner; `setup/install-board-service.sh` does the same. No administrator rights are needed, and only macOS is touched. If Spotlight still shows activity there, add the runner folders under System Settings → Spotlight → Privacy.
 
 After that: write an issue from the template and set the label `factory:go`. The label counts only if the owner of the repo sets it.
 
@@ -481,7 +482,7 @@ A small Kanban board shows all tickets by their state: intake, planning, impleme
 python3 -m factory board
 ```
 
-As a service that starts at login and comes back after a crash (macOS): `setup/install-board-service.sh`.
+As a service that starts at login and comes back after a crash (macOS): `setup/install-board-service.sh`. Its log is `~/Library/Logs/software-factory-board.log`; every line starts with the time it was written (ISO 8601, UTC), so a line can be matched to runs and events.
 
 **Keeping the board current.** Tickets always run with the factory's newest code (`run-ticket.yml@main`); the board runs the code it was started with. So it knows its own commit and looks at `origin/main` every five minutes. When it is behind, the bar of every page says so: "Board läuft auf `e702b46`, `main` ist 3 Commits weiter". "Aktualisieren und neu starten" takes the new code (`git merge --ff-only origin/main`) and restarts the board; the page reloads once it answers again. Only a clean checkout of `main` is touched. On another branch, with uncommitted changes or with commits of its own, the board names the reason and changes nothing.
 

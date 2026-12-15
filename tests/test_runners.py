@@ -79,7 +79,8 @@ def test_only_the_projects_own_runners_are_counted(home):
     assert [r["name"] for r in runners.local("owner/ck3", home)] == ["MacMini-factory-1"]
 
 
-def test_adding_copies_program_files_registers_with_the_labels_and_starts_the_service(home):
+def test_adding_copies_program_files_registers_with_the_labels_and_starts_the_service(home, monkeypatch):
+    monkeypatch.setattr(runners, "MACOS", False)   # the Spotlight marker has tests of its own, below
     fake = fake_for(home)
     result = runners.scale(REPO, 4, home, fake)
     assert result["added"] == ["MacMini-netloom-3", "MacMini-netloom-4"]
@@ -149,3 +150,39 @@ def test_state_lists_runners_here_and_elsewhere(home):
     s = runners.state(REPO, home, with_other)
     assert s["count"] == 2 and [r["status"] for r in s["runners"]] == ["online", "online"]
     assert s["elsewhere"] == [{"name": "MacBookPro-netloom-1", "status": "offline", "busy": False}]
+
+
+# ---- Spotlight -------------------------------------------------------------------------------------------------
+# A Mac with 15 runners: Spotlight's indexer (mds_stores) took about 28% CPU indexing checkouts and build output.
+
+def test_a_new_runner_keeps_spotlight_out_of_its_work_folder(home, monkeypatch):
+    monkeypatch.setattr(runners, "MACOS", True)
+    runners.scale(REPO, 3, home, fake_for(home))
+    work = home / "actions-runner-netloom-3" / "_work"
+    assert sorted(p.name for p in work.iterdir()) == [runners.NEVER_INDEX]   # the marker only, not the old checkout
+
+
+def test_every_registered_runner_here_gets_the_marker_once(home, monkeypatch):
+    monkeypatch.setattr(runners, "MACOS", True)
+    (home / "actions-runner-netloom-2" / "_work").rename(home / "gone")   # a runner that never ran a job yet
+    (home / "actions-runner-unregistered").mkdir()                        # no .runner: not a runner of anyone
+    assert runners.spotlight_off_everywhere(home) == ["actions-runner-factory-1", "actions-runner-netloom-1",
+                                                      "actions-runner-netloom-2"]
+    for folder in ("actions-runner-factory-1", "actions-runner-netloom-1", "actions-runner-netloom-2"):
+        assert (home / folder / "_work" / runners.NEVER_INDEX).is_file()
+    assert (home / "actions-runner-netloom-1" / "_work" / "big").read_text() == "checkout"   # the work stays
+    assert not (home / "actions-runner-unregistered" / "_work").exists()
+    assert runners.spotlight_off_everywhere(home) == []                   # a second time changes nothing
+
+
+def test_spotlight_is_left_alone_off_macos(home, monkeypatch):
+    monkeypatch.setattr(runners, "MACOS", False)
+    assert runners.spotlight_off_everywhere(home) == []
+    runners.scale(REPO, 3, home, fake_for(home))
+    assert not list(home.glob(f"actions-runner*/_work/{runners.NEVER_INDEX}"))
+
+
+def test_the_board_service_setup_keeps_spotlight_out_on_macos_only():
+    script = (Path(__file__).resolve().parent.parent / "setup" / "install-board-service.sh").read_text()
+    step = script[script.index('if [ "$(uname)" = "Darwin" ]'):script.index('launchctl bootstrap')]
+    assert "runners.spotlight_off_everywhere()" in step and "|| true" in step
