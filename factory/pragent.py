@@ -8,6 +8,10 @@ Two halves, like the orchestrator:
 - sweep(): runs inside the orchestrator. Starts a review for every open pull request whose head was not reviewed
   yet, and merges every reviewed one that passes gate(). The gate is fixed rules, no model: the merge decision
   never rests on what an agent says about itself.
+- A pull request need not wait for the sweep to be merged: the review run tries the merge as soon as it has stored
+  its verdict (and waits out pr_agent.merge.min_age_minutes for it), and the project's CI turning green on the
+  branch tries it again (ci_green, from ci-result). The review run's own check (merge.own_checks) does not count
+  as pending once its review is stored for the head.
 - fix(): with pr_agent.fix on, a pull request held only by what an agent can repair (blocking findings of the
   review, red checks, a conflict with the base, open discussions) gets a fix round: a factory ticket goes back to
   its implementer, any other pull request gets the pr_fixer station on its branch. The push is a new head, so the
@@ -33,6 +37,7 @@ from .context import Ctx, new_status
 
 BOTS = re.compile(r"\[bot\]$|^(dependabot|renovate|github-actions)", re.I)
 REVIEW_TIMEOUT_MIN = 45   # a requested review that has not reported by then is requested again
+MIN_AGE_WAIT_S = 15 * 60  # a review run waits out min_age_minutes before its merge for at most this long
 LOG_KEEP = 50             # entries of the agent's log kept per pull request (pr.json "log")
 # What holds a pull request, by kind (blockers()). FIXABLE: a fix round can lift it. WAITING: time lifts it.
 # Everything else is a person's to lift, and no fix round starts while one of those holds the pull request.
@@ -63,6 +68,8 @@ def settings(cfg: dict) -> dict:
     conf.setdefault("authors", ["owner", "collaborators", "bots", "factory"])
     conf.setdefault("budget_usd", 3.0)
     conf.setdefault("max_reviews_per_sweep", 2)
+    if conf.get("max_fixes_per_sweep") is None:   # not set: as many as reviews, each counted on its own
+        conf["max_fixes_per_sweep"] = conf["max_reviews_per_sweep"]
     conf.setdefault("rules", ".factory/review.md")
     conf.setdefault("rules_dir", ".factory/review")
     conf.setdefault("hold_label", "do-not-merge")
@@ -72,7 +79,7 @@ def settings(cfg: dict) -> dict:
     conf.setdefault("fix_budget_usd", 3.0)
     conf["needs_human"] = str(conf.get("needs_human") or "hold")
     merge = {"method": "squash", "max_changed_lines": 800, "min_age_minutes": 5, "required_checks": [],
-             "never_paths": [".github/", ".factory/"], "require_threads_resolved": True}
+             "never_paths": [".github/", ".factory/"], "require_threads_resolved": True, "own_checks": ["pr / review"]}
     merge.update(conf.get("merge") or {})
     conf["merge"] = merge
     return conf
@@ -251,15 +258,19 @@ def blockers(conf: dict, pr: dict, record: dict, files: list[str], checks: dict[
     else:
         found += static_found(conf, pr, files, review,
                               assumed=assumes(conf) and bool(head) and record.get("assumed_head") == head)
+    # The review run's own check (the job of review-pr.yml) runs while the review is stored and the merge is tried:
+    # once the review of this head is stored, its verdict is what counts, not whether that job has ended yet.
+    own = set(rules.get("own_checks") or []) if review and record.get("reviewed_head") == head else set()
+    counted = {c: s for c, s in checks.items() if c not in own}
     required = list(rules.get("required_checks") or [])
     if required:
         missing = [c for c in required if c not in checks]
-        red = [c for c in required if checks.get(c) == "red"]
-        pending = [c for c in required if checks.get(c) == "pending"]
+        red = [c for c in required if counted.get(c) == "red"]
+        pending = [c for c in required if counted.get(c) == "pending"]
     else:
         missing = [] if checks else ["(keiner)"]
-        red = sorted(c for c, s in checks.items() if s == "red")
-        pending = sorted(c for c, s in checks.items() if s == "pending")
+        red = sorted(c for c, s in counted.items() if s == "red")
+        pending = sorted(c for c, s in counted.items() if s == "pending")
     if red:
         found.append(_blocker("checks_red", "rote Checks: " + ", ".join(red), checks=red))
     if pending or missing:
@@ -538,8 +549,10 @@ def make_ctx(base_ctx: Ctx, number: int) -> Ctx:
                base_branch=base_ctx.base_branch)
 
 
-def run(ctx: Ctx, number: int) -> str:
-    """Review one pull request now (pr-review), and merge it if it already passes. Returns what happened."""
+def run(ctx: Ctx, number: int, wait: bool = False) -> str:
+    """Review one pull request now (pr-review), and merge it if it already passes. Returns what happened.
+    wait: this is a run of its own (review-pr.yml), so it may wait out min_age_minutes before the merge
+    (_merge_after_min_age) instead of leaving the merge to the next sweep."""
     conf = settings(ctx.cfg)
     if conf["mode"] == "off":
         return "off"
@@ -570,6 +583,8 @@ def run(ctx: Ctx, number: int) -> str:
         outcome = "reviewed"
     if conf["mode"] == "merge":
         merged = try_merge(ctx, pctx, number)
+        if wait:
+            merged = _merge_after_min_age(ctx, pctx, number, merged)
         did = fix(ctx, pctx, number) if merged.startswith("held") else "no"
         if did == "assumed":   # the review's points were decided without a change: the same head, the gate again
             merged = try_merge(ctx, pctx, number)
@@ -582,8 +597,53 @@ def run(ctx: Ctx, number: int) -> str:
                 store_record(pctx.run_dir, {**load(pctx.run_dir), "requested_head": pr["head"]["sha"], "requested_at": _iso(_now())})
                 review(pctx, pr, ctx.host.pr_files(number))
                 merged = try_merge(ctx, pctx, number)
+                if wait:
+                    merged = _merge_after_min_age(ctx, pctx, number, merged)
         return "merged" if merged == "merged" else outcome
     return outcome
+
+
+def _merge_after_min_age(ctx: Ctx, pctx: Ctx, number: int, merged: str) -> str:
+    """The gate holds the pull request only because its review is younger than min_age_minutes: wait the rest of it
+    here (at most MIN_AGE_WAIT_S) and try the merge again, instead of leaving it to the next sweep, up to an hour
+    later. Anything else that holds it is left as it is."""
+    if not merged.startswith("held"):
+        return merged
+    _, record, _, _, found = look(ctx, pctx, number)
+    if {b["kind"] for b in found} != {"min_age"}:
+        return merged
+    left = float(settings(ctx.cfg)["merge"].get("min_age_minutes") or 0) * 60 - (_now() - _ts(record.get("reviewed_at")))
+    if left <= 0 or left > MIN_AGE_WAIT_S:
+        return merged
+    print(f"[factory] PR #{number}: waiting {left:.0f} s after the review, then merging", flush=True)
+    time.sleep(left + 1)
+    return try_merge(ctx, pctx, number)
+
+
+def ci_green(ctx: Ctx, branch: str, sha: str | None = None) -> str:
+    """The project's CI finished green on a branch (ci-result): if an open pull request of that branch is one the
+    agent looks after and its head is reviewed, try the merge now instead of at the next sweep. Starts no review and
+    no fix round; those stay with the review run and the sweep. Returns what happened."""
+    conf, host = settings(ctx.cfg), ctx.host
+    if conf["mode"] != "merge":
+        return "off"
+    pr = next((p for p in host.open_pulls() if (p.get("head") or {}).get("ref") == branch), None)
+    if not pr:
+        return "no pull request"
+    number, head = pr["number"], (pr.get("head") or {}).get("sha")
+    if sha and head and sha != head:
+        return "stale"   # the branch moved on since this CI run started: its own CI reports again
+    prefix = ctx.cfg["delivery"]["branch_prefix"]
+    if wanted(pr, conf, host.repo, host.owner, prefix):
+        return "ignored"
+    ticket = factory_ticket(pr, prefix)
+    if ticket is not None and not left_for_human(ctx.cfg, Path(ctx.store.tickets_dir()), ticket):
+        return "factory"
+    pctx = make_ctx(ctx, number)
+    record = load(pctx.run_dir)
+    if record.get("merged_at") or record.get("reviewed_head") != head:
+        return "unreviewed"   # the review run of this head tries the merge itself once it has a verdict
+    return try_merge(ctx, pctx, number)
 
 
 def look(ctx: Ctx, pctx: Ctx, number: int, now: float | None = None) -> tuple[dict, dict, list[str], dict, list[dict]]:
@@ -693,6 +753,28 @@ class FixFailed(RuntimeError):
     """A fix round that could not finish. The pull request's branch stays as it was."""
 
 
+class PushRejected(FixFailed):
+    """The fix could not be pushed: the branch moved on the remote and the fix does not go on top of it, or the push
+    was refused twice. Not the fix's fault: the round is given back once per head (_fix_here)."""
+
+
+def _push_fix(host, wt: Path, branch: str, author: dict) -> None:
+    """Push the fix to the pull request's branch. The branch may have moved since the checkout (the factory brought
+    it up to date with its base meanwhile, or a person pushed): what is new there is merged in first, and a refused
+    push is tried once more the same way."""
+    last = ""
+    for _ in range(2):
+        if getattr(host, "remote", False) and gitops.take_in_remote(wt, branch, author) is False:
+            raise PushRejected(f"{branch} hat sich seit dem Checkout geändert, und die Reparatur lässt sich nicht "
+                               "ohne Konflikt darauf setzen")
+        try:
+            host.push(wt, branch)
+            return
+        except gitops.GitError as exc:
+            last = str(exc)
+    raise PushRejected(f"der Push wurde zweimal abgelehnt: {last[:200]}")
+
+
 def _rounds(n: int, limit: int) -> str:
     return f"Runde {n} von {limit}" if limit else f"Runde {n}"
 
@@ -743,7 +825,8 @@ def findings_text(pr: dict, record: dict, take: list[dict], logs: dict | None = 
 def fix(ctx: Ctx, pctx: Ctx, number: int, here: bool = True, work_now=None) -> str:
     """One fix round for a held pull request, if pr_agent.fix wants one (fix_plan). Returns what happened:
     no, gave_up, would_fix (dry run), budget, sent_back (a factory ticket went back to its implementer), requested
-    or running (a run of its own does the work), fixed or failed.
+    or running (a run of its own does the work), fixed, failed or push_rejected (the branch moved under the round:
+    the round does not count, see _fix_here).
 
     here: this process may do the work (a review run). The sweep passes False and starts a run of the project's
     factory.yml instead; work_now(number) does it inline when that workflow has no `pr` input."""
@@ -870,6 +953,7 @@ def _fix_here(ctx: Ctx, pctx: Ctx, pr: dict, take: list[dict], round_no: int) ->
     conf = settings(ctx.cfg)
     number, head, limit = pr["number"], pr["head"]["sha"], int(conf.get("max_fix_rounds") or 0)
     record = load(pctx.run_dir)
+    before = record.get("fix_head")
     # Said before the work starts: a round that breaks off counts, and the same head is not sent again.
     record.update({"number": number, "fix_head": head, "fix_rounds": round_no, "fix_requested_head": None})
     store_record(pctx.run_dir, record)
@@ -879,6 +963,21 @@ def _fix_here(ctx: Ctx, pctx: Ctx, pr: dict, take: list[dict], round_no: int) ->
     try:
         wt, base = checkout(pctx, number, head, pr["base"]["ref"])
         new, said, pushed = _repair(ctx, pctx, wt, base, pr, record, take, round_no)
+    except PushRejected as exc:
+        # The branch moved under the round (most often the factory brought it up to date with its base). That is
+        # no verdict on the fix: the round is given back, and the head may be sent again. Once per head, so a
+        # push that keeps failing does not cost a fixer run at every sweep.
+        record = load(pctx.run_dir)
+        again = record.get("push_rejected_head") != head
+        record.update({"push_rejected_head": head, "spent_usd": round(pctx.status.get("spent_usd", 0.0), 4)})
+        if again:
+            record.update({"fix_rounds": round_no - 1, "fix_head": before})
+        why = f"{_rounds(round_no, limit)}: {exc}" + ("; zählt nicht als Runde, die nächste versucht es erneut" if again else "")
+        note(record, "fix_failed", head, why, round=round_no, spent_usd=spent(), push_rejected=True)
+        store_record(pctx.run_dir, record)
+        pctx.emit("pr_fixer", "pipeline", outcome="fix_push_rejected", detail=str(exc)[:300])
+        pctx.save(f"PR #{number}: the fix could not be pushed")
+        return "push_rejected"
     except (FixFailed, stations.StationError, stations.BudgetExceeded, contracts.ContractError, gitops.GitError) as exc:
         why = "das Budget der Runde ist verbraucht" if isinstance(exc, stations.BudgetExceeded) else str(exc)
         record = load(pctx.run_dir)
@@ -1004,8 +1103,8 @@ def _repair(ctx: Ctx, pctx: Ctx, wt: Path, base: str, pr: dict, record: dict, ta
             failed = _failed_checks(pctx, wt)
             if failed:
                 done.append("Checks hier noch rot: " + ", ".join(r.name for r in failed))
+        _push_fix(host, wt, branch, author)
         new = gitops.head(wt)
-        host.push(wt, branch)
         if hasattr(host, "approve_waiting_runs"):
             from . import deliver
             try:
@@ -1051,6 +1150,7 @@ def sweep(ctx: Ctx, decisions: list, review_now=None) -> dict:
     tickets_dir = Path(ctx.store.tickets_dir())
     known = records(ctx.store)
     budget = int(conf["max_reviews_per_sweep"])
+    fixes = int(conf["max_fixes_per_sweep"])     # an allowance of its own, so reviews do not crowd out fix rounds
     no_money, said = budget_reason(ctx), False   # reviews draw on the daily budget like tickets do
     for pr in host.open_pulls():
         number, head = pr["number"], (pr.get("head") or {}).get("sha")
@@ -1099,10 +1199,10 @@ def sweep(ctx: Ctx, decisions: list, review_now=None) -> dict:
             if record.get("held") != outcome[6:]:
                 done["held"].append(number)
                 decisions.append({"ticket": number, "action": "pr_held", "url": pr.get("html_url"), "why": f"PR #{number}: {outcome[6:]}"[:300]})
-            # A fix round draws on the same allowance per sweep as a review: both start a run or an agent.
-            did = fix(ctx, pctx, number, here=False, work_now=review_now) if budget > 0 else "no"
+            # Fix rounds have an allowance per sweep of their own (max_fixes_per_sweep).
+            did = fix(ctx, pctx, number, here=False, work_now=review_now) if fixes > 0 else "no"
             if did in ("requested", "sent_back"):
-                budget -= 1
+                fixes -= 1
                 done["fixes"].append(number)
                 last = (load(pctx.run_dir).get("log") or [{}])[-1].get("why") or ""
                 decisions.append({"ticket": number, "action": "pr_fix", "url": pr.get("html_url"), "why": f"PR #{number}: {last}"[:300]})

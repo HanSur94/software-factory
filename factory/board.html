@@ -2081,6 +2081,7 @@ const ACTION = { started: ["▶", "gestartet", "acc"], restarted: ["↻", "neu a
                  pr_merged: ["✓", "PR gemergt", "ok"], pr_held: ["‖", "PR wartet", "warn"],
                  pr_fix: ["↻", "PR-Reparatur angestoßen", "acc"] };
 ACTION.reverted = ["↶", "Merge zurückgenommen", "bad"];   // its merge turned the base red (factory/aftermerge.py)
+ACTION.resumed = ["▶", "Auto-Merge läuft wieder", "ok"];   // the base is green again after a revert (aftermerge._recover)
 const sinceMin = ts => (Date.now() - Date.parse(ts)) / 60000;
 
 // How the orchestrator is doing: on time, late, or never seen.

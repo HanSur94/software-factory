@@ -4,6 +4,8 @@ name: factory ci-result
 # implementer and starts its workflow again; green is recorded. Called from the
 # product repository on workflow_run, so the agents never wait for the runner
 # the CI needs (a self-hosted Mac with Unity): only the pull request does.
+# Green on the branch of a pull request the PR agent looks after (pr_agent.mode:
+# merge) also lets the agent merge it now instead of at the next sweep.
 on:
   workflow_call:
     inputs:
@@ -40,6 +42,8 @@ jobs:
       contents: write
       issues: write
       actions: write
+      pull-requests: write   # the PR agent's merge once the CI is green (pragent.ci_green)
+      checks: read           # the state of every check on the head before that merge
     steps:
       # A self-hosted runner keeps its checkout, and git still lists the worktrees the factory
       # made in RUNNER_TEMP, which is gone now. Those worktrees hold their branches, so the

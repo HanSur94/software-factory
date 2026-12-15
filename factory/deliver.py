@@ -1,7 +1,9 @@
 """Delivery: act on the verdict. Opens the pull request or sends the ticket back."""
 from __future__ import annotations
 
+import re
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import contracts, design, events, evidence, floormap, projectci, prreview, split, summary
@@ -178,7 +180,7 @@ def deliver(ctx: Ctx, verdict: dict | None) -> str:
     ci = projectci.known(ctx)   # said in the pull request, on the board and by the merge rules
     st["project_ci"] = None if ci is None else ("present" if ci else "none")
     url = host.open_pr(st["branch"], st["base_branch"] or host.default_branch(), ticket["title"], _pr_body(ctx, verdict))
-    st["phase"], st["pr"] = "delivered", url
+    st["phase"], st["pr"], st["merge_retry"] = "delivered", url, None   # a new head: refusals are counted afresh
     _start_project_checks(ctx)
     _post_review(ctx, url)
     _answer_human_review(ctx, url)
@@ -223,22 +225,106 @@ class BaseConflict(Exception):
         self.base = base
 
 
+class Refused(str):
+    """A reason GitHub gave for not merging now: it refused the merge, the update of the branch or the merge queue.
+    Unlike the factory's own waits (the merge lock, the pause after a revert, the queue at work), a refusal is tried
+    again with a growing pause between the tries, and after delivery.merge_retry.hold_after refusals for the same
+    reason on the same base it is held for a person (_refusal)."""
+
+
+def retry_settings(cfg: dict) -> dict:
+    """delivery.merge_retry with its defaults: the pauses between tries (minutes; the last one repeats) and after how
+    many refusals for the same reason on the same base the pull request is held for a person (0: never)."""
+    raw = (cfg.get("delivery") or {}).get("merge_retry") or {}
+    backoff = raw.get("backoff_minutes", [15, 30, 60, 120])
+    return {"backoff": [float(m) for m in (backoff or [])], "hold_after": int(raw.get("hold_after", 5) or 0)}
+
+
+def _later(minutes: float) -> str:
+    return (datetime.now(timezone.utc) + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _refusal(ctx: Ctx, refused: list[str]) -> tuple[str, int, str] | None:
+    """Count GitHub's refusals per reason on the newest commit of the base (status merge_retry), and set when the
+    sweep may try again. Returns (reason, how often, base branch) once one reason reached hold_after, else None."""
+    st, host = ctx.status, ctx.host
+    conf = retry_settings(ctx.cfg)
+    branch = st.get("base_branch") or host.default_branch()
+    try:
+        base = host.branch_head(branch)
+    except Exception:   # GitHub did not answer: counted as the same base
+        base = (st.get("merge_retry") or {}).get("base")
+    retry = dict(st.get("merge_retry") or {})
+    if retry.get("base") != base:   # a new base is a new situation: the count starts again
+        retry = {"base": base, "counts": {}}
+    counts, worst = dict(retry.get("counts") or {}), ""
+    for reason in refused:
+        key = str(reason)[:300]
+        counts[key] = counts.get(key, 0) + 1
+        if not worst or counts[key] > counts[worst]:
+            worst = key
+    counts = dict(list(counts.items())[-10:])   # a few reasons are enough to tell them apart
+    n, backoff = counts[worst], conf["backoff"]
+    minutes = backoff[min(n, len(backoff)) - 1] if backoff else 0
+    retry.update(counts=counts, last=worst, next=_later(minutes) if minutes else None)
+    st["merge_retry"] = retry
+    if conf["hold_after"] and n >= conf["hold_after"]:
+        return worst, n, branch
+    return None
+
+
+def retry_due(status: dict, base: str | None = None) -> bool:
+    """Whether the sweep may try a refused merge of this ticket again now (merge_retry.next). A base that moved since
+    the last refusal is worth a try at once."""
+    retry = status.get("merge_retry") or {}
+    if not retry.get("next"):
+        return True
+    if base and retry.get("base") and base != retry["base"]:
+        return True
+    return events.now() >= retry["next"]
+
+
 def _hold(ctx: Ctx, reasons: list[str], waiting: bool) -> None:
     """Say why the pull request was not merged. merge_held: a rule holds it, and it stays for the owner.
-    merge_waiting: GitHub refused for now, and the sweep tries again. The same refusal is written down once."""
+    merge_waiting: GitHub refused for now, and the sweep tries again; a refusal of GitHub (Refused) with a growing
+    pause, and once it came hold_after times for the same reason on the same base it becomes merge_held, so the PR
+    agent (pragent.left_for_human) or the owner takes it. The same refusal is written down once per state of the
+    branch, however often it comes and in whatever order with others."""
+    st = ctx.status
+    if waiting:
+        refused = [r for r in reasons if isinstance(r, Refused)]
+        if refused:
+            often = _refusal(ctx, refused)
+            if often:
+                reason, n, base = often
+                reasons, waiting = [ctx.t("gh.hold.refused_often", n=n, base=base, reason=reason)], False
+        elif st.get("merge_retry"):   # the factory's own wait: tried again at the next sweep
+            st["merge_retry"] = {**st["merge_retry"], "next": None}
     outcome, detail = ("merge_waiting" if waiting else "merge_held"), "; ".join(reasons)[:300]
-    if (outcome, detail) != last_hold(events.read(ctx.run_dir)):
+    evs = events.read(ctx.run_dir)
+    said = holds_since(evs) if waiting else [last_hold(evs)]
+    if (outcome, detail) not in said:
         ctx.emit("pipeline", "pipeline", outcome=outcome, detail=detail)
+
+
+SINCE = ("delivered", "merged", "base_updated")   # events after which the word on the merge starts afresh
+
+
+def holds_since(evs: list[dict]) -> list[tuple[str, str]]:
+    """Every word on the merge since the pull request was last delivered, merged or brought up to date."""
+    out = []
+    for e in reversed(evs):
+        if e.get("outcome") in ("merge_held", "merge_waiting"):
+            out.append((e["outcome"], e.get("detail")))
+        elif e.get("outcome") in SINCE:
+            break
+    return out
 
 
 def last_hold(evs: list[dict]) -> tuple[str, str] | None:
     """The newest word on the merge since the pull request was last delivered: (merge_held or merge_waiting, why)."""
-    for e in reversed(evs):
-        if e.get("outcome") in ("merge_held", "merge_waiting"):
-            return e["outcome"], e.get("detail")
-        if e.get("outcome") in ("delivered", "merged", "base_updated"):
-            return None
-    return None
+    said = holds_since(evs)
+    return said[0] if said else None
 
 
 def _post_review(ctx: Ctx, url: str) -> None:
@@ -258,8 +344,8 @@ def _merge(ctx: Ctx, url: str, verdict: dict | None) -> list[str]:
     method = (ctx.cfg["delivery"].get("auto_merge_rules") or {}).get("method", "squash")
     error = host.merge_pr(url, st["branch"], method)
     if error is not None:
-        return [ctx.t("gh.hold.merge_refused", error=error)]
-    st["phase"] = "merged"
+        return [Refused(ctx.t("gh.hold.merge_refused", error=error))]
+    st["phase"], st["merge_retry"] = "merged", None
     judged = (ctx.t("gh.merged.judge", passed=verdict["scenarios_passed"], total=verdict["scenarios_total"])
               if verdict and verdict.get("passed") else ctx.t("gh.merged.ci"))
     if not summary.post(ctx, "factory"):   # the closing report says it all; without it, the short line
@@ -365,8 +451,11 @@ def _merge_in_turn(ctx: Ctx, url: str, verdict: dict | None) -> list[str]:
     try:
         if lock.held and getattr(host, "behind_base", lambda u: 0)(url):
             pr = host.pull_request(url) or {}
-            if pr.get("head") and update_base(ctx, pr["head"]) == "refused":
-                return [ctx.t("gh.hold.behind_refused", base=base)]
+            updated = update_base(ctx, pr["head"]) if pr.get("head") else "tried"
+            if updated == "refused":
+                return [Refused(ctx.t("gh.hold.behind_refused", base=base))]
+            if updated == "conflict":   # the orchestrator's sweep takes it from here (a rework round, or held)
+                return [ctx.t("gh.hold.update_conflict", base=base)]
             return [ctx.t("gh.hold.behind_updating", base=base)]
         return _merge(ctx, url, verdict)
     finally:
@@ -391,7 +480,7 @@ def _enqueue(ctx: Ctx, url: str) -> str | None:
         print(f"[factory] merge queue not asked: {str(exc)[:200]}", flush=True)
         return None
     if error:
-        return ctx.t("gh.hold.queue_refused", base=base, error=error)
+        return Refused(ctx.t("gh.hold.queue_refused", base=base, error=error))
     st["merge_queued"] = events.now()
     ctx.emit("pipeline", "pipeline", outcome="merge_queued", detail=url)
     return ctx.t("gh.hold.queued")
@@ -599,18 +688,48 @@ def base_conflict(ctx: Ctx, base_sha: str) -> str:
     return "rework"
 
 
+def conflict_stays(ctx: Ctx, base_sha: str) -> str:
+    """A delivered pull request still conflicts with a base the factory already took in once (base_conflict tried
+    this base commit, or its rounds are used up). Retrying the merge cannot help, and the orchestrator sends it back
+    only once per base commit: it is handed on as merge_held with the conflict as the reason, so the PR agent's fix
+    round takes it (pragent.left_for_human) or the owner sees it. Said once. Returns held, or already when the merge
+    is held for a person anyway."""
+    st = ctx.status
+    if st.get("phase") != "delivered":
+        return "ignored"
+    hold = last_hold(events.read(ctx.run_dir))
+    if hold and hold[0] == "merge_held":
+        return "already"
+    base = st.get("base_branch") or ctx.host.default_branch()
+    _hold(ctx, [ctx.t("gh.hold.conflict_stays", base=base, sha=base_sha[:7])], waiting=False)
+    st["merge_retry"] = None
+    ctx.save("merge conflict handed on")
+    return "held"
+
+
+CONFLICT = re.compile(r"conflict", re.I)   # how GitHub says that update-branch failed on a merge conflict
+
+
 def update_base(ctx: Ctx, head: str) -> str:
     """GitHub reports the pull request as behind its base: the branch protection wants it on the newest base before
     it may be merged. GitHub merges the base in itself (no conflict, or it would say dirty); the project's checks then
-    run again on the new head, and the sweep merges once they are green. Once per head commit."""
+    run again on the new head, and the sweep merges once they are green. Once per head commit.
+
+    A refusal because of a merge conflict is not asked again for this head: the head is marked (update_conflict), and
+    the orchestrator treats the pull request as conflicting (a rework round, or conflict_stays)."""
     st, host = ctx.status, ctx.host
     if st.get("phase") != "delivered" or not st.get("pr"):
         return "ignored"
     if st.get("updated_from") == head:
-        return "tried"   # GitHub has not put the merge commit on the branch yet
+        return "conflict" if st.get("update_conflict") == head else "tried"   # GitHub has not moved the branch yet
     error = host.update_branch(st["pr"], head)
-    if error:   # tried again at the next sweep
+    if error and CONFLICT.search(error):
+        st["updated_from"] = st["update_conflict"] = head
         _hold(ctx, [ctx.t("gh.hold.update_refused", error=error)], waiting=True)
+        ctx.save("branch update refused: merge conflict")
+        return "conflict"
+    if error:   # tried again, with a growing pause (retry_due)
+        _hold(ctx, [Refused(ctx.t("gh.hold.update_refused", error=error))], waiting=True)
         ctx.save("branch update refused")
         return "refused"
     st["updated_from"] = head

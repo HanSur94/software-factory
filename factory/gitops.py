@@ -71,6 +71,19 @@ def push_branch(cwd: Path, branch: str) -> None:
     git_net(cwd, *args)
 
 
+def take_in_remote(cwd: Path, branch: str, author: dict) -> bool | None:
+    """Before a push: bring what the branch got on the remote since the checkout (the factory brought it up to date
+    with its base, or a person pushed) into HEAD with a merge, so the push is not refused. None: nothing new there,
+    or the remote has no such branch. True: merged. False: it conflicts; the tree is left as it was."""
+    remote = f"refs/remotes/origin/{branch}"
+    ok, _ = git_net_try(cwd, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{remote}")
+    if not ok or not git_ok(cwd, "rev-parse", "-q", "--verify", remote):
+        return None
+    if git_ok(cwd, "merge-base", "--is-ancestor", remote, "HEAD"):
+        return None
+    return merge(cwd, remote, author)
+
+
 def has_remote(cwd: Path) -> bool:
     return bool(git(cwd, "remote", check=False))
 
