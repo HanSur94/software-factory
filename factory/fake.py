@@ -92,5 +92,18 @@ def run(role: str, values: dict, cwd: Path, out: Path | None) -> None:
         manifest = json.loads(Path(values["manifest_path"]).read_text())
         out.write_text(json.dumps({"schema": "judge-result/1",
                                    "results": [{"id": m["id"], "satisfied": True, "symptom": ""} for m in manifest]}))
+    elif role == "security_triage":
+        # Every scanner finding is taken as real and fixed, the dependencies in a group of their own.
+        scan = json.loads(Path(values["scan_path"]).read_text())
+        out.write_text(json.dumps({"schema": "security-triage/1", "summary": "Dry run: no model was asked.", "findings": [
+            {"key": f"{f['tool']}:{f['rule']}:{f['file']}", "title": f"{f['rule']} in {f['file'] or f['package']}",
+             "severity": f["severity"], "kind": f["kind"], "verdict": "fix", "reason": f["message"] or "dry run",
+             "files": [f["file"]] if f["file"] else [], "fingerprints": [f["fingerprint"]],
+             "group": "dependencies" if f["kind"] == "dependency" else "dry-run"} for f in scan["findings"]]}))
+    elif role == "security":
+        marker = Path(cwd) / "FACTORY_SECURITY_FIX.md"
+        marker.write_text((marker.read_text() if marker.exists() else "# Dry run security fix\n") + "\n- fixed\n")
+        out.write_text("---\nschema: security-fix/1\ntitle: Dry run fix\nrisk: Dry run.\nproof: Dry run.\n"
+                       "change: A marker file.\nbehaviour_change: null\n---\n\nDry run: no model was asked.\n")
     else:
         raise ValueError(f"no dry run output for role {role}")

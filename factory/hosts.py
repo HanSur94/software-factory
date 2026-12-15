@@ -520,6 +520,27 @@ class GitHubHost:
     def comment_on(self, number: int, body: str) -> None:
         self._api("POST", f"issues/{number}/comments", {"body": f"{body}\n\n{MARK}"}, check=False)
 
+    # ---- for the maintenance stations (factory/maintenance.py, factory/security.py) ----
+
+    def merged_pulls(self, base: str, limit: int = 100) -> list[dict]:
+        """The pull requests merged into `base` most recently, newest first (GitHub sorts closed ones by update)."""
+        out = self._gh("api", f"repos/{self.repo}/pulls?state=closed&base={quote(base, safe='')}&sort=updated"
+                       f"&direction=desc&per_page={max(1, min(int(limit), 100))}", "--jq", ".[]", check=False)
+        pulls = [json.loads(line) for line in (out or "").splitlines() if line.strip()]
+        return [p for p in pulls if p.get("merged_at")]
+
+    def private(self) -> bool:
+        """Whether the repository is private. Unknown counts as public: then nothing is published that should not be."""
+        return self._gh("api", f"repos/{self.repo}", "--jq", ".private", check=False) == "true"
+
+    def create_advisory(self, summary: str, description: str, severity: str) -> str:
+        """A draft security advisory: only the repository's admins and the people they add see it. GitHub's job token
+        cannot write advisories; the push token can when it has the right "Repository security advisories: write"."""
+        body = {"summary": summary[:1000], "description": description, "severity": severity,
+                "vulnerabilities": [{"package": {"ecosystem": "other", "name": self.repo.split("/", 1)[-1]}}]}
+        raw = self._api("POST", "security-advisories", body, token=os.environ.get(gitops.PUSH_TOKEN) or None)
+        return raw["html_url"]
+
 
 class LocalHost:
     """No ticket system: the issue is a Markdown file, comments go to the run folder."""
@@ -656,3 +677,16 @@ class LocalHost:
     def run_workflow(self, workflow: str, ref: str, inputs: dict | None = None) -> None:
         with open(self.run_dir / "workflows.jsonl", "a") as fh:
             fh.write(json.dumps({"workflow": workflow, "ref": ref, "inputs": inputs or {}}) + "\n")
+
+    def merged_pulls(self, base: str, limit: int = 100) -> list[dict]:
+        return []   # a local run has no pull requests
+
+    def private(self) -> bool:
+        return True   # nothing of a local run is published
+
+    def create_advisory(self, summary: str, description: str, severity: str) -> str:
+        path = self.run_dir / "advisories.jsonl"
+        with open(path, "a") as fh:
+            fh.write(json.dumps({"summary": summary, "description": description, "severity": severity},
+                                ensure_ascii=False) + "\n")
+        return f"advisory (local): {path}"

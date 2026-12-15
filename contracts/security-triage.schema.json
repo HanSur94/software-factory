@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "security-triage/1",
+  "description": "Written by the security station's triage (stations/security-triage.md): every finding of the scanners and of its own reading, sorted. The factory acts on the verdicts: fix groups become pull requests, unfixable findings an issue or a draft advisory.",
+  "type": "object",
+  "required": ["schema", "findings", "summary"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "security-triage/1" },
+    "summary": { "type": "string" },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "title", "severity", "kind", "verdict", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "key": { "type": "string", "minLength": 1, "maxLength": 200, "description": "A stable name for the finding: the same problem gets the same key in a later run." },
+          "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "severity": { "enum": ["low", "medium", "high", "critical"] },
+          "kind": { "enum": ["code", "dependency", "secret"] },
+          "verdict": { "enum": ["fix", "false_positive", "unfixable", "known"] },
+          "reason": { "type": "string" },
+          "files": { "type": "array", "items": { "type": "string" } },
+          "fingerprints": { "type": "array", "items": { "type": "string" }, "description": "The scanner findings (scan.json) this finding covers." },
+          "group": { "type": "string", "maxLength": 60, "description": "Findings with the same group are fixed in one pull request." }
+        }
+      }
+    }
+  }
+}

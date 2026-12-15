@@ -113,12 +113,12 @@ def test_the_push_token_is_never_written_down_or_handed_to_an_agent(monkeypatch)
 
 def test_the_workflows_hand_the_push_token_to_the_jobs_that_push():
     assert "FACTORY_PUSH_TOKEN" in settings.OPTIONAL_SECRETS and "FACTORY_PUSH_TOKEN" not in settings.SECRETS
-    for name, jobs in (("run-ticket.yml", 3), ("review-pr.yml", 1), ("orchestrate.yml", 1)):   # work, combine, deliver
+    for name, jobs in (("run-ticket.yml", 3), ("review-pr.yml", 1), ("orchestrate.yml", 1), ("maintenance.yml", 1)):
         text = (ROOT / ".github" / "workflows" / name).read_text()
         assert "      FACTORY_PUSH_TOKEN:\n        required: false" in text, name
         assert text.count("FACTORY_PUSH_TOKEN: ${{ secrets.FACTORY_PUSH_TOKEN }}") == jobs, name
     caller = (ROOT / "templates" / "product" / ".github" / "workflows" / "factory.yml").read_text()
-    assert caller.count("FACTORY_PUSH_TOKEN: ${{ secrets.FACTORY_PUSH_TOKEN }}") == 3          # ticket, orchestrate, pr
+    assert caller.count("FACTORY_PUSH_TOKEN: ${{ secrets.FACTORY_PUSH_TOKEN }}") == 4   # ticket, orchestrate, pr, maintenance
     # the judge runs the product's own code: it gets no token that can start workflows
     ticket = (ROOT / ".github" / "workflows" / "run-ticket.yml").read_text()
     judge = ticket.split("\n  judge:\n")[1].split("\n  deliver:\n")[0]

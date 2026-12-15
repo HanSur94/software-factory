@@ -57,11 +57,13 @@ def _age_minutes(ts: str | None) -> float:
 
 
 def _work_dirs(tickets_dir: Path):
-    """Every folder on the state branch that holds events of paid work: the tickets, and the pull requests the PR
-    agent reviewed (prs/N next to tickets/). Both draw on the same daily budget."""
+    """Every folder on the state branch that holds events of paid work: the tickets, the pull requests the PR
+    agent reviewed (prs/N next to tickets/) and the runs of the maintenance stations (maint/<station>/runs/<run>,
+    factory/maintenance.py). All draw on the same daily budget."""
     root = Path(tickets_dir)
     yield from (d for d in root.glob("*") if d.is_dir())
     yield from (d for d in (root.parent / "prs").glob("*") if d.is_dir())
+    yield from (d for d in (root.parent / "maint").glob("*/runs/*") if d.is_dir())
 
 
 def spent_today(tickets_dir: Path) -> float:

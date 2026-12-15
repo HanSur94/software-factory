@@ -16,7 +16,7 @@ import yaml
 from . import backlog, contracts, deliver as delivery, floormap, gitops, harness, judge as judging, machine, orchestrator, pipeline, plugins, pragent, projectci, report
 from .config import check, deep_merge, load_config, workdir
 from .context import Ctx, new_status
-from . import compare, quality, sandbox
+from . import compare, maintenance, quality, sandbox, security
 from .hosts import GitHubHost, LocalHost
 from .state import BranchState, LocalState
 
@@ -198,6 +198,14 @@ def cmd_orchestrate(args) -> int:
         except Exception as exc:   # the PR agent must not fail the sweep
             helpers["pr_agent"] = f"Fehler: {exc}"[:300]
             print(f"[factory] PR agent: {exc}", flush=True)
+    if security.settings(ctx.cfg)["enabled"]:
+        try:   # merges after the station's marker that had no run, and the full scan when it is due (factory/security.py)
+            helpers["security"] = security.tick(ctx, done["decisions"],
+                                                run_now=lambda task: run_inline(ctx, task, done["decisions"]))
+            _output(security=helpers["security"])
+        except Exception as exc:   # the security station must not fail the sweep
+            helpers["security"] = f"Fehler: {exc}"[:300]
+            print(f"[factory] security station: {exc}", flush=True)
     if (ctx.cfg.get("backlog") or {}).get("enabled"):
         try:
             helpers["backlog"] = backlog.tick(ctx, ctx.host)
@@ -217,6 +225,58 @@ def cmd_orchestrate(args) -> int:
                             ci=projectci.known(ctx))
     except Exception as exc:   # the board misses one record; the sweep itself did its work
         print(f"[factory] could not record the sweep: {exc}", flush=True)
+    return 0
+
+
+def run_task(ctx, task: str) -> str:
+    """One maintenance task (factory/maintenance.py), as the project's factory.yml names it in its input `maintenance`:
+
+        after-merge:<N>    a pull request was merged: every station that runs after each merge (the security station)
+        security:pr:<N>    the security station over merged pull request N (the sweep's catch-up)
+        security:full      the security station over the whole repository
+    """
+    parts = task.strip().split(":")
+    if len(parts) == 2 and parts[0] == "after-merge" and parts[1].isdigit():
+        return "security " + security.run_after_merge(ctx, int(parts[1]), f"PR #{parts[1]} gemergt")
+    if parts[:2] == ["security", "pr"] and len(parts) == 3 and parts[2].isdigit():
+        return "security " + security.run_after_merge(ctx, int(parts[2]), f"PR #{parts[2]} nachgeholt")
+    if parts == ["security", "full"]:
+        return "security " + security.run_full(ctx, "Vollscan")
+    raise SystemExit(f"[factory] unknown maintenance task: {task!r}")
+
+
+def run_inline(ctx, task: str, decisions: list) -> str:
+    """A maintenance task inside the orchestrator's own run (a factory.yml without the input `maintenance`): what it
+    did goes into the sweep's decisions, as a run of its own would record it."""
+    begun = orchestrator._now().strftime("%Y-%m-%dT%H:%M:%SZ")
+    outcome = run_task(ctx, task)
+    newest = (maintenance.runs(ctx.store, outcome.split(" ", 1)[0]) or [{}])[0]
+    if str(newest.get("started") or "") >= begun:
+        decisions.extend(maintenance.decisions(newest))
+    return outcome
+
+
+def cmd_maintenance(args) -> int:
+    """A maintenance station's run: after a merge, or started by the sweep (factory/maintenance.py)."""
+    args.issue = 0
+    ctx = make_ctx(args, local=False, with_state=False)
+    ctx.store = BranchState(ctx.repo, ctx.cfg["storage"]["branch"], ctx.workdir, ctx.cfg["delivery"]["author"])
+    ctx.host = GitHubHost(ctx.repo, 0)
+    ctx.host.lang = ctx.lang
+    started_at = time.time()
+    begun = orchestrator._now().strftime("%Y-%m-%dT%H:%M:%SZ")
+    outcome = run_task(ctx, args.task)
+    _output(status=outcome[:200])
+    station, said = outcome.split(" ", 1)[0], outcome.split(" ", 1)[-1]
+    if said != "off":
+        # The board shows the run with the orchestrator's records: the pull requests it opened, its findings and cost.
+        newest = (maintenance.runs(ctx.store, station) or [{}])[0]
+        decisions = maintenance.decisions(newest) if str(newest.get("started") or "") >= begun else []
+        try:
+            orchestrator.record(ctx, f"Wartung: {args.task}", decisions, started_at=started_at,
+                                helpers={station: said[:300]})
+        except Exception as exc:
+            print(f"[factory] could not record the maintenance run: {exc}", flush=True)
     return 0
 
 
@@ -310,7 +370,10 @@ def cmd_route(args) -> int:
     helpers = [role for role, key in (("cartographer", "map"), ("backlog", "backlog")) if (cfg.get(key) or {}).get("enabled")]
     helpers += ["pr_reviewer"] if pragent.settings(cfg)["mode"] != "off" else []
     helpers += ["pr_fixer"] if pragent.settings(cfg)["mode"] == "merge" and pragent.settings(cfg)["fix"] != "off" else []
+    # A maintenance station runs inside the sweep when the project's factory.yml has no input `maintenance` yet.
+    helpers += ["security_triage", "security", "reviewer"] if security.settings(cfg)["enabled"] else []
     out["helper_install"] = " ".join(harness.install(cfg, helpers))
+    out["maintenance"] = "1" if security.settings(cfg)["enabled"] else "0"   # maintenance.yml runs only then
     # agent.sandbox: native needs two programs on Linux that GitHub's runners do not bring (factory/sandbox.py).
     out["sandbox_install"] = " ".join(sandbox.LINUX_PACKAGES) if sandbox.mode(cfg) == "native" else ""
     _output(**out)
@@ -406,6 +469,9 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument(f"--{name}", default=env, required=env is None)
     add("orchestrate", cmd_orchestrate, issue=False)
     add("pr-review", cmd_pr_review, issue=False).add_argument("--pr", type=int, required=True)
+    # The task comes from a workflow input; it arrives as a variable when set, never through a shell line.
+    env = os.environ.get("FACTORY_MAINTENANCE_TASK")
+    add("maintenance", cmd_maintenance, issue=False).add_argument("--task", default=env, required=env is None)
     add("route", cmd_route, issue=False)
     add("report", cmd_report, issue=False).add_argument("--local", action="store_true")
     add("fetch-plugins", cmd_fetch_plugins, issue=False)
@@ -427,7 +493,7 @@ def main(argv: list[str] | None = None) -> int:
         return _settle() or code
     finally:
         _settle()   # after an error too: the state this run committed must not stay behind
-        if args.cmd in ("work", "judge", "deliver", "ci-result", "orchestrate") and os.environ.get("RUNNER_ENVIRONMENT") == "self-hosted":
+        if args.cmd in ("work", "judge", "deliver", "ci-result", "orchestrate", "maintenance") and os.environ.get("RUNNER_ENVIRONMENT") == "self-hosted":
             _tidy(args.repo)
 
 

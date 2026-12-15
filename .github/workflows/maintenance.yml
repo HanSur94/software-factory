@@ -1,0 +1,136 @@
+name: factory maintenance
+
+# A maintenance station's run (factory/maintenance.py): stations that are not tied to a ticket and still change code
+# and open pull requests of their own, such as the security station (factory/security.py). Called from the product
+# repository when a pull request is merged (task after-merge:<N>), and by the orchestrator's sweep through the input
+# `maintenance` of the product's factory.yml (security:pr:<N>, security:full).
+#
+# Two jobs, like a ticket: route reads the project profile, run works on the project's work runner, because the
+# station changes code and the project's checks must pass before anything is pushed.
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: Where the small control jobs of the factory run, as JSON for runs-on (a self-hosted label such as factory-mac keeps everything on one machine)
+        type: string
+        default: '["ubuntu-latest"]'
+      task:
+        description: What to do, for example after-merge:42, security:pr:42 or security:full
+        type: string
+        required: true
+      base:
+        description: Branch the station's branches start from and its pull requests target; empty means the default branch
+        type: string
+        default: ''
+    secrets:
+      CODEX_API_KEY:
+        required: false
+      ANTHROPIC_API_KEY:
+        required: false
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      # A token of its own for pushing branches and opening pull requests, so the project's CI starts at once
+      # (README: "CI that starts at once"). The security station also files draft security advisories with it.
+      FACTORY_PUSH_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  route:
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      work_runner: ${{ steps.route.outputs.work_runner }}
+      work_sandboxed: ${{ steps.route.outputs.work_sandboxed }}
+      work_install: ${{ steps.route.outputs.work_install }}
+      sandbox_install: ${{ steps.route.outputs.sandbox_install }}
+      maintenance: ${{ steps.route.outputs.maintenance }}
+    steps:
+      - name: Release worktrees of earlier jobs
+        if: runner.environment != 'github-hosted'
+        shell: bash
+        run: git -C "$GITHUB_WORKSPACE" worktree prune 2>/dev/null || true
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base || github.event.repository.default_branch }}
+          sparse-checkout: ${{ runner.environment == 'github-hosted' && '.factory' || '' }}
+          persist-credentials: false
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
+        with:
+          python-version: '3.12'
+      - id: route
+        uses: HanSur94/software-factory@main
+        with:
+          command: route --repo .
+
+  run:
+    needs: route
+    # Only when the project switched a maintenance station on (maintenance in its profile): a merge in a project
+    # without one costs the small route job and nothing else.
+    if: needs.route.outputs.maintenance == '1'
+    runs-on: ${{ fromJSON(needs.route.outputs.work_runner) }}
+    timeout-minutes: 120
+    # One run per task at a time; different tasks run side by side.
+    concurrency:
+      group: factory-maintenance-${{ github.repository }}-${{ inputs.task }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      actions: write   # releases or starts the project's checks on the station's pull request
+      checks: read
+    steps:
+      - name: Release worktrees of earlier jobs
+        if: runner.environment != 'github-hosted'
+        shell: bash
+        run: git -C "$GITHUB_WORKSPACE" worktree prune 2>/dev/null || true
+      # persist-credentials: false keeps the token out of .git/config, where an agent could use it.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base || github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+          clean: ${{ needs.route.outputs.work_sandboxed == '1' }}
+      - name: Drop untracked files
+        if: needs.route.outputs.work_sandboxed != '1'
+        run: git clean -ffd
+      - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted' && (needs.route.outputs.work_sandboxed == '1')
+        with:
+          python-version: '3.12'
+      - name: Agent CLIs
+        if: needs.route.outputs.work_sandboxed == '1' && needs.route.outputs.work_install != ''
+        env:
+          PACKAGES: ${{ needs.route.outputs.work_install }}
+        run: npm install --global --silent $PACKAGES
+      - name: Sandbox tools
+        if: needs.route.outputs.work_sandboxed == '1' && needs.route.outputs.sandbox_install != '' && runner.os == 'Linux'
+        env:
+          PACKAGES: ${{ needs.route.outputs.sandbox_install }}
+        run: sudo apt-get install --yes --no-install-recommends $PACKAGES
+      - name: Skill packs
+        uses: HanSur94/software-factory@main
+        with:
+          command: fetch-plugins --repo .
+      # The scanners are not installed here: only those the runner already has run (a missing one is skipped with a
+      # note). A project that wants more installs them on its runner, or adds a step like this in a copy of the job.
+      - uses: HanSur94/software-factory@main
+        with:
+          command: maintenance --repo .
+        env:
+          FACTORY_MAINTENANCE_TASK: ${{ inputs.task }}
+          FACTORY_GH_TOKEN: ${{ github.token }}
+          FACTORY_BASE: ${{ inputs.base || github.event.repository.default_branch }}
+          FACTORY_CALLER_WORKFLOW: ${{ github.workflow_ref }}
+          # Pushes the station's branch. Agents and project checks start with a scrubbed environment and never see it.
+          FACTORY_PUSH_TOKEN: ${{ secrets.FACTORY_PUSH_TOKEN }}
+          FACTORY_SANDBOXED: ${{ needs.route.outputs.work_sandboxed }}
+          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
