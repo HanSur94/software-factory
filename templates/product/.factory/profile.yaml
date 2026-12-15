@@ -30,6 +30,13 @@ judge:
   pattern: "scenarios/**/*.md"
   notes: "So startet man das Programm: ..."
 
+# Bilder einer Änderung an der Oberfläche (factory/evidence.py). Ohne diesen Abschnitt muss der Fotograf jedes Mal
+# selbst herausfinden, wie das Projekt startet, und schafft es oft nicht; Pull Requests bleiben dann ohne Bild.
+# evidence:
+#   view: "npm --prefix web run build && python3 web/serve.py 8811, dann http://localhost:8811"   # Start und Adresse
+#   capture: "scripts/screenshots.sh"   # schreibt feste Ansichten nach $FACTORY_EVIDENCE_OUT, vorher und nachher
+#   ui_paths: ["web/src/**/*.css", "web/src/views/**"]   # Dateien, die Nutzer sehen; sonst Dateiart und Ordner
+
 # Entwürfe vor dem Bau (pipeline.modes.design): wohin der Designer schreibt und woher das Aussehen kommt.
 # design:
 #   dir: design                    # je Ticket ein Ordner darunter

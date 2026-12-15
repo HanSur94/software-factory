@@ -225,3 +225,84 @@ def test_the_screenshot_helper_runs_on_its_own_and_says_what_is_missing(tmp_path
         sys.path.pop(0)
     a = helper.parse(["http://x", str(tmp_path / "a.png"), "--click", "#open"])
     assert helper.with_chrome(a, tmp_path / "a.png") == "clicks and element shots need Playwright for Python"
+
+
+# ---- pictures that a later job of the ticket lost, and the note that says what would help ------------------------
+
+def missing_events(ctx):
+    return [json.loads(line) for line in (ctx.run_dir / "events.jsonl").read_text().splitlines()
+            if json.loads(line).get("kind") == "missing"]
+
+
+def test_a_later_job_keeps_the_pictures_the_first_one_took(tmp_path):
+    import shutil
+    ctx, repo = make_ctx(tmp_path)
+    commit(repo, {"web/src/card.ts": "export const x = 1\n"})
+
+    def photograph(files):
+        png(evidence.inbox(ctx) / "after-card.png")
+        return ""
+    first = evidence.ensure(ctx, repo, evidence.gather(ctx, repo), photograph)
+    assert [i["title"] for i in first["items"]] == ["card"] and not first["items"][0].get("earlier")
+
+    shutil.rmtree(ctx.workdir / "evidence")          # a new job: its scratch space has no inbox, no mark
+    ctx.status["rework_rounds"] = 1
+    commit(repo, {"web/src/card.ts": "export const x = 2\n"})
+    never = lambda files: (_ for _ in ()).throw(AssertionError("the photographer is asked once per ticket"))
+    again = evidence.ensure(ctx, repo, evidence.gather(ctx, repo), never)
+    assert [(i["title"], i["source"], i.get("earlier")) for i in again["items"]] == [("card", "agent", True)]
+    assert "missing" not in again and again["carried"] == 1 and missing_events(ctx) == []
+    assert (ctx.run_dir / "evidence" / again["items"][0]["file"]).read_bytes()
+    assert "aus einer früheren Runde" in "\n".join(evidence.pr_section(ctx))
+    assert "earlier round" in evidence.note(ctx, "reviewer")
+    assert board.evidence_of((ctx.run_dir / "evidence.json").read_text())["items"][0]["earlier"] is True
+
+
+def test_in_the_same_job_an_emptied_inbox_is_not_filled_from_the_last_round(tmp_path):
+    ctx, repo = make_ctx(tmp_path)
+    commit(repo, {"web/a.css": "a {}\n"})
+    png(evidence.inbox(ctx) / "after-a.png")
+    assert evidence.gather(ctx, repo)["items"]
+    for p in evidence.inbox(ctx).iterdir():          # the photographer deleted a wrong picture
+        p.unlink()
+    record = evidence.ensure(ctx, repo, evidence.gather(ctx, repo), lambda files: "the view needs a backend")
+    assert record["items"] == [] and record["missing"] == ["web/a.css"]
+
+
+def test_the_note_names_the_missing_profile_settings_and_the_warning_comes_once(tmp_path):
+    ctx, repo = make_ctx(tmp_path)
+    commit(repo, {"web/a.css": "a {}\n"})
+    record = evidence.ensure(ctx, repo, {}, lambda files: "no start command found")
+    assert record["unconfigured"] is True
+    pr = "\n".join(evidence.pr_section(ctx))
+    assert "`evidence.view`" in pr and "`evidence.capture`" in pr and ".factory/profile.yaml" in pr
+    events_now = missing_events(ctx)
+    assert len(events_now) == 1 and "evidence.view" in events_now[0]["detail"]
+    evidence.ensure(ctx, repo, {}, lambda files: "")                       # the next round: same files, no new event
+    assert len(missing_events(ctx)) == 1
+    commit(repo, {"web/b.css": "b {}\n"})
+    evidence.ensure(ctx, repo, {}, lambda files: "")                       # more files: said again
+    assert len(missing_events(ctx)) == 2
+
+    (tmp_path / "v").mkdir()
+    told, repo2 = make_ctx(tmp_path / "v", profile={"evidence": {"view": "make serve, then http://localhost:8000"}})
+    commit(repo2, {"web/a.css": "a {}\n"})
+    record = evidence.ensure(told, repo2, {}, lambda files: "the view needs a login")
+    assert "unconfigured" not in record and "evidence.view" not in "\n".join(evidence.pr_section(told))
+
+
+def test_the_helper_types_and_presses_keys_in_the_order_given(tmp_path):
+    shot = ROOT / "factory" / "shot.py"
+    sys.path.insert(0, str(shot.parent))
+    try:
+        import shot as helper   # noqa: PLC0415 - the helper is a script, not part of the package's imports
+    finally:
+        sys.path.pop(0)
+    a = helper.parse(["http://x", str(tmp_path / "a.png"), "--click", "#parts", "--fill", "#search", "LDO",
+                      "--press", "Enter", "--click", "text=First hit"])
+    assert a.steps == [("click", "#parts"), ("fill", "#search", "LDO"), ("press", "Enter"), ("click", "text=First hit")]
+    assert a.click == ["#parts", "text=First hit"]
+    typed = helper.parse(["http://x", str(tmp_path / "b.png"), "--fill", "#q", "x"])
+    assert helper.with_chrome(typed, tmp_path / "b.png") == "clicks and element shots need Playwright for Python"
+    assert helper.parse(["http://x", str(tmp_path / "c.png")]).steps == []
+    assert "--fill" in (ROOT / "stations" / "photographer.md").read_text()

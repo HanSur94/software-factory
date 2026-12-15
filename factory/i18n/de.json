@@ -345,6 +345,8 @@
   "gh.evidence.none": "**Belege:** keine Bilder, obwohl die Änderung die Oberfläche berührt ({files}).",
   "gh.evidence.why": " Grund: {why}",
   "gh.evidence.look": " Bitte selbst anschauen.",
+  "gh.evidence.setup": " Das Profil des Projekts sagt nicht, wie man es laufen sieht: `evidence.view` in `.factory/profile.yaml` (Startbefehl und Adresse) hilft Implementierer und Fotograf, `evidence.capture` (ein Befehl, der Bilder nach `$FACTORY_EVIDENCE_OUT` schreibt) macht jede Runde gleiche Vorher-nachher-Bilder.",
+  "gh.evidence.earlier": "aus einer früheren Runde",
   "gh.tools.missing": "**{tool}** ließ sich auf diesem Runner nicht einrichten ({why}). Bilder, die erst nach einem Klick zu sehen sind (ein Dialog, ein Panel), fehlen deshalb.",
   "gh.evidence.title": "**Belege** ({n} Bilder, auch im Board)",
   "gh.evidence.pair": "| {title}: vorher | nachher |",

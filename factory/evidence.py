@@ -115,7 +115,8 @@ def note(ctx: Ctx, role: str) -> str:
                 "pictures to the repository unless the ticket asks for files there. "
                 "A change nobody can see needs no pictures.\n\n"
                 f"To take a screenshot of a page, start the app (in the background) and run `{shot_command()} <url> "
-                f"{inbox(ctx)}/after-<what>.png`; `--click <selector>` opens a panel first, `--selector <css>` pictures "
+                f"{inbox(ctx)}/after-<what>.png`; `--click <selector>` opens a panel first, `--fill <selector> <text>` "
+                "types into a field, `--press <key>` presses a key (in the order given), `--selector <css>` pictures "
                 "one element, `--help` lists the rest. Stop what you started when you are done."
                 + (f"\n\nHow to see this project running: {view_hint(ctx)}" if view_hint(ctx) else "") + "\n")
     wanted = {"reviewer": c["reviewer_sees"], "judge": c["judge_sees"]}.get(role)
@@ -144,7 +145,8 @@ def describe(item: dict) -> str:
               "capture": "from the capture command",
               "design": "the designer's design, what it should look like, not the build"}.get(item.get("source"), "")
     side = {"before": "before the change", "after": "after the change"}.get(item.get("side") or "", "")
-    return ", ".join(x for x in (item.get("title"), side, source) if x)
+    old = "taken in an earlier round of this ticket, before the latest changes" if item.get("earlier") else ""
+    return ", ".join(x for x in (item.get("title"), side, source, old) if x)
 
 
 def _pair(stem: str) -> tuple[str | None, str]:
@@ -235,17 +237,57 @@ def candidates(ctx: Ctx, wt: Path, captured: dict | None = None) -> list[dict]:
     return sorted(found, key=lambda f: (rank[f["source"]], f["key"].lower(), side[f["side"]]))
 
 
+def _seen(ctx: Ctx) -> Path:
+    """A mark beside the inbox: this scratch space has collected the ticket's pictures before. Without it the inbox is
+    new, and the pictures of earlier rounds went with the job that took them."""
+    return inbox(ctx).parent / f".{ctx.ticket}-collected"
+
+
+def earlier(ctx: Ctx) -> list[tuple[bytes, dict]]:
+    """The pictures of the build from the last collected round, when this job's inbox is a new one.
+
+    The inbox lives in the job's scratch space. A later job of the same ticket (a merge conflict resolved, a red CI,
+    a restart) starts with an empty one, while the photographer is asked only once per ticket: in one project half
+    of the "no pictures" warnings were tickets whose pictures had been taken and were then wiped by such a round.
+    In the same scratch space an emptied inbox stays empty: those pictures were deleted on purpose."""
+    if _seen(ctx).exists():
+        return []
+    folder = ctx.run_dir / "evidence"
+    kept = []
+    for item in manifest(ctx.run_dir).get("items") or []:
+        path = folder / str(item.get("file") or "")
+        if item.get("source") in ("agent", "capture") and re.fullmatch(r"[\w.-]+", str(item.get("file") or "")) \
+                and path.is_file():
+            kept.append((path.read_bytes(), item))
+    return kept
+
+
 def collect(ctx: Ctx, wt: Path, captured: dict | None = None) -> dict:
-    """This round's pictures, shrunk, into the ticket's folder on the state branch. Replaces the last round's."""
+    """This round's pictures, shrunk, into the ticket's folder on the state branch. Replaces the last round's; when
+    this round has no picture of the build and its inbox is new, the last round's pictures of the build are kept,
+    marked as earlier (see earlier())."""
     c = conf(ctx.cfg)
     out = ctx.run_dir / "evidence"
+    before = earlier(ctx)   # read before the folder is replaced
     shutil.rmtree(out, ignore_errors=True)
     found = candidates(ctx, wt, captured)
-    if not found:
+    carried = before if not any(f["source"] != "design" for f in found) else []
+    try:
+        _seen(ctx).touch()
+    except OSError:
+        pass
+    if not found and not carried:
         (ctx.run_dir / "evidence.json").unlink(missing_ok=True)
         return {}
     out.mkdir(parents=True)
     items, skipped = [], 0
+    for data, old in carried:
+        if len(items) >= int(c["max_images"]):
+            skipped += 1
+            continue
+        name = f"{len(items) + 1:02d}-{re.sub(r'^[0-9]+-', '', old['file'])}"
+        (out / name).write_bytes(data)
+        items.append({**old, "file": name, "earlier": True})
     for n, pic in enumerate(found):
         if len(items) >= int(c["max_images"]):
             skipped += len(found) - n
@@ -264,8 +306,11 @@ def collect(ctx: Ctx, wt: Path, captured: dict | None = None) -> dict:
         items.append(item)
     record = {"round": ctx.status.get("round", 1), "rework_round": ctx.status.get("rework_rounds", 0),
               "ts": events.now(), "items": items, "skipped": skipped}
+    if carried:
+        record["carried"] = len([i for i in items if i.get("earlier")])
     (ctx.run_dir / "evidence.json").write_text(json.dumps(record, ensure_ascii=False, indent=1) + "\n")
-    ctx.emit("evidence", "collected", outcome="ok", detail=f"{len(items)} Bilder" + (f", {skipped} ausgelassen" if skipped else ""))
+    ctx.emit("evidence", "collected", outcome="ok", detail=f"{len(items)} Bilder" + (f", {skipped} ausgelassen" if skipped else "")
+             + (f", {record['carried']} aus einer früheren Runde" if carried else ""))
     return record
 
 
@@ -298,12 +343,25 @@ def ui_files(ctx: Ctx, wt: Path) -> list[str]:
     return [f for f in changed if is_ui(f, patterns) and not design.is_design_path(ctx, f)]
 
 
+def unconfigured(ctx: Ctx) -> bool:
+    """The profile says neither how to start the project (evidence.view) nor how to picture it (evidence.capture):
+    implementer and photographer have to find out each time, and mostly the photographer could not."""
+    own = ctx.profile.get("evidence") or {}
+    return not (own.get("capture") or own.get("view"))
+
+
 def mark_missing(ctx: Ctx, files: list[str], why: str = "", keep: list[dict] | None = None) -> dict:
-    """Record that this round changed the interface and has no picture of it. `keep`: the designer's pictures."""
+    """Record that this round changed the interface and has no picture of it. `keep`: the designer's pictures.
+    The warning is an event once per ticket and set of files, not once per round: it said the same 108 times a week."""
+    said = manifest(ctx.run_dir).get("missing")
     record = {"round": ctx.status.get("round", 1), "rework_round": ctx.status.get("rework_rounds", 0),
               "ts": events.now(), "items": list(keep or []), "skipped": 0, "missing": files[:20], "why": why.strip()[:400]}
+    if unconfigured(ctx):
+        record["unconfigured"] = True
     (ctx.run_dir / "evidence.json").write_text(json.dumps(record, ensure_ascii=False, indent=1) + "\n")
-    ctx.emit("evidence", "missing", outcome="warn", detail=f"{len(files)} Oberflächen-Dateien ohne Bild")
+    if said != record["missing"]:
+        ctx.emit("evidence", "missing", outcome="warn", detail=f"{len(files)} Oberflächen-Dateien ohne Bild"
+                 + ("; im Profil fehlen evidence.view und evidence.capture" if record.get("unconfigured") else ""))
     return record
 
 
@@ -445,7 +503,8 @@ def pr_section(ctx: Ctx) -> list[str]:
     if not _of_the_build(record) and record.get("missing"):   # the designer's pictures alone show nothing built
         files = ", ".join(f"`{f}`" for f in record["missing"][:6]) + (" …" if len(record["missing"]) > 6 else "")
         warning = ["", ctx.t("gh.evidence.none", files=files)
-                   + (ctx.t("gh.evidence.why", why=record["why"]) if record.get("why") else "") + ctx.t("gh.evidence.look"), ""]
+                   + (ctx.t("gh.evidence.why", why=record["why"]) if record.get("why") else "") + ctx.t("gh.evidence.look")
+                   + (ctx.t("gh.evidence.setup") if record.get("unconfigured") else ""), ""]
     if not items:
         return warning
     img = image(ctx)
@@ -490,4 +549,6 @@ def caption(item: dict, lang: str) -> str:
               if item.get("source") in ("agent", "repo", "capture", "design") else "")
     side = i18n.t(lang, "gh.evidence.side." + item["side"]) if item.get("side") in ("before", "after") else ""
     sep = i18n.t(lang, "gh.evidence.sep")
-    return f"*{item['title']}*" + (f"{sep}{side}" if side else "") + (f"{sep}{source}" if source else "")
+    old = i18n.t(lang, "gh.evidence.earlier") if item.get("earlier") else ""
+    return (f"*{item['title']}*" + (f"{sep}{side}" if side else "") + (f"{sep}{source}" if source else "")
+            + (f"{sep}{old}" if old else ""))

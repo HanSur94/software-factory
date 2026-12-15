@@ -345,6 +345,8 @@
   "gh.evidence.none": "**Evidence:** no pictures, although the change touches the interface ({files}).",
   "gh.evidence.why": " Reason: {why}",
   "gh.evidence.look": " Please look yourself.",
+  "gh.evidence.setup": " The project's profile does not say how to see it running: `evidence.view` in `.factory/profile.yaml` (the start command and the address) helps the implementer and the photographer, `evidence.capture` (a command that writes pictures into `$FACTORY_EVIDENCE_OUT`) makes the same before/after pictures every round.",
+  "gh.evidence.earlier": "from an earlier round",
   "gh.tools.missing": "**{tool}** could not be set up on this runner ({why}). Pictures that need a click first (a dialog, a panel) are missing because of it.",
   "gh.evidence.title": "**Evidence** ({n} pictures, also on the board)",
   "gh.evidence.pair": "| {title}: before | after |",
