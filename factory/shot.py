@@ -10,6 +10,8 @@ Chrome or Chromium binary in headless mode (a fixed wait, no clicks). Exit 0 and
   --width 1400 --height 900   the window
   --wait 1500                 milliseconds to wait after the page loaded
   --click "text=Open"         Playwright only: click these first (selector, repeatable), e.g. to open a panel
+  --fill "#search" "LDO"      Playwright only: type text into a field (repeatable)
+  --press Enter               Playwright only: press a key (repeatable); clicks, fills and keys run in the order given
   --selector "#chat"          Playwright only: picture only this element
   --full                      the whole page, not only the window
   --dark                      prefers-color-scheme: dark
@@ -33,6 +35,17 @@ CHROMES = (
 NAMES = ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge")
 
 
+class Step(argparse.Action):
+    """--click, --fill and --press go into one list, in the order given: open a panel, type a search, press Enter."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        steps = list(getattr(namespace, "steps", None) or [])
+        steps.append((self.const, *(values if isinstance(values, list) else [values])))
+        namespace.steps = steps
+        if self.const == "click":
+            namespace.click = [*(getattr(namespace, "click", None) or []), values]
+
+
 def parse(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="shot.py", description="Screenshot a page for the ticket's evidence.")
     p.add_argument("url")
@@ -40,12 +53,17 @@ def parse(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--width", type=int, default=1400)
     p.add_argument("--height", type=int, default=900)
     p.add_argument("--wait", type=int, default=1500, help="milliseconds after load")
-    p.add_argument("--click", action="append", default=[], help="Playwright selector to click first (repeatable)")
+    p.add_argument("--click", action=Step, const="click", default=[], help="Playwright selector to click first (repeatable)")
+    p.add_argument("--fill", action=Step, const="fill", nargs=2, metavar=("SELECTOR", "TEXT"),
+                   help="Playwright: type TEXT into the field SELECTOR (repeatable)")
+    p.add_argument("--press", action=Step, const="press", metavar="KEY", help="Playwright: press KEY, e.g. Enter (repeatable)")
     p.add_argument("--selector", default="", help="Playwright selector of the element to picture")
     p.add_argument("--full", action="store_true", help="the whole page")
     p.add_argument("--dark", action="store_true", help="prefers-color-scheme: dark")
     p.add_argument("--engine", choices=("auto", "playwright", "chrome"), default="auto")
-    return p.parse_args(argv)
+    a = p.parse_args(argv)
+    a.steps = list(getattr(a, "steps", None) or [])
+    return a
 
 
 def launch(pw):
@@ -84,8 +102,13 @@ def with_playwright(a: argparse.Namespace, out: Path) -> str | None:
                 page.wait_for_load_state("networkidle", timeout=10_000)
             except Exception:   # a page that keeps a socket open never goes idle; the fixed wait covers it
                 pass
-            for sel in a.click:
-                page.click(sel, timeout=15_000)
+            for kind, *args in a.steps:
+                if kind == "click":
+                    page.click(args[0], timeout=15_000)
+                elif kind == "fill":
+                    page.fill(args[0], args[1], timeout=15_000)
+                else:
+                    page.keyboard.press(args[0])
                 page.wait_for_timeout(300)
             page.wait_for_timeout(a.wait)
             if a.selector:
@@ -110,7 +133,7 @@ def chrome_binary() -> str:
 
 
 def with_chrome(a: argparse.Namespace, out: Path) -> str | None:
-    if a.click or a.selector:
+    if a.steps or a.selector:
         return "clicks and element shots need Playwright for Python"
     exe = chrome_binary()
     if not exe:

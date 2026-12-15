@@ -201,6 +201,8 @@ function sections() {
     { path: ["pipeline", "escalate_after"], label: "Stärkeres Modell ab Nacharbeitsrunde", type: "number", min: 0, step: 1, help: "Ab dann übernimmt das Modell der Rolle Eskalation." },
     { path: ["pipeline", "max_judge_rounds"], label: "Richter-Runden höchstens", type: "number", min: 1, step: 1, help: "Danach hält das Ticket an und wartet auf dich." },
     { path: ["pipeline", "advisory_judge_rounds"], label: "Beratender Richter: automatische Nachbesserungen", type: "number", min: 0, step: 1, help: "Findet ein beratender Richter Fehlerbilder, bessert die Factory so viele Runden selbst nach, bevor der Pull Request kommt. 0: der PR kommt sofort, Nachbessern dann per Knopf." },
+    { path: ["pipeline", "stop_repeating_judge"], label: "Anhalten, wenn der Richter sich wiederholt", type: "select", options: ONOFF, help: "An: Kommt der Richter zweimal nacheinander zum selben Ergebnis (dieselbe Punktzahl, dieselben Szenarien fallen durch), hält das Ticket an und wartet auf deinen Hinweis, egal in welcher Runde." },
+    { path: ["pipeline", "judge_restart_needs_comment"], label: "Neustart nach dem Richter nur mit Kommentar", type: "select", options: ONOFF, help: "An: Ein Neustart nach „Richter nicht zufrieden“ ohne einen Kommentar von dir seit dem Halt hält sofort wieder an und bittet um einen Hinweis für den Implementierer. Aus: Er startet eine Runde ohne neue Information." },
     { path: ["pipeline", "human_plan_approval_above", "tasks"], label: "Plan-Freigabe durch dich ab mehr als … Tasks", type: "number", min: 0, step: 1 },
     { path: ["pipeline", "promote_after", "agreement"], label: "Reif zum Blockieren ab Übereinstimmung", type: "number", min: 0, max: 1, step: 0.05, help: "Nur für den Bericht: Anteil, zu dem eine beratende Station recht behielt." },
     { path: ["pipeline", "promote_after", "tickets"], label: "… und nach so vielen Tickets", type: "number", min: 1, step: 1 },
@@ -231,7 +233,7 @@ function sections() {
     { path: ["delivery", "rejudge_after_base"], label: "Richter nach dem Einarbeiten der Basis erneut", type: "select", options: ONOFF, help: "Nur wenn die Basis Dateien geändert hat, die auch das Ticket geändert hat." },
     { path: ["delivery", "after_merge", "watch"], label: "Basis nach dem Merge beobachten", type: "select", options: ONOFF, help: "Der Orchestrator schaut auf die CI des Merge-Commits auf dem Basis-Branch." },
     { path: ["delivery", "after_merge", "revert"], label: "Merge zurücknehmen, wenn die Basis rot wird", type: "select", options: ONOFF, help: "Ein Revert-Pull-Request, das Issue wird wieder geöffnet und bekommt das Label reverted." },
-    { path: ["delivery", "after_merge", "pause"], label: "Auto-Merge danach pausieren", type: "select", options: ONOFF, help: "Solange ein offenes Issue das Label reverted trägt, merged die Factory nichts von selbst. Label entfernen setzt fort." },
+    { path: ["delivery", "after_merge", "pause"], label: "Auto-Merge danach pausieren", type: "select", options: [["until_green", "bis die Basis wieder grün ist"], ["label", "bis du das Label entfernst"], ["off", "nie"]], help: "„bis die Basis wieder grün ist“: Ist der Revert gemergt und die Basis wieder grün, geht Auto-Merge von selbst weiter; das Label reverted markiert dann nur das Ticket. Label entfernen hebt die Pause immer sofort auf." },
   ] });
   out.push({ title: "PR-Agent", help: "Prüft jeden offenen Pull Request des Projekts gegen dessen Regeln (.factory/review.md, .factory/review/*.md, CLAUDE.md, AGENTS.md, immer vom Basis-Branch) und merged ihn, sobald das Review freigibt und alle Checks grün sind. Ohne einen einzigen Check merged er nie. Gestartet von factory.yml des Projekts bei jedem Push, sonst vom Orchestrator.", fields: [
     { path: ["pr_agent", "mode"], label: "PR-Agent", type: "select", options: [["off", "aus"], ["review", "nur prüfen"], ["merge", "prüfen und automatisch mergen"]] },
@@ -239,7 +241,7 @@ function sections() {
     { path: ["pr_agent", "authors"], label: "Wessen Pull Requests", type: "list", help: "owner, collaborators, bots (Dependabot, Renovate), factory (Pull Requests der Factory, die sie für dich liegen ließ) oder GitHub-Namen." },
     { path: ["pr_agent", "merge", "method"], label: "Art des Merges", type: "select", options: [["squash", "squash"], ["merge", "merge"], ["rebase", "rebase"]] },
     { path: ["pr_agent", "merge", "max_changed_lines"], label: "Höchstens geänderte Zeilen", type: "number", min: 1, step: 1, none: "keine Grenze", help: "Größere Pull Requests prüft er, merged sie aber nicht. Für alle Projekte heißt leer: keine Grenze." },
-    { path: ["pr_agent", "merge", "min_age_minutes"], label: "Wartet nach dem Review mindestens (Minuten)", type: "number", min: 0, step: 1, help: "Zeit, das Label zum Anhalten zu setzen." },
+    { path: ["pr_agent", "merge", "min_age_minutes"], label: "Wartet nach dem Review mindestens (Minuten)", type: "number", min: 0, step: 1, help: "Zeit, das Label zum Anhalten zu setzen. Der Review-Lauf wartet sie selbst ab und merged dann." },
     { path: ["pr_agent", "merge", "required_checks"], label: "Verlangte Checks", type: "list", help: "Namen der Checks. Leer: Jeder Check auf dem Commit muss grün sein." },
     { path: ["pr_agent", "merge", "never_paths"], label: "Nie automatisch bei Änderungen an", type: "list" },
     { path: ["pr_agent", "merge", "require_threads_resolved"], label: "Alle Diskussionen müssen erledigt sein", type: "select", options: ONOFF },
@@ -248,6 +250,7 @@ function sections() {
     { path: ["pr_agent", "fix"], label: "Angehaltene Pull Requests reparieren", type: "select", options: [["off", "nie"], ["factory", "nur Pull Requests der Factory"], ["all", "auch deine und die von Mitarbeitenden"]], help: "Hält den Pull Request nur noch, was ein Agent beheben kann (blockierende Befunde des Reviews, rote Checks, ein Merge-Konflikt, offene Diskussionen), geht das an einen Agenten zurück, bis gemergt ist. Bei deinen Pull Requests pusht der Fixer auf deinen Branch. Forks und Bots nie. Nur mit „prüfen und automatisch mergen“." },
     { path: ["pr_agent", "max_fix_rounds"], label: "Reparatur-Runden höchstens", type: "number", min: 0, step: 1, help: "Je Pull Request; danach bleibt er für dich. 0: keine Grenze. Jede Runde kostet einen Fixer-Lauf und ein Review." },
     { path: ["pr_agent", "fix_budget_usd"], label: "Budget je Reparatur-Runde ($)", type: "number", min: 0, step: 0.5 },
+    { path: ["pr_agent", "max_fixes_per_sweep"], label: "Reparatur-Runden je Lauf des Orchestrators", type: "number", min: 0, step: 1, none: "wie Reviews je Lauf", help: "Für sich gezählt, neben den Reviews je Lauf." },
     { path: ["pr_agent", "needs_human"], label: "Punkte, die das Review dir überlässt", type: "select", options: [["hold", "warten auf dich"], ["assume", "entscheidet die Factory selbst"]], help: "Eine gesenkte Hürde, eine geänderte Schnittstelle, eine neue Abhängigkeit. „entscheidet selbst“: Eine Reparatur-Runde nimmt die Lesart, die sich später am leichtesten ändern lässt, und schreibt ihre Annahmen in den Pull Request. Wirkt nur, wo Reparatur-Runden laufen." },
   ] });
   out.push({ title: "Backlog-Planer", help: "Hat die Factory nichts zu tun, schlägt ein Agent aus den Design-Dokumenten des Projekts die nächsten Tickets vor.", fields: [
@@ -266,7 +269,7 @@ function sections() {
     { path: ["evidence", "judge_sees"], label: "Richter schaut die Bilder an", type: "select", options: ONOFF },
     { path: ["map", "enabled"], label: "Grundriss des Projekts", type: "select", options: ONOFF, help: "Der Kartograf zeichnet mit floorplan eine Karte des Basis-Branches und hält sie nach Merges aktuell. Jedes Ticket zeigt dann im Pull Request, im Abschlussbericht und im Board, welche Teile es berührt hat. Braucht Node 18+ auf dem Runner." },
     { path: ["map", "max_parts"], label: "Teile im Diagramm höchstens", type: "number", min: 1, max: 60, step: 1 },
-    { path: ["verify", "limits", "max_changed_lines"], label: "Größenlimit einer Änderung (Zeilen)", type: "number", min: 1, step: 1, help: "Darüber steht ein Hinweis im Ticket. Leer: kein Limit." },
+    { path: ["verify", "limits", "max_changed_lines"], label: "Größenhinweis ab Zeilen", type: "number", min: 1, step: 1, none: "kein Hinweis", help: "Darüber steht ein Hinweis im Ticket; er hält nichts an. Leer: kein Hinweis (Standard)." },
     { path: ["limits", "budget_usd_per_ticket"], label: "Budget je Ticket ($)", type: "number", min: 0, step: 0.5, help: "Schätzung nach Listenpreis. Ist es aufgebraucht, hält das Ticket an." },
     { path: ["limits", "protected_paths"], label: "Geschützte Pfade", type: "list", help: "Änderungen der Agents an diesen Pfaden werden verworfen. Mehrere mit Komma trennen." },
   ] });

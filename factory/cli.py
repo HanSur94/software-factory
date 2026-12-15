@@ -338,16 +338,39 @@ def cmd_human_review(args) -> int:
 
 
 def cmd_ci_result(args) -> int:
-    """A workflow of the project finished on a branch; on a factory branch that is the CI of its pull request."""
+    """A workflow of the project finished on a branch; on a factory branch that is the CI of its pull request.
+    Green on the branch of a pull request the PR agent looks after: the agent tries its merge now (pragent.ci_green)."""
     match = re.match(re.escape(load_config()["delivery"]["branch_prefix"]) + r"(\d+)-", args.branch)
     if not match:
         print(f"[factory] {args.branch} is not a factory branch", flush=True)
-        _output(status="ignored")
+        _output(status=(_pr_agent_ci(args) if args.conclusion == "success" else None) or "ignored")
         return 0
     args.issue = int(match.group(1))
     ctx = make_ctx(args, local=False)
-    _output(status=delivery.ci_result(ctx, args.workflow, args.conclusion, args.run_id, args.sha))
+    status = delivery.ci_result(ctx, args.workflow, args.conclusion, args.run_id, args.sha)
+    if args.conclusion == "success" and status == "pass":   # deliver left it: maybe the PR agent's to merge now
+        merged = _pr_agent_ci(args, ctx.store)
+        status = "merged" if merged == "merged" else status
+    _output(status=status)
     return 0
+
+
+def _pr_agent_ci(args, store=None) -> str | None:
+    """The CI turned green on args.branch: let the PR agent try the merge of its pull request now. Never fails the
+    job: the sweep is still there. store: the state store this run already opened, if any."""
+    from types import SimpleNamespace
+    try:
+        ctx = make_ctx(SimpleNamespace(**{**vars(args), "issue": 0}), local=False, with_state=False)
+        if pragent.settings(ctx.cfg)["mode"] != "merge":
+            return None
+        ctx.store = store or BranchState(ctx.repo, ctx.cfg["storage"]["branch"], ctx.workdir, ctx.cfg["delivery"]["author"])
+        ctx.host = GitHubHost(ctx.repo, 0)
+        outcome = pragent.ci_green(ctx, args.branch, args.sha or None)
+    except Exception as exc:
+        print(f"[factory] PR agent after the CI: {str(exc)[:300]}", flush=True)
+        return None
+    print(f"[factory] PR agent after the CI on {args.branch}: {outcome}", flush=True)
+    return outcome
 
 
 def cmd_pr_review(args) -> int:
@@ -356,7 +379,7 @@ def cmd_pr_review(args) -> int:
     ctx = make_ctx(args, local=False, with_state=False)
     ctx.store = BranchState(ctx.repo, ctx.cfg["storage"]["branch"], ctx.workdir, ctx.cfg["delivery"]["author"])
     ctx.host = GitHubHost(ctx.repo, args.pr)
-    _output(status=pragent.run(ctx, args.pr))
+    _output(status=pragent.run(ctx, args.pr, wait=True))   # a run of its own: it may wait out min_age for the merge
     return 0
 
 
@@ -410,7 +433,8 @@ def cmd_report(args) -> int:
 
 def cmd_board(args) -> int:
     """Kanban board of all tickets, served on this machine."""
-    from . import board
+    from . import board, logstamp
+    logstamp.install()   # the board's log is its output: every line gets the time it was written (UTC)
     cfg = load_config()
     conf = cfg.get("board") or {}
     repos = args.repos or conf.get("repos") or []

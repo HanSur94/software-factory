@@ -330,12 +330,12 @@ def test_the_board_starts_only_known_maintenance_tasks(monkeypatch):
 
     class Done:
         returncode, stderr = 0, ""
-    monkeypatch.setattr(keepalive, "_gh", lambda *args: calls.append(args) or Done())
+    monkeypatch.setattr(keepalive, "_gh", lambda *args, **kw: calls.append(args) or Done())
     assert keepalive.start_maintenance("me/tiny", "docs:cleanup") == "ok"
     assert calls == [("workflow", "run", "factory.yml", "--repo", "me/tiny", "-f", "maintenance=docs:cleanup")]
     assert keepalive.start_maintenance("me/tiny", "rm -rf").startswith("unknown task") and len(calls) == 1
 
     class Old:
         returncode, stderr = 1, "HTTP 422: Unexpected inputs provided: [\"maintenance\"]"
-    monkeypatch.setattr(keepalive, "_gh", lambda *args: Old())
+    monkeypatch.setattr(keepalive, "_gh", lambda *args, **kw: Old())
     assert keepalive.start_maintenance("me/tiny", "docs:cleanup") == "unsupported"

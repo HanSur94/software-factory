@@ -76,6 +76,10 @@ roles:
     tools: read
     budget_usd: 2.50
     timeout_minutes: 30
+    # Modell nach Größe der Änderung (geänderte Zeilen): der erste Eintrag, in den die Änderung passt, gilt; eine
+    # größere behält das Modell oben. Ohne by_size (Standard) prüft immer das Modell oben. Das gewählte Modell steht
+    # im Ereignis des Reviewers, die Zeilen im Ereignis seines Urteils.
+    # by_size: [{ max_lines: 300, model: claude-sonnet-5-5 }]
     skills: [code-review, "ui-ux-pro-max:ui-ux-pro-max"]
     sensitive_skills: [security-review]
     skill_when:
@@ -241,6 +245,13 @@ pipeline:
   split_above_lines: 800
   escalate_after: 2
   max_judge_rounds: 2
+  # Kommt der Richter zweimal nacheinander zum selben Ergebnis (dieselbe Punktzahl, dieselben Szenarien fallen
+  # durch), hält das Ticket an und wartet auf einen Hinweis von dir, egal in welcher Runde. Ein beratender
+  # Richter bessert dann nicht weiter selbst nach.
+  stop_repeating_judge: true
+  # Ein Neustart nach „Richter nicht zufrieden“ ohne einen Kommentar von dir seit dem Halt hält sofort wieder an
+  # und bittet um einen Hinweis für den Implementierer, statt eine Runde ohne neue Information zu bezahlen.
+  judge_restart_needs_comment: true
   # Ein beratender Richter hält nichts auf. Mit einer Zahl > 0 bessert die Factory trotzdem so viele Runden
   # selbst nach, wenn er Fehlerbilder findet; danach kommt der Pull Request, wie er ist. Von Hand geht das
   # immer: Label `rework` bzw. „Nachbessern“ auf dem Board.
@@ -263,7 +274,10 @@ verify:
   # Ein Check, der an seinem Zeitlimit endet, läuft so oft noch einmal, bevor er als fehlgeschlagen zählt: Auf einem
   # Rechner, den sich mehrere Tickets teilen, ist das meist die Last und kein Test. 0 schaltet es ab.
   retry_timed_out_checks: 1
-  limits: { max_changed_lines: 400 }
+  # Größenhinweis: Über so vielen geänderten Zeilen schreibt die Factory einen Hinweis ins Ticket (Ereignis
+  # over_limit). Er hält nichts an; ob groß gemergt wird, entscheiden delivery.auto_merge_rules.max_changed_lines
+  # und pr_agent.merge.max_changed_lines. null: kein Hinweis. Gezählt werden die Zeilen immer (changed_lines).
+  limits: { max_changed_lines: null }
 
 # ---- Bild-Belege (factory/evidence.py) ----------------------------------------
 # Nach grünen Checks sammelt die Factory Bilder der Änderung: die der Agents (der Implementierer legt
@@ -371,6 +385,13 @@ delivery:
   # Wie oft die Factory einen Merge-Konflikt ihres Pull Requests mit der Basis selbst auflöst (je neuem Stand
   # der Basis eine Runde); danach bleibt er für dich.
   max_conflict_rounds: 3
+  # Lehnt GitHub einen Merge vorerst ab (Merge abgelehnt, Branch nicht aktualisierbar, Merge-Queue nimmt ihn
+  # nicht), versucht der Orchestrator es mit wachsendem Abstand wieder (Minuten; der letzte Abstand wiederholt
+  # sich). Nach hold_after Ablehnungen aus demselben Grund auf demselben Stand der Basis bleibt der Pull Request
+  # für den PR-Agenten oder dich. hold_after: 0 heißt nie; backoff_minutes: [] versucht es bei jedem Lauf.
+  merge_retry:
+    backoff_minutes: [15, 30, 60, 120]
+    hold_after: 5
   # Ein Merge nach dem anderen je Basis-Branch: Basis einarbeiten, Checks und Merge laufen unter einer Sperre,
   # damit zwei Tickets, die gleichzeitig fertig werden, je auf dem Stand des anderen geprüft sind
   # (factory/mergelock.py). Ein Lauf wartet so lange auf die Sperre; danach merged der Orchestrator.
@@ -384,13 +405,21 @@ delivery:
   # Hat die eingearbeitete Basis Dateien geändert, die auch das Ticket geändert hat, urteilt der Richter vor
   # dem Merge noch einmal über den neuen Stand.
   rejudge_after_base: true
+  # Vor dem Merge laufen die Checks nach dem Einarbeiten der Basis noch einmal. Hat die Basis keine Datei des Tickets
+  # geändert, git ohne Konflikt gemergt und waren die Checks zuletzt genau auf diesem Stand grün, entfällt dieser Lauf,
+  # sofern das Projekt eine CI auf Pull Requests hat: sie läuft weiterhin. false: die Checks laufen jedes Mal. Einen schnelleren
+  # Befehl nur für diesen Lauf nennt ein Check im Projektprofil (checks[].after_base).
+  skip_unrelated_base_checks: true
   # Nach einem automatischen Merge schaut der Orchestrator auf die CI des Basis-Branches. Ist sie rot und war
   # es davor nicht, nimmt die Factory den Merge mit einem Revert-Pull-Request zurück, öffnet das Issue wieder
-  # (Label reverted) und merged nichts mehr von selbst, bis du das Label entfernst (factory/aftermerge.py).
+  # (Label reverted) und pausiert Auto-Merge (factory/aftermerge.py).
   after_merge:
     watch: true
     revert: true
-    pause: true
+    # Wie lange die Pause dauert. until_green: bis der Revert gemergt und die Basis wieder grün ist, dann geht
+    # es von selbst weiter, und das Label reverted markiert nur noch das Ticket (true heißt dasselbe).
+    # label: bis du das Label entfernst. off: keine Pause. Label entfernen hebt die Pause immer sofort auf.
+    pause: until_green
     wait_hours: 6                  # so lange wartet er auf ein CI-Ergebnis auf der Basis
   branch_prefix: "factory/"
   # Ist ein Ticket gemergt, schreibt die Factory einen Abschlussbericht ins Issue: Auftrag, was umgesetzt
@@ -548,7 +577,8 @@ pr_agent:
   # renovate, …), factory (Pull Requests der Factory, die deliver für dich liegen ließ) oder GitHub-Namen.
   authors: [owner, collaborators, bots, factory]
   budget_usd: 3.00                 # je Review
-  max_reviews_per_sweep: 2         # so viele Reviews und Reparatur-Runden startet ein Lauf des Orchestrators höchstens
+  max_reviews_per_sweep: 2         # so viele Reviews startet ein Lauf des Orchestrators höchstens
+  max_fixes_per_sweep: null        # so viele Reparatur-Runden, für sich gezählt; null: wie max_reviews_per_sweep
   # Hält den Pull Request nur noch, was ein Agent beheben kann (blockierende Befunde des Reviews, rote Checks,
   # ein Merge-Konflikt, offene Diskussionen), geht das zurück an einen Agenten, bis der Pull Request gemergt ist.
   # off: nie. factory: nur Pull Requests der Factory (das Ticket geht zur Nacharbeit). all: auch deine und die
@@ -568,7 +598,10 @@ pr_agent:
   merge:
     method: squash
     max_changed_lines: 800         # größere Änderungen bleiben beim Menschen; null: keine Grenze
-    min_age_minutes: 5             # so lange nach dem letzten Push wartet er mindestens
+    min_age_minutes: 5             # so lange nach dem Review wartet er mindestens (der Review-Lauf wartet selbst)
+    # Die Checks seines eigenen Review-Laufs (Job pr in factory.yml, der review-pr.yml aufruft): Ist das Review
+    # des neuesten Stands gespeichert, zählen sie nicht mehr als laufend oder rot, und er merged gleich.
+    own_checks: ["pr / review"]
     required_checks: []            # leer: jeder Check muss grün sein, und es muss mindestens einen geben
     never_paths: [".github/", ".factory/"]
     require_threads_resolved: true

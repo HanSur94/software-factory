@@ -42,6 +42,11 @@
             "type": "string",
             "minLength": 1
           },
+          "after_base": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A faster command used only for the run after the base was brought in before the merge (for example only the tests the base's change affects, or the suite in parallel with pytest -n auto). Everywhere else run is used."
+          },
           "timeout_minutes": {
             "type": "number",
             "exclusiveMinimum": 0

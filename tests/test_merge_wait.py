@@ -62,6 +62,8 @@ def test_a_merge_github_refuses_for_now_is_tried_again_by_the_sweep(product, mon
     after = evs[max(i for i, e in enumerate(evs) if e.get("outcome") == "delivered"):]
     assert not [e for e in after if e.get("outcome") == "merge_held"]       # waiting, not held for you
 
+    assert _sweep(product)["ci"] == [] and merged == []                     # not before its pause is over
+    _time_passes(product)
     done = _sweep(product)                                                    # GitHub lets it merge now
     assert done["ci"] == [(1, "merged")] and merged == [PR] and product.status()["phase"] == "merged"
     # the base moved on: the orchestrator looks at the other pull requests now, not within the hour
@@ -151,10 +153,11 @@ def test_github_reports_the_merge_state_and_is_asked_again_while_it_computes(mon
 def test_a_branch_update_github_refuses_is_tried_again(product, monkeypatch):
     _delivered(product)
     _github(monkeypatch, [], merge_state="behind")
-    answers = ["Unprocessable Entity: merge conflict between base and head", None]
+    answers = ["Unprocessable Entity: expected head sha didn't match current head ref", None]
     monkeypatch.setattr(hosts.LocalHost, "update_branch", lambda self, url, head: answers.pop(0))
     assert _sweep(product)["ci"] == []
-    assert "merge conflict" in _outcomes(product, "merge_waiting")[-1]["detail"]
+    assert "expected head sha" in _outcomes(product, "merge_waiting")[-1]["detail"]
+    _time_passes(product)
     assert _sweep(product)["ci"] == [(1, "updated")] and answers == []
 
 
@@ -164,3 +167,158 @@ def test_a_red_ci_is_caught_up_while_github_still_works_out_the_merge(product, m
     monkeypatch.setattr(hosts.LocalHost, "checks_state", lambda self, sha: "red")
     monkeypatch.setattr(hosts.LocalHost, "failed_check", lambda self, sha: ("suite", "77"), raising=False)
     assert _sweep(product)["ci"] == [(1, "rework")]
+
+
+# ---- a conflict that stays is handed on, not retried (#88) ----------------------------------
+
+def _base_at(monkeypatch, sha="b" * 40):
+    monkeypatch.setattr(hosts.LocalHost, "branch_head", lambda self, branch: sha)
+
+
+def test_a_conflict_that_stays_on_the_same_base_is_handed_to_the_pr_agent(product, monkeypatch):
+    from factory import pragent
+    _delivered(product)
+    merged = _github(monkeypatch, [], merge_state="dirty")
+    _base_at(monkeypatch)
+    done = _sweep(product)                                                    # one round on this base
+    assert done["conflicts"] == [1] and product.status()["phase"] == "rework_base" and len(dispatches(product)) == 1
+
+    t = ticket_ctx(product)                                                   # the round delivered again
+    t.status["phase"] = "delivered"
+    t.emit("pipeline", "pipeline", outcome="delivered", detail=PR)
+    t.save("delivered again")
+    tickets = product.run_dir.parent
+    assert not pragent.left_for_human(t.cfg, tickets, 1)                      # deliver may still merge it
+    done = _sweep(product)                                                    # GitHub still sees the conflict
+    assert done["conflicts"] == [] and done["ci"] == [] and merged == [] and len(dispatches(product)) == 1
+    held = [e for e in _outcomes(product, "merge_held") if "besteht weiter" in e["detail"]]
+    assert len(held) == 1 and "bbbbbbb" in held[0]["detail"]
+    assert done["decisions"][-1]["action"] == "left" and "PR-Agent" in done["decisions"][-1]["why"]
+    assert pragent.left_for_human(t.cfg, tickets, 1)                          # the PR agent's fix round takes it now
+    count = len(_outcomes(product, "merge_held"))
+    _sweep(product)
+    assert len(_outcomes(product, "merge_held")) == count and merged == []    # said once, nothing retried
+
+
+def test_a_branch_update_refused_for_a_conflict_is_not_asked_again(product, monkeypatch):
+    _delivered(product)
+    merged = _github(monkeypatch, [], merge_state="behind")
+    _base_at(monkeypatch)
+    asked = []
+    monkeypatch.setattr(hosts.LocalHost, "update_branch",
+                        lambda self, url, head: asked.append(head) or "gh api -X PUT failed: merge conflict")
+    done = _sweep(product)                                                    # refused: a conflict, so one rework round
+    st = product.status()
+    assert asked == ["a" * 40] and st["update_conflict"] == "a" * 40 and done["conflicts"] == [1]
+    assert st["phase"] == "rework_base" and merged == []
+
+    t = ticket_ctx(product)                                                   # delivered again on the same base and
+    t.status["phase"] = "delivered"                                           # GitHub refuses the same head again
+    t.status["updated_from"] = t.status["update_conflict"] = None
+    t.emit("pipeline", "pipeline", outcome="delivered", detail=PR)
+    t.save("delivered again")
+    _sweep(product)
+    assert len(asked) == 2 and "besteht weiter" in _outcomes(product, "merge_held")[-1]["detail"]
+    for _ in range(3):
+        _sweep(product)
+    assert len(asked) == 2 and merged == []                                   # not asked again for this head
+    assert deliver.update_base(ticket_ctx(product), "a" * 40) == "conflict"
+
+
+def dispatches(product):
+    path = product.run_dir / "dispatched.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+# ---- a refused merge is tried again with a growing pause, then held (#90) ------------------
+
+def _minutes_until(ts):
+    from datetime import datetime, timezone
+    when = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    return round((when - datetime.now(timezone.utc)).total_seconds() / 60)
+
+
+def _time_passes(product):
+    """The pause before the next try is over."""
+    t = ticket_ctx(product)
+    t.status["merge_retry"]["next"] = "2020-01-01T00:00:00Z"
+    t.save("time passes")
+
+
+REFUSAL = "Base branch was modified. Review and try the merge again."
+
+
+def test_a_refused_merge_is_tried_again_with_a_growing_pause_and_then_held(product, monkeypatch):
+    from factory import pragent
+    ctx = _delivered(product)
+    refusals = [REFUSAL] * 20
+    merged = _github(monkeypatch, refusals)
+    _base_at(monkeypatch)
+    assert deliver.ci_result(ctx, "suite", "success", "9", "") == "pass"      # refusal 1
+    st = product.status()
+    assert st["merge_retry"]["counts"] == {f"der Merge wurde abgelehnt: {REFUSAL}": 1}
+    assert _minutes_until(st["merge_retry"]["next"]) == 15
+    for _ in range(3):
+        _sweep(product)                                                       # the pause is not over: not asked
+    assert len(refusals) == 19
+
+    for left, pause in ((18, 30), (17, 60), (16, 120)):                       # refusals 2, 3 and 4
+        _time_passes(product)
+        _sweep(product)
+        assert len(refusals) == left and _minutes_until(product.status()["merge_retry"]["next"]) == pause
+    waiting = _outcomes(product, "merge_waiting")
+    assert len([w for w in waiting if REFUSAL in w["detail"]]) == 1           # the same refusal is written once
+
+    _time_passes(product)
+    done = _sweep(product)                                                    # refusal 5: held for a person
+    held = _outcomes(product, "merge_held")[-1]
+    assert "5-mal aus demselben Grund" in held["detail"] and REFUSAL in held["detail"] and len(refusals) == 15
+    assert pragent.left_for_human(ctx.cfg, product.run_dir.parent, 1)        # the PR agent's now, or yours
+    _time_passes(product)
+    _sweep(product)
+    assert len(refusals) == 15 and merged == [] and done["ci"] == []         # no more tries
+
+
+def test_a_new_base_is_tried_at_once_and_counts_afresh(product, monkeypatch):
+    ctx = _delivered(product)
+    refusals = [REFUSAL, REFUSAL]
+    merged = _github(monkeypatch, refusals)
+    _base_at(monkeypatch)
+    assert deliver.ci_result(ctx, "suite", "success", "9", "") == "pass"
+    _sweep(product)
+    assert len(refusals) == 1                                                 # waits for its pause
+    _base_at(monkeypatch, "c" * 40)                                           # another change landed on the base
+    _sweep(product)
+    st = product.status()
+    assert refusals == [] and st["merge_retry"]["base"] == "c" * 40
+    assert list(st["merge_retry"]["counts"].values()) == [1]
+    _time_passes(product)
+    assert _sweep(product)["ci"] == [(1, "merged")] and merged == [PR] and product.status()["merge_retry"] is None
+
+
+def test_the_factorys_own_wait_is_not_paused_or_held(product, monkeypatch):
+    from factory import aftermerge
+    ctx = _delivered(product)
+    merged = _github(monkeypatch, [])
+    _base_at(monkeypatch)
+    pause = ["Auto-Merge ist pausiert: der Merge von #9 hat den Basis-Branch rot gemacht"]
+    monkeypatch.setattr(aftermerge, "paused", lambda c: pause[0] if pause else None)
+    for _ in range(7):
+        deliver.ci_result(ticket_ctx(product), "suite", "success", "9", "")
+    st = product.status()
+    assert not (st.get("merge_retry") or {}).get("next") and not [e for e in _outcomes(product, "merge_held")
+                                                                   if "pausiert" in e["detail"]]
+    pause.clear()                                                             # the pause is over: merged at the next sweep
+    assert _sweep(product)["ci"] == [(1, "merged")] and merged == [PR]
+
+
+def test_the_retry_settings_have_defaults_and_can_be_switched_off(product):
+    from factory import config
+    cfg = cli.load_config()
+    assert deliver.retry_settings(cfg) == {"backoff": [15.0, 30.0, 60.0, 120.0], "hold_after": 5}
+    off = config.deep_merge(cfg, {"delivery": {"merge_retry": {"backoff_minutes": [], "hold_after": 0}}})
+    config.check(off, "test")
+    assert deliver.retry_settings(off) == {"backoff": [], "hold_after": 0}
+    assert deliver.retry_due({}) and deliver.retry_due({"merge_retry": {"next": None}})
+    assert not deliver.retry_due({"merge_retry": {"next": "2999-01-01T00:00:00Z", "base": "b"}}, "b")
+    assert deliver.retry_due({"merge_retry": {"next": "2999-01-01T00:00:00Z", "base": "b"}}, "c")
