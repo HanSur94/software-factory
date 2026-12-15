@@ -38,6 +38,16 @@ class HostError(RuntimeError):
     pass
 
 
+def as_list(found, what: str) -> list:
+    """A listing GitHub answered, or HostError. A call that failed (rate limit, a 5xx, no network) answers with an
+    error object or nothing at all instead of a list; read as an empty list it would tell a caller that nothing is
+    running or waiting, and iterating the object breaks with a TypeError that names nothing."""
+    if isinstance(found, list):
+        return found
+    reason = (found.get("message") or found.get("status")) if isinstance(found, dict) else None
+    raise HostError(f"GitHub gave no list of {what}: {str(reason or 'no answer')[:300]}")
+
+
 class GitHubHost:
     remote = True
     lang = i18n.DEFAULT   # set by the run that uses the host (cli.make_ctx)
@@ -197,10 +207,10 @@ class GitHubHost:
     def open_issues(self, label: str) -> list[dict]:
         """Open issues with this label, oldest first: number, creation time and when the issue last changed
         (a label set or taken away counts as a change)."""
-        found = self._api("GET", f"issues?state=open&per_page=100&sort=created&direction=asc&labels={quote(label, safe='')}",
-                          check=False) or []
+        found = as_list(self._api("GET", f"issues?state=open&per_page=100&sort=created&direction=asc&labels="
+                                         f"{quote(label, safe='')}", check=False), f"issues labelled {label}")
         return [{"number": i["number"], "created_at": i["created_at"], "updated_at": i.get("updated_at") or i["created_at"]}
-                for i in found if "pull_request" not in i]
+                for i in found if isinstance(i, dict) and "pull_request" not in i]
 
     def active_runs(self) -> list[dict]:
         """Runs of the factory workflow that are not finished: id, creation time and the event that started it. The run asking is left out:

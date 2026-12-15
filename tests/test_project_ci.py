@@ -182,6 +182,10 @@ def test_the_sweep_does_not_wait_for_checks_that_never_come(product, monkeypatch
     merged = _github(monkeypatch, ci=[], refusals=["Pull Request is not mergeable"])
     st = _run(product, ", allow_without_ci: true")
     assert st["phase"] == "delivered" and merged == []       # GitHub refused for now; no check will ever turn green
+    assert _sweep(product)["ci"] == [] and merged == []     # tried again after a pause (delivery.merge_retry)
+    t = ticket_ctx(product)
+    t.status["merge_retry"]["next"] = "2020-01-01T00:00:00Z"   # the pause is over
+    t.save("time passes")
     done = _sweep(product)
     assert done["ci"] == [(1, "merged")] and merged == [PR] and product.status()["phase"] == "merged"
     assert "ohne CI des Projekts" in done["decisions"][-1]["why"]

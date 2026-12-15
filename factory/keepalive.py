@@ -23,34 +23,50 @@ import time
 from datetime import datetime
 
 WORKFLOW = "factory.yml"
+# Seconds before each further try in the background loop. GitHub's hiccups (a 500 on a dispatch, a name that did
+# not resolve) pass within a minute; the loop itself only comes back after five, and nobody waits for it.
+LOOP_WAITS = (5.0, 15.0, 45.0)
 
 
-def _gh(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["gh", *args], text=True, capture_output=True, timeout=60)
+def _gh(*args: str, retry: str = "read", waits: tuple | None = None) -> subprocess.CompletedProcess:
+    """gh through the board's helper, which tries again after a temporary error (board.gh). The board imports this
+    module, so the import waits until a call: by then both are loaded."""
+    from . import board
+    return board.gh(*args, retry=retry, waits=waits)
 
 
 def _epoch(ts: str) -> float:
     return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
 
 
-def last_orchestration(repo: str) -> float:
+def last_orchestration(repo: str, waits: tuple | None = None) -> float:
     """When the orchestrator last started: the latest scheduled run of the factory workflow."""
-    proc = _gh("api", f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?event=schedule&per_page=1")
+    proc = _gh("api", f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?event=schedule&per_page=1", waits=waits)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip()[-200:])
     runs = json.loads(proc.stdout).get("workflow_runs") or []
     return _epoch(runs[0]["created_at"]) if runs else 0.0
 
 
-def kick(repo: str) -> str:
-    """Start the orchestrator of this project. 'ok', 'unsupported' (old workflow) or the error."""
-    proc = _gh("workflow", "run", WORKFLOW, "--repo", repo, "-f", "orchestrate=true")
+def kick(repo: str, waits: tuple | None = None) -> str:
+    """Start the orchestrator of this project. 'ok', 'unsupported' (old workflow) or the error. A start is tried
+    again only when GitHub clearly did not take it (a 5xx, no connection): after a timeout it may have, and a
+    second start would run the orchestrator twice."""
+    proc = _gh("workflow", "run", WORKFLOW, "--repo", repo, "-f", "orchestrate=true", retry="unsent", waits=waits)
     if proc.returncode == 0:
         return "ok"
     return "unsupported" if "nexpected input" in proc.stderr else proc.stderr.strip()[-200:]
 
 
-def tick(repos: list[str], state: dict, now: float, minutes: float, *, last=last_orchestration, start=kick) -> list[str]:
+def _loop_last(repo: str) -> float:
+    return last_orchestration(repo, waits=LOOP_WAITS)
+
+
+def _loop_kick(repo: str) -> str:
+    return kick(repo, waits=LOOP_WAITS)
+
+
+def tick(repos: list[str], state: dict, now: float, minutes: float, *, last=_loop_last, start=_loop_kick) -> list[str]:
     """Start the orchestrator of every project whose last run, scheduled or started here, is too old."""
     started = []
     for repo in repos:
@@ -80,7 +96,7 @@ def tick(repos: list[str], state: dict, now: float, minutes: float, *, last=last
     return started
 
 
-def map_tick(repos: list[str], state: dict, now: float, status, *, start=kick) -> list[str]:
+def map_tick(repos: list[str], state: dict, now: float, status, *, start=_loop_kick) -> list[str]:
     """Start the orchestrator of every project whose base branch has moved past its map, once per commit.
 
     status(repo) is the board's view of the map (board.Maps.status): enabled, head (the commit the map shows),

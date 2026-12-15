@@ -127,6 +127,30 @@
             "pattern": "^[A-Za-z0-9_-]+$"
           }
         },
+        "by_size": {
+          "type": "array",
+          "description": "The model by the size of the change (changed lines, status changed_lines); the first entry the change fits into wins, a larger change keeps the role's model. Read by the reviewer. Off when missing.",
+          "items": {
+            "type": "object",
+            "required": [
+              "max_lines",
+              "model"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "max_lines": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "model": {
+                "$ref": "#/$defs/model"
+              },
+              "effort": {
+                "$ref": "#/$defs/effort"
+              }
+            }
+          }
+        },
         "references": {
           "type": "array",
           "description": "Reference packs (plugins with kind: reference) this role may read: their folder is added to the run, nothing is loaded as a plugin.",
@@ -331,6 +355,14 @@
           "type": "integer",
           "minimum": 0
         },
+        "stop_repeating_judge": {
+          "description": "Two failed verdicts in a row with the same score and the same failing scenarios stop the ticket for the owner, whatever the round.",
+          "type": "boolean"
+        },
+        "judge_restart_needs_comment": {
+          "description": "A restart after the judge stayed unsatisfied, without a comment of the owner since the stop, stops again at once and asks for one.",
+          "type": "boolean"
+        },
         "max_ci_rounds": {
           "type": "integer",
           "minimum": 0
@@ -392,7 +424,8 @@
                 "integer",
                 "null"
               ],
-              "minimum": 1
+              "minimum": 1,
+              "description": "Above this many changed lines the ticket gets a note and an over_limit guard event; it blocks nothing. null (default): no note. The changed lines are always counted (status changed_lines) for the merge rules and roles.reviewer.by_size."
             }
           }
         },
@@ -646,6 +679,26 @@
           "type": "boolean",
           "description": "Post the reviewer's findings as a review on the pull request, blocking ones on their lines (factory/prreview.py)."
         },
+        "merge_retry": {
+          "type": "object",
+          "description": "How the orchestrator tries a merge again that GitHub refused for now (deliver.retry_due).",
+          "additionalProperties": false,
+          "properties": {
+            "backoff_minutes": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0
+              },
+              "description": "Pauses between the tries, per ticket and reason; the last one repeats. Empty: every sweep."
+            },
+            "hold_after": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "After this many refusals for the same reason on the same base commit the pull request is held (merge_held) for the PR agent or the owner. 0: never."
+            }
+          }
+        },
         "merge_lock": {
           "description": "One automatic merge at a time per base branch (factory/mergelock.py). false switches it off.",
           "type": [
@@ -680,6 +733,10 @@
           "type": "boolean",
           "description": "Send the ticket to the judge once more when the base brought in before the merge changed files the ticket touched."
         },
+        "skip_unrelated_base_checks": {
+          "type": "boolean",
+          "description": "Do not run the checks again after bringing in the base before the merge when git merged cleanly, the base changed none of the ticket's files and the last check run was green on exactly the commit the merge started from. Only for a project with its own CI on pull requests, which still runs. Default true."
+        },
         "after_merge": {
           "type": "object",
           "description": "Watching the base branch after an automatic merge (factory/aftermerge.py).",
@@ -694,8 +751,14 @@
               "description": "Open a pull request that reverts a merge that turned the base red."
             },
             "pause": {
-              "type": "boolean",
-              "description": "Merge nothing automatically while an open issue carries the label reverted."
+              "enum": [
+                "until_green",
+                "label",
+                "off",
+                true,
+                false
+              ],
+              "description": "How long automatic merges pause after a merge was reverted. until_green (true means the same): until the revert has landed and the base branch is green again, then they go on by themselves and the label reverted only marks that ticket. label: while an open issue carries the label reverted. off (false): no pause."
             },
             "wait_hours": {
               "type": "number",
@@ -1158,7 +1221,15 @@
         "max_reviews_per_sweep": {
           "type": "integer",
           "minimum": 0,
-          "description": "How many reviews and fix rounds one sweep of the orchestrator starts at most."
+          "description": "How many reviews one sweep of the orchestrator starts at most."
+        },
+        "max_fixes_per_sweep": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How many fix rounds one sweep of the orchestrator starts at most, counted apart from the reviews. null: as many as max_reviews_per_sweep."
         },
         "fix": {
           "enum": [
@@ -1219,6 +1290,14 @@
             "min_age_minutes": {
               "type": "number",
               "minimum": 0
+            },
+            "own_checks": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Names of the checks of the PR agent's own review run (the caller job pr calling review-pr.yml: pr / review). Once the review of the head is stored they do not count as pending or red."
             },
             "required_checks": {
               "type": "array",

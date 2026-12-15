@@ -174,6 +174,15 @@
       "type": "boolean",
       "description": "A check that ended at its time limit, not at a failing test."
     },
+    "after_base": {
+      "type": "boolean",
+      "description": "A check that ran its faster command after the base was brought in before the merge (checks[].after_base)."
+    },
+    "changed_lines": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The size of the change the review looked at (its model may depend on it: roles.reviewer.by_size)."
+    },
     "categories": {
       "type": "object",
       "additionalProperties": {

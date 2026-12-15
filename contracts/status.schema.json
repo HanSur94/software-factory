@@ -114,6 +114,13 @@
       "type": "integer",
       "minimum": 0
     },
+    "checks_green": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The commit the last run of all checks passed on (null after a failed run). Bringing in a base that touched none of the ticket's files from exactly this commit skips the run again (delivery.skip_unrelated_base_checks)."
+    },
     "plan_rounds": {
       "type": "integer",
       "minimum": 0
@@ -185,7 +192,7 @@
     },
     "merge_watch": {
       "type": "object",
-      "description": "What the base branch's CI said about the merge: state pending, green, unwatched, base_was_red, reverting or reverted; since; revert_pr.",
+      "description": "What the base branch's CI said about the merge: state pending, green, unwatched, base_was_red, reverting (the revert waits as a pull request), recovering (reverted, the base is not green yet: automatic merges pause), recovered (green again: they go on) or reverted; since; paused_at; revert_pr.",
       "properties": {
         "state": {
           "enum": [
@@ -194,6 +201,8 @@
             "unwatched",
             "base_was_red",
             "reverting",
+            "recovering",
+            "recovered",
             "reverted"
           ]
         }
@@ -202,6 +211,16 @@
     "reverted": {
       "type": "object",
       "description": "The merge that was taken back: its commit, the revert's pull request, the red check and its run, and whether the ticket branch was restored."
+    },
+    "judge_last": {
+      "type": ["object", "null"],
+      "description": "The result of the judge's last verdict: its round, the score and the failing scenario ids. Two failed verdicts in a row that agree stop the ticket (deliver.repeating).",
+      "properties": {
+        "round": { "type": ["integer", "null"] },
+        "passed": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "failing": { "type": "array", "items": { "type": "string" } }
+      }
     },
     "rejudge_rounds": {
       "type": "integer",
@@ -286,6 +305,20 @@
     "conflict_base": {
       "type": "string",
       "description": "The commit of the base the factory last merged in because GitHub reported the pull request as conflicting; the same conflict on the same base is not tried again."
+    },
+    "update_conflict": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The head GitHub's update-branch refused because of a merge conflict; it is not asked again, the orchestrator treats the pull request as conflicting (deliver.update_base)."
+    },
+    "merge_retry": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "GitHub's refusals of the merge (deliver._refusal): the base commit they were counted on, how often per reason, and when the sweep may try again (next)."
     },
     "conflict_rounds": {
       "type": "integer",

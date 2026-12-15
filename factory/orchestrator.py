@@ -15,10 +15,14 @@ a schedule in the project's caller workflow and repairs what no event reports:
 - a delivered ticket whose pull request GitHub reports as conflicting with its base goes back
   for one round: the base is merged in, the conflict resolved, checks and judge run again
   (once per commit of the base, at most delivery.max_conflict_rounds times, and only while a
-  slot and money for the day are free);
+  slot and money for the day are free); a conflict that is still there on a base it already took
+  in, or that GitHub's update-branch refused, is handed on as merge_held for the PR agent's fix
+  round or the owner, and its merge is not tried again;
 - a delivered pull request that is only behind its base is brought up to date by GitHub, and a
-  merge GitHub refused for now (merge_waiting) is tried again; a deliver that merges starts
-  a sweep at once, so the others need not wait for the schedule;
+  merge GitHub refused for now (merge_waiting) is tried again, with a growing pause between the
+  tries (delivery.merge_retry); after hold_after refusals for the same reason on the same base it
+  is held for the PR agent or the owner. A deliver that merges starts a sweep at once, so the
+  others need not wait for the schedule;
 - waiting tickets get the slots that are free.
 
 Restarts are counted per ticket (orchestrator.max_auto_restarts); after that a ticket
@@ -207,14 +211,22 @@ def _room(ctx, running: int) -> list:
 
 def _rework_conflict(ctx, ticket_ctx, number: int, status: dict, room: list, done: dict, decisions: list) -> bool:
     """A delivered pull request GitHub cannot merge because its base changed the same lines: send it back for one
-    round (deliver.base_conflict). Once per commit of the base; a conflict that is still there on the same base
-    stays for the owner. True when the ticket was sent back."""
+    round (deliver.base_conflict). Once per commit of the base; a conflict that is still there on the same base is
+    handed on as merge_held (deliver.conflict_stays), so the PR agent's fix round or the owner takes it instead of
+    the merge being tried again and again. True when the sweep is done with the pull request for now."""
     from . import deliver
 
     branch = status.get("base_branch")
     base = ctx.host.branch_head(branch) if branch else None
-    if not base or base == status.get("conflict_base"):
+    if not base:
         return False
+    if base == status.get("conflict_base"):
+        if deliver.conflict_stays(ticket_ctx(number), base) == "held":
+            done["left"].append(number)
+            decisions.append({"ticket": number, "action": "left",
+                              "why": f"Merge-Konflikt mit {branch} besteht nach einer Runde auf {base[:7]} weiter: "
+                                     "bleibt für den PR-Agenten oder dich, kein weiterer Merge-Versuch"})
+        return True
     if room[0] is not None:
         decisions.append({"ticket": number, "action": "left", "why": f"Merge-Konflikt mit {branch}, aber {room[0]}"})
         return False
@@ -309,6 +321,17 @@ def sweep(ctx, ticket_ctx) -> dict:
     from . import aftermerge
     aftermerge.sweep(ctx, ticket_ctx, done, decisions)   # a merge that turned the base red; the merge queue
     room = _room(ctx, len(running))   # slots a conflicted pull request may take in this sweep
+    heads: dict[str, str | None] = {}   # the newest commit of each base branch, asked once per sweep
+
+    def due(status: dict) -> bool:
+        """Whether a merge GitHub refused may be tried again now (deliver.retry_due: a growing pause)."""
+        if not (status.get("merge_retry") or {}).get("next"):
+            return True
+        branch = status.get("base_branch") or host.default_branch()
+        if branch not in heads:
+            heads[branch] = host.branch_head(branch)
+        return deliver.retry_due(status, heads[branch])
+
     checked = 0
     taken_over = set()
     for number in ctx.store.unsaved_tickets():
@@ -375,8 +398,10 @@ def sweep(ctx, ticket_ctx) -> dict:
             sha = pr.get("head")
             if not sha:
                 continue
-            if pr.get("conflict") and _rework_conflict(ctx, ticket_ctx, number, status, room, done, decisions):
-                continue   # its run takes in the base: a CI result of the old head does not count any more
+            # GitHub reports a conflict, or refused to bring this head up to date because of one (deliver.update_base)
+            conflicted = pr.get("conflict") or status.get("update_conflict") == sha
+            if conflicted and _rework_conflict(ctx, ticket_ctx, number, status, room, done, decisions):
+                continue   # sent back (a CI result of the old head no longer counts), or handed on: no merge retry
             hold = deliver.last_hold(evs)
             # unknown: GitHub has not worked out yet whether it can merge; the next sweep asks again
             may_merge = cfg["delivery"].get("auto_merge") and (hold or ("",))[0] != "merge_held" \
@@ -391,10 +416,13 @@ def sweep(ctx, ticket_ctx) -> dict:
             if may_merge and pr.get("merge_state") == "behind" and state != "red":
                 # The branch protection wants the newest base before a merge: no need to wait for checks that would
                 # have to run again on the updated branch anyway.
-                if deliver.update_base(ticket_ctx(number), sha) == "updated":
+                updated = deliver.update_base(ticket_ctx(number), sha) if due(status) else "later"
+                if updated == "updated":
                     done["ci"].append((number, "updated"))
                     decisions.append({"ticket": number, "action": "ci", "why": f"Branch hinter {status.get('base_branch')}: "
                                       "GitHub arbeitet den neuen Stand ein, die Checks laufen neu"})
+                elif updated == "conflict" and not conflicted:   # not asked again: resolved, or handed on
+                    _rework_conflict(ctx, ticket_ctx, number, status, room, done, decisions)
             elif state == "pending" and status.get("branch") and getattr(host, "waiting_workflows", lambda s: [])(sha):
                 # A push of the factory left the project's workflows waiting for an approval and nobody released
                 # them (GitHub listed them late, or the push came from a step that releases nothing).
@@ -414,12 +442,12 @@ def sweep(ctx, ticket_ctx) -> dict:
                     decisions.append({"ticket": number, "action": "ci",
                                       "why": f"CI-Ergebnis nachgeholt: {failed[0]} rot, {outcome}"})
             elif no_ci and may_merge:   # GitHub refused at delivery (branch behind, mergeability unknown): try again
-                if deliver.retry_merge(ticket_ctx(number)) == "merged":
+                if due(status) and deliver.retry_merge(ticket_ctx(number)) == "merged":
                     done["ci"].append((number, "merged"))
                     decisions.append({"ticket": number, "action": "ci",
                                       "why": "gemergt ohne CI des Projekts: nur die Prüfungen der Factory (allow_without_ci)"})
-            elif state == "green" and may_merge and hold:   # GitHub refused for now: try again
-                if deliver.retry_merge(ticket_ctx(number)) == "merged":
+            elif state == "green" and may_merge and hold:   # GitHub refused for now: try again, with a growing pause
+                if due(status) and deliver.retry_merge(ticket_ctx(number)) == "merged":
                     done["ci"].append((number, "merged"))
                     decisions.append({"ticket": number, "action": "ci", "why": f"gemergt, nachdem GitHub warten ließ ({hold[1]})"[:300]})
             elif state == "green" and may_merge:

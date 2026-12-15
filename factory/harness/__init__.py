@@ -222,8 +222,8 @@ def model_problems(cfg: dict) -> list[str]:
         if not isinstance(rc, dict) or name_for(cfg, role) not in known:
             continue
         h = known[name_for(cfg, role)]
-        for key in ("model", "fallback"):
-            model = rc.get(key)
+        sized = [(f"by_size[{i}].model", e.get("model")) for i, e in enumerate(rc.get("by_size") or []) if isinstance(e, dict)]
+        for key, model in [(k, rc.get(k)) for k in ("model", "fallback")] + sized:
             if model in owner and owner[model].name != h.name:
                 found.append(f"roles.{role}.{key}: '{model}' is a model of {owner[model].label}, but the role runs in {h.label}")
             elif model and "cost" not in h.capabilities and not prices.known(cfg, model):

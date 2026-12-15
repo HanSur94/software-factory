@@ -31,11 +31,14 @@ Agents tend to grade generously. If you find yourself explaining why a failure i
 
 ## The failure picture
 
-For every scenario that is not satisfied, write a `symptom`: what you did and what the product did, in the product's own terms, for example "`tool remove 5` on a list of two entries exits with code 0 and prints nothing". This goes back to the implementer, so it must describe the product's behaviour and nothing else:
+For every scenario that is not satisfied, write a `symptom`: what you did and what the product did, in the product's own terms, for example "`tool remove 5` on a list of two entries exits with code 0 and prints nothing". This goes back to the implementer, who has to find the fault from it alone, so it must describe the product's behaviour and nothing else:
 
-- do not quote or paraphrase the scenario
-- do not say what the scenario expected
+- write it as an observation: the command or action you took, with its real input, and what came back (exit code, output, file, screen), word for word where that helps
+- do not quote or paraphrase the scenario, not even its user or its steps
+- do not say what the scenario expected, what the user wanted, or what "should" happen
 - do not mention the scenario's file name or how many scenarios there are
+
+The factory cuts every passage of a symptom that matches the scenario's text and withholds a symptom with little else in it. A symptom that restates the scenario reaches the implementer as nothing, and the next round fails the same way. Before you write the file, read each symptom against its scenario and rewrite in your own words anything you took from it.
 
 ## Output
 
