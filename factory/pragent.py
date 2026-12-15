@@ -693,6 +693,28 @@ class FixFailed(RuntimeError):
     """A fix round that could not finish. The pull request's branch stays as it was."""
 
 
+class PushRejected(FixFailed):
+    """The fix could not be pushed: the branch moved on the remote and the fix does not go on top of it, or the push
+    was refused twice. Not the fix's fault: the round is given back once per head (_fix_here)."""
+
+
+def _push_fix(host, wt: Path, branch: str, author: dict) -> None:
+    """Push the fix to the pull request's branch. The branch may have moved since the checkout (the factory brought
+    it up to date with its base meanwhile, or a person pushed): what is new there is merged in first, and a refused
+    push is tried once more the same way."""
+    last = ""
+    for _ in range(2):
+        if getattr(host, "remote", False) and gitops.take_in_remote(wt, branch, author) is False:
+            raise PushRejected(f"{branch} hat sich seit dem Checkout geändert, und die Reparatur lässt sich nicht "
+                               "ohne Konflikt darauf setzen")
+        try:
+            host.push(wt, branch)
+            return
+        except gitops.GitError as exc:
+            last = str(exc)
+    raise PushRejected(f"der Push wurde zweimal abgelehnt: {last[:200]}")
+
+
 def _rounds(n: int, limit: int) -> str:
     return f"Runde {n} von {limit}" if limit else f"Runde {n}"
 
@@ -743,7 +765,8 @@ def findings_text(pr: dict, record: dict, take: list[dict], logs: dict | None = 
 def fix(ctx: Ctx, pctx: Ctx, number: int, here: bool = True, work_now=None) -> str:
     """One fix round for a held pull request, if pr_agent.fix wants one (fix_plan). Returns what happened:
     no, gave_up, would_fix (dry run), budget, sent_back (a factory ticket went back to its implementer), requested
-    or running (a run of its own does the work), fixed or failed.
+    or running (a run of its own does the work), fixed, failed or push_rejected (the branch moved under the round:
+    the round does not count, see _fix_here).
 
     here: this process may do the work (a review run). The sweep passes False and starts a run of the project's
     factory.yml instead; work_now(number) does it inline when that workflow has no `pr` input."""
@@ -870,6 +893,7 @@ def _fix_here(ctx: Ctx, pctx: Ctx, pr: dict, take: list[dict], round_no: int) ->
     conf = settings(ctx.cfg)
     number, head, limit = pr["number"], pr["head"]["sha"], int(conf.get("max_fix_rounds") or 0)
     record = load(pctx.run_dir)
+    before = record.get("fix_head")
     # Said before the work starts: a round that breaks off counts, and the same head is not sent again.
     record.update({"number": number, "fix_head": head, "fix_rounds": round_no, "fix_requested_head": None})
     store_record(pctx.run_dir, record)
@@ -879,6 +903,21 @@ def _fix_here(ctx: Ctx, pctx: Ctx, pr: dict, take: list[dict], round_no: int) ->
     try:
         wt, base = checkout(pctx, number, head, pr["base"]["ref"])
         new, said, pushed = _repair(ctx, pctx, wt, base, pr, record, take, round_no)
+    except PushRejected as exc:
+        # The branch moved under the round (most often the factory brought it up to date with its base). That is
+        # no verdict on the fix: the round is given back, and the head may be sent again. Once per head, so a
+        # push that keeps failing does not cost a fixer run at every sweep.
+        record = load(pctx.run_dir)
+        again = record.get("push_rejected_head") != head
+        record.update({"push_rejected_head": head, "spent_usd": round(pctx.status.get("spent_usd", 0.0), 4)})
+        if again:
+            record.update({"fix_rounds": round_no - 1, "fix_head": before})
+        why = f"{_rounds(round_no, limit)}: {exc}" + ("; zählt nicht als Runde, die nächste versucht es erneut" if again else "")
+        note(record, "fix_failed", head, why, round=round_no, spent_usd=spent(), push_rejected=True)
+        store_record(pctx.run_dir, record)
+        pctx.emit("pr_fixer", "pipeline", outcome="fix_push_rejected", detail=str(exc)[:300])
+        pctx.save(f"PR #{number}: the fix could not be pushed")
+        return "push_rejected"
     except (FixFailed, stations.StationError, stations.BudgetExceeded, contracts.ContractError, gitops.GitError) as exc:
         why = "das Budget der Runde ist verbraucht" if isinstance(exc, stations.BudgetExceeded) else str(exc)
         record = load(pctx.run_dir)
@@ -1004,8 +1043,8 @@ def _repair(ctx: Ctx, pctx: Ctx, wt: Path, base: str, pr: dict, record: dict, ta
             failed = _failed_checks(pctx, wt)
             if failed:
                 done.append("Checks hier noch rot: " + ", ".join(r.name for r in failed))
+        _push_fix(host, wt, branch, author)
         new = gitops.head(wt)
-        host.push(wt, branch)
         if hasattr(host, "approve_waiting_runs"):
             from . import deliver
             try:

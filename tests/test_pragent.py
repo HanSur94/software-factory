@@ -676,6 +676,127 @@ def test_a_red_check_is_fixed_on_the_branch_reviewed_again_and_merged(product, t
     assert not (product.work / "pr-7").exists()
 
 
+# ---- a branch that moved under the fix round (#87) --------------------------------------------
+
+class RemoteHost(FixHost):
+    """The pull request's branch lives on a remote (a bare repository): pushes go there, and are refused while
+    `refusals` says so."""
+    remote = True
+
+    def __init__(self, repo, pulls, origin, **kw):
+        super().__init__(repo, pulls, **kw)
+        self.origin, self.refusals = origin, 0
+
+    def push(self, worktree, branch):
+        from factory import gitops
+        if self.refusals:
+            self.refusals -= 1
+            raise gitops.GitError("git push --quiet origin failed (1): rejected, the remote has commits you do not have")
+        gitops.push_branch(worktree, branch)
+        head = sh(worktree, "git", "rev-parse", "HEAD")
+        self.pushed.append((branch, head))
+        for p in self.pulls.values():
+            if p["head"]["ref"] == branch:
+                p["head"]["sha"], p["mergeable_state"] = head, "clean"
+                sh(self.origin, "git", "update-ref", f"refs/pull/{p['number']}/head", head)
+        self.checks = {"ci": "green"}
+
+
+def on_a_remote(product, tmp_path, monkeypatch, head):
+    """The product repository with a bare `origin` that has the pull request #7 at `head`."""
+    from factory import hosts
+    for name in ("FACTORY_GH_TOKEN", "FACTORY_PUSH_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    origin = tmp_path / "origin.git"
+    sh(tmp_path, "git", "clone", "-q", "--bare", str(product.repo), str(origin))
+    sh(product.repo, "git", "remote", "add", "origin", str(origin))
+    sh(origin, "git", "update-ref", "refs/pull/7/head", head)
+    host = RemoteHost(product.repo, [pr(7, sha=head)], origin, checks={"ci": "red"})
+    monkeypatch.setattr(hosts, "GitHubHost", lambda repo, number: host)   # make_ctx: the same host for the PR
+    return host, origin
+
+
+def move_the_branch(tmp_path, origin, name="base.md"):
+    """Someone else pushes to the pull request's branch: what the factory's update with the base does."""
+    other = tmp_path / ("other-" + name)
+    sh(tmp_path, "git", "clone", "-q", str(origin), str(other))
+    sh(other, "git", "checkout", "-q", "feature")
+    (other / name).write_text("from the base\n")
+    sh(other, "git", "-c", "user.name=t", "-c", "user.email=t@e", "add", "-A")
+    sh(other, "git", "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "merge main into feature")
+    sh(other, "git", "push", "-q", "origin", "feature")
+    return sh(other, "git", "rev-parse", "HEAD")
+
+
+def test_a_fix_is_put_on_top_of_a_branch_that_moved_meanwhile(product, tmp_path, monkeypatch):
+    from factory import fake
+    head = feature(product)
+    host, origin = on_a_remote(product, tmp_path, monkeypatch, head)
+    real, moved = fake.run, []
+
+    def run(role, values, cwd, out):
+        real(role, values, cwd, out)
+        if role == "pr_fixer" and not moved:
+            moved.append(move_the_branch(tmp_path, origin))
+    monkeypatch.setattr(fake, "run", run)
+    ctx = fix_ctx(product, tmp_path, host)
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(pr(7, sha=head)))
+    assert pragent.run(ctx, 7) == "merged"
+    [(branch, new)] = host.pushed
+    assert sh(origin, "git", "rev-parse", "refs/heads/feature") == new
+    assert sh(product.repo, "git", "merge-base", "--is-ancestor", moved[0], new) == ""   # nothing of the other push lost
+    files = sh(origin, "git", "ls-tree", "-r", "--name-only", new).split()
+    assert "base.md" in files and "FACTORY_FIX.md" in files
+    record = pragent.load(tmp_path / "state" / "prs" / "7")
+    assert record["fix_rounds"] == 1 and [e["action"] for e in record["log"]] == ["held", "fixed", "reviewed", "merged"]
+
+
+def test_a_refused_push_is_tried_once_more(product, tmp_path, monkeypatch):
+    head = feature(product)
+    host, origin = on_a_remote(product, tmp_path, monkeypatch, head)
+    host.refusals = 1
+    ctx = fix_ctx(product, tmp_path, host)
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(pr(7, sha=head)))
+    assert pragent.run(ctx, 7) == "merged" and len(host.pushed) == 1
+
+
+def test_a_push_refused_twice_gives_the_round_back_once_per_head(product, tmp_path, monkeypatch):
+    head = feature(product)
+    host, origin = on_a_remote(product, tmp_path, monkeypatch, head)
+    host.refusals = 2
+    ctx = fix_ctx(product, tmp_path, host)
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(pr(7, sha=head)))
+    assert pragent.run(ctx, 7) == "already reviewed" and host.pushed == []
+    record = pragent.load(tmp_path / "state" / "prs" / "7")
+    assert record["fix_rounds"] == 0 and record.get("fix_head") is None and record["push_rejected_head"] == head
+    last = record["log"][-1]
+    assert last["action"] == "fix_failed" and last["push_rejected"] and "zählt nicht als Runde" in last["why"]
+    _, _, _, _, found = pragent.look(ctx, pragent.make_ctx(ctx, 7), 7)
+    assert pragent.fix_plan(pragent.settings(ctx.cfg), host.pulls[7], record, found, "me", "factory/")[0] == "fix"
+    host.refusals = 2                                                        # the same head again: now it counts
+    assert pragent.run(ctx, 7) == "already reviewed"
+    record = pragent.load(tmp_path / "state" / "prs" / "7")
+    assert record["fix_rounds"] == 1 and record["fix_head"] == head and "zählt nicht" not in record["log"][-1]["why"]
+
+
+def test_a_fix_that_conflicts_with_the_moved_branch_is_not_pushed(product, tmp_path, monkeypatch):
+    from factory import fake
+    head = feature(product)
+    host, origin = on_a_remote(product, tmp_path, monkeypatch, head)
+    real = fake.run
+
+    def run(role, values, cwd, out):
+        real(role, values, cwd, out)
+        if role == "pr_fixer":
+            move_the_branch(tmp_path, origin, "FACTORY_FIX.md")              # the same file, other lines
+    monkeypatch.setattr(fake, "run", run)
+    ctx = fix_ctx(product, tmp_path, host)
+    pragent.store_record(pragent.pr_dir(ctx.store, 7), reviewed(pr(7, sha=head)))
+    assert pragent.run(ctx, 7) == "already reviewed" and host.pushed == []
+    record = pragent.load(tmp_path / "state" / "prs" / "7")
+    assert record["fix_rounds"] == 0 and "ohne Konflikt" in record["log"][-1]["why"]
+
+
 def test_a_conflict_is_resolved_by_merging_the_base_in(product, tmp_path):
     repo = product.repo
     (repo / "app.py").write_text("print('base')\n")
