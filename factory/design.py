@@ -4,17 +4,28 @@ with it afterwards (pipeline.modes.design, pipeline.modes.design_check; issues #
 The designer is a station between the plan check and the implementation. It runs for a ticket whose plan has a task
 that changes what users see: the planner marks such a task `ui: true`; a plan without the field is read by the
 task's files, as the evidence step reads a diff (evidence.is_ui). It works in Pencil (pen.dev) when the runner has
-it, and it may write only in the ticket's design folder of the repository (design/<ticket>/, profile design.dir):
+it, and it writes into the ticket's design folder on the factory's state branch (tickets/<ticket>/design/, beside
+plan.md), never into the product repository:
 
 - spec.md: screens, states, tokens and visual acceptance criteria, one section per interface task;
 - a PNG per exported screen, named after the screen (the factory renames Pencil's <node>.png);
 - screens.html, Pencil's HTML export of the screens, as a reference for spacing and colours;
-- the .pen file (plain JSON on disk, so its diff is readable), or a change to the project's own file (design.file);
-- design/DESIGN.md, when the project had no design system and the designer adapted one from the reference pack.
+- the .pen file (plain JSON on disk, so its diff is readable);
+- shown/: small copies of the pictures for the issue comment and the board.
 
-Everything goes onto the ticket branch with one commit, so the pull request has it. The implementer needs no
-Pencil: its prompt points at spec.md and the pictures of its task. Without Pencil (a GitHub runner, an app that is
-not signed in) the designer writes spec.md only; nothing here ever stops a ticket.
+These are working files of one ticket: committed to the product they piled up there (one product had 263 of them in
+44 ticket folders, issue #106). The product repository gets only what later tickets build on: design/DESIGN.md, when
+the project had no design system and the designer adapted one from the reference pack, and a change to the project's
+own .pen file (design.file). Every other change the designer makes in the repository is undone.
+
+Every station gets the ticket's state folder (ctx.run_dir) as a directory it may read, so the implementer, the
+reviewer and the design check read the design there, by the absolute paths their prompts name. The record in
+status.json keeps the paths relative to that folder (design/spec.md), because each runner checks the state branch
+out somewhere else. A ticket designed before this change has its design on its ticket branch; its record has no
+`store`, and its paths stay relative to the repository (see base()).
+
+The implementer needs no Pencil: its prompt points at spec.md and the pictures of its task. Without Pencil (a GitHub
+runner, an app that is not signed in) the designer writes spec.md only; nothing here ever stops a ticket.
 
 The design check runs after green checks, before the review, for a ticket that has a design: it compares the
 pictures of the build (the evidence step's) with the design and sends blocking differences back like the review.
@@ -24,6 +35,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path, PurePosixPath
 
@@ -35,6 +47,9 @@ ROLE = "designer"
 SPEC = "spec.md"
 PEN = "design.pen"
 HTML = "screens.html"
+FOLDER = "design"      # the ticket's design folder on the state branch, relative to the ticket's folder there
+SHOWN = "shown"        # inside it: the small copies for the issue and the board
+STORE = "state"        # record["store"] of a design kept on the state branch
 OPEN_WAIT = 3.0        # seconds for the app to open a document before the run asks for it
 BUILD_SOURCES = ("agent", "capture", "repo")
 
@@ -54,16 +69,58 @@ def root(ctx: Ctx) -> str:
     return str(conf(ctx).get("dir") or "design").strip("/")
 
 
-def folder(ctx: Ctx) -> str:
-    """The ticket's design folder, relative to the repository."""
-    return f"{root(ctx)}/{ctx.ticket}"
+def folder(ctx: Ctx) -> Path:
+    """The ticket's design folder in this job's checkout of the state branch."""
+    return ctx.run_dir / FOLDER
+
+
+def state_path(ctx: Ctx, rel: str = FOLDER) -> str:
+    """Where a file of the ticket's folder lies on the state branch, for texts and links: tickets/<ticket>/<rel>."""
+    return f"tickets/{ctx.ticket}/{rel}".rstrip("/")
+
+
+def state_url(ctx: Ctx, rel: str = FOLDER, raw: bool = False) -> str:
+    """A link to a file or folder of the ticket on the state branch, or "" without a GitHub repository."""
+    repo = getattr(ctx.host, "repo", None)
+    if not repo:
+        return ""
+    kind = "blob" if raw or PurePosixPath(rel).suffix else "tree"
+    return (f"https://github.com/{repo}/{kind}/{ctx.cfg['storage']['branch']}/{state_path(ctx, rel)}"
+            + ("?raw=true" if raw else ""))
+
+
+def on_state(record: dict | None) -> bool:
+    return bool(record) and record.get("store") == STORE
+
+
+def base(ctx: Ctx, wt: Path, record: dict | None = None) -> Path:
+    """What the paths of a design record are relative to: the ticket's state folder, or for a ticket designed before
+    the designs left the product repository, its worktree."""
+    record = ctx.status.get("design") if record is None else record
+    return ctx.run_dir if record is None or on_state(record) else wt
+
+
+def where(ctx: Ctx, rel: str, record: dict | None = None) -> str:
+    """A path of the design record as a station's prompt names it: absolute in the state folder, or for an older
+    design, relative to the repository (the station's working directory)."""
+    record = ctx.status.get("design") if record is None else record
+    return str(ctx.run_dir / rel) if on_state(record) else rel
 
 
 def is_design_path(ctx: Ctx, path: str) -> bool:
-    """Whether a path belongs to the designs: the design folder, or the project's own .pen file."""
+    """Whether a path of the repository belongs to the designs: the design root (DESIGN.md, and the ticket folders of
+    designs made before they moved to the state branch), or the project's own .pen file."""
     p = str(path).strip().lstrip("./")
     own = str(conf(ctx).get("file") or "")
     return p == root(ctx) or p.startswith(root(ctx) + "/") or (bool(own) and p == own)
+
+
+def may_write(ctx: Ctx, path: str) -> bool:
+    """What the designer may change in the repository: the design system it adapts for later tickets, and the
+    project's own .pen file. Its ticket's files go to the state branch."""
+    p = str(path).strip().lstrip("./")
+    own = str(conf(ctx).get("file") or "")
+    return p == f"{root(ctx)}/DESIGN.md" or (bool(own) and p == own)
 
 
 # ---- which tasks get a design ------------------------------------------------------------------------------------
@@ -99,10 +156,11 @@ def system(ctx: Ctx, wt: Path) -> dict:
 
 
 def pen_file(ctx: Ctx, wt: Path) -> Path:
-    """The document the designer works in: the project's own (design.file) or a new one in the ticket's folder. A file
-    that does not exist yet is created empty: Pencil opens an empty file as a new document."""
+    """The document the designer works in: the project's own (design.file) or a new one in the ticket's design folder
+    on the state branch. A file that does not exist yet is created empty: Pencil opens an empty file as a new
+    document."""
     own = conf(ctx).get("file")
-    path = wt / (str(own) if own else f"{folder(ctx)}/{PEN}")
+    path = wt / str(own) if own else folder(ctx) / PEN
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
         path.write_text("")
@@ -134,8 +192,37 @@ def open_in_app(ctx: Ctx, path: Path) -> str:
 
 # ---- after the run -------------------------------------------------------------------------------------------------
 
+def keep(ctx: Ctx) -> Path | None:
+    """A copy of the ticket's design folder before a design round, so a round that fails leaves the last one as it
+    was (on the ticket branch, discarding the uncommitted changes did that). None when there is no folder yet."""
+    record = ctx.status.get("design")
+    if record and not on_state(record):
+        # A ticket designed before the move: this folder holds only the small copies of its pictures (now in shown/),
+        # which must not pass as the pictures of the new round. Its design stays on its ticket branch.
+        shutil.rmtree(folder(ctx), ignore_errors=True)
+    if not folder(ctx).is_dir():
+        return None
+    copy = Path(tempfile.mkdtemp(prefix=f"factory-design-{ctx.ticket}-")) / FOLDER
+    shutil.copytree(folder(ctx), copy)
+    return copy
+
+
+def restore(ctx: Ctx, kept: Path | None) -> None:
+    """Put the design folder back as keep() found it: half a design helps nobody."""
+    shutil.rmtree(folder(ctx), ignore_errors=True)
+    if kept is not None:
+        shutil.copytree(kept, folder(ctx))
+        shutil.rmtree(kept.parent, ignore_errors=True)
+
+
+def forget(kept: Path | None) -> None:
+    if kept is not None:
+        shutil.rmtree(kept.parent, ignore_errors=True)
+
+
 def guard(ctx: Ctx, wt: Path) -> list[str]:
-    """Undo whatever the designer changed outside the designs. Returns the paths it undid."""
+    """Undo whatever the designer changed in the repository beyond DESIGN.md and the project's own .pen file (its
+    ticket's files belong on the state branch). Returns the paths it undid."""
     out = gitops._run(["git", "status", "--porcelain", "-uall", "-z"], wt, "status", True).stdout
     entries, undone = out.split("\0"), []
     i = 0
@@ -150,7 +237,7 @@ def guard(ctx: Ctx, wt: Path) -> list[str]:
             paths.append(entries[i])
             i += 1
         for p in paths:
-            if is_design_path(ctx, p) or p in undone:
+            if may_write(ctx, p) or p in undone:
                 continue
             undone.append(p)
             if gitops.git_ok(wt, "cat-file", "-e", f"HEAD:{p}"):
@@ -169,9 +256,10 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60] or "screen"
 
 
-def name_pictures(ctx: Ctx, wt: Path, screens: list[dict]) -> list[dict]:
-    """Pencil exports a frame as <node>.png; give each the name of its screen. A screen without its picture drops out."""
-    base, out, taken = wt / folder(ctx), [], set()
+def name_pictures(ctx: Ctx, screens: list[dict]) -> list[dict]:
+    """Pencil exports a frame as <node>.png; give each the name of its screen. A screen without its picture drops out.
+    Each screen's file is relative to the ticket's state folder (design/<screen>.png)."""
+    base, out, taken = folder(ctx), [], set()
     for screen in screens:
         src = base / f"{screen['node']}.png"
         slug = _slug(screen["name"])
@@ -184,18 +272,18 @@ def name_pictures(ctx: Ctx, wt: Path, screens: list[dict]) -> list[dict]:
         elif not dst.is_file():
             continue
         taken.add(slug)
-        out.append({"name": screen["name"], "file": f"{folder(ctx)}/{dst.name}", "tasks": list(screen.get("tasks") or [])})
+        out.append({"name": screen["name"], "file": f"{FOLDER}/{dst.name}", "tasks": list(screen.get("tasks") or [])})
     return out
 
 
-def publish(ctx: Ctx, wt: Path, screens: list[dict]) -> list[dict]:
-    """Small copies of the pictures in the ticket's folder on the state branch, for the issue and the board."""
+def publish(ctx: Ctx, screens: list[dict]) -> list[dict]:
+    """Small copies of the pictures beside them (design/shown/), for the issue and the board."""
     c = evidence.conf(ctx.cfg)
-    out = ctx.run_dir / "design"
+    out = folder(ctx) / SHOWN
     shutil.rmtree(out, ignore_errors=True)
     shown = []
     for screen in screens:
-        src = wt / screen["file"]
+        src = ctx.run_dir / screen["file"]
         if not src.is_file():
             continue
         out.mkdir(parents=True, exist_ok=True)
@@ -208,11 +296,21 @@ def publish(ctx: Ctx, wt: Path, screens: list[dict]) -> list[dict]:
 # ---- texts -------------------------------------------------------------------------------------------------------
 
 def _img(ctx: Ctx, name: str, title: str) -> str:
-    repo = getattr(ctx.host, "repo", None)
-    if not repo:
+    url = state_url(ctx, f"{FOLDER}/{SHOWN}/{name}", raw=True)
+    if not url:
         return f"`{name}`"
-    url = f"https://github.com/{repo}/blob/{ctx.cfg['storage']['branch']}/tickets/{ctx.ticket}/design/{name}?raw=true"
     return f'<img src="{url}" alt="{title}" width="420">'
+
+
+def _place(ctx: Ctx, record: dict) -> tuple[str, str]:
+    """The design's folder and spec for the owner: on the state branch (linked when there is a GitHub repository),
+    or for an older design, in the repository."""
+    if not on_state(record):
+        return f"`{record['folder']}/`", f"`{record['spec']}`"
+    folder_url, spec_url = state_url(ctx, record["folder"]), state_url(ctx, record["spec"])
+    shown_folder, shown_spec = f"`{state_path(ctx, record['folder'])}/`", f"`{state_path(ctx, record['spec'])}`"
+    return (f"[{shown_folder}]({folder_url})" if folder_url else shown_folder,
+            f"[{shown_spec}]({spec_url})" if spec_url else shown_spec)
 
 
 def comment(ctx: Ctx, record: dict, how: str) -> str:
@@ -223,7 +321,9 @@ def comment(ctx: Ctx, record: dict, how: str) -> str:
             lines += [f"*{s['name']}*", "", _img(ctx, s["shown"], s["name"]) if s.get("shown") else f"`{s['file']}`", ""]
     else:
         lines += [ctx.t("gh.design.no_pictures", why=record.get("why") or ctx.t("gh.design.no_pencil")), ""]
-    lines.append(ctx.t("gh.design.files", folder=record["folder"], spec=record["spec"]))
+    where_folder, where_spec = _place(ctx, record)
+    lines.append(ctx.t("gh.design.files" if on_state(record) else "gh.design.files_repo",
+                       folder=where_folder, spec=where_spec, branch=ctx.cfg["storage"]["branch"]))
     if record.get("reference"):
         lines.append(ctx.t("gh.design.reference", name=record["reference"]))
     lines += ["", ctx.t({"approve": "gh.design.approve", "last": "gh.design.last", "go": "gh.design.go"}[how])]
@@ -239,21 +339,24 @@ def implementer_block(ctx: Ctx, task: dict | None) -> str:
     screens = [s for s in record.get("screens") or []
                if task is None or not s.get("tasks") or task.get("id") in s["tasks"]]
     lines = ["## Design", "",
-             f"A designer made the design for this ticket before you. It lies in the repository in `{record['folder']}/`.", "",
-             f"- Read `{record['spec']}`" + (f", above all the section \"{section}\" for your task" if section else "")
+             "A designer made the design for this ticket before you. It lies "
+             + (f"in the ticket's folder of the factory, not in the repository: `{where(ctx, record['folder'])}/`."
+                if on_state(record) else f"in the repository in `{record['folder']}/`."), "",
+             f"- Read `{where(ctx, record['spec'])}`" + (f", above all the section \"{section}\" for your task" if section else "")
              + ". Its visual acceptance criteria count like the acceptance criteria of your task."]
     if screens:
         lines.append("- Open each picture with the Read tool:")
-        lines += [f"  - `{s['file']}`: {s['name']}" for s in screens]
-        html = f"{record['folder']}/{HTML}"
+        lines += [f"  - `{where(ctx, s['file'])}`: {s['name']}" for s in screens]
+        html = where(ctx, f"{record['folder']}/{HTML}")
         lines.append(f"- `{html}`, if it is there, is an HTML export of the screens: take exact spacing, sizes and colours "
                      "from it, but build with the project's own components, styles and tokens; never copy its markup.")
         lines.append("- When you save screenshots of your result, name each after the design picture of the same screen "
                      f"(`after-{PurePosixPath(screens[0]['file']).stem}.png`), so the two can be compared side by side.")
     else:
         lines.append("- There are no pictures: the design is described in spec.md only.")
-    lines.append(f"- Do not change anything in `{root(ctx)}/`: the design is the designer's. Where the design cannot be "
-                 "built as drawn, build the closest you can and say why in your notes.")
+    lines.append(f"- Do not change the design (`{where(ctx, record['folder'])}/`, `{root(ctx)}/`): it is the designer's, "
+                 "and the design files never go into the repository. Where the design cannot be built as drawn, build "
+                 "the closest you can and say why in your notes.")
     return "\n".join(lines) + "\n"
 
 
@@ -261,6 +364,10 @@ def reviewer_note(ctx: Ctx) -> str:
     record = ctx.status.get("design")
     if not record:
         return ""
+    if on_state(record):
+        return (f"A designer made a design for this ticket: `{where(ctx, record['spec'])}`, with its pictures beside it "
+                "(outside the repository, so not part of the diff). Check that the change follows spec.md where the "
+                "ticket and the plan ask for it.")
     return (f"The folder `{record['folder']}/` holds the designer's design for this ticket (spec.md, pictures, a .pen "
             "file, an HTML export). It is no code to review: check instead that the change follows spec.md where the "
             "ticket and the plan ask for it.")
@@ -309,7 +416,7 @@ def pr_section(ctx: Ctx, img) -> list[str]:
     record = ctx.status.get("design")
     if not record:
         return []
-    lines = ["", ctx.t("gh.pr.design.title", folder=record["folder"])]
+    lines = ["", ctx.t("gh.pr.design.title", folder=_place(ctx, record)[0])]
     check = ctx.status.get("design_check") or {}
     if check.get("verdict") == "skipped":
         lines.append(ctx.t("gh.pr.design.skipped", why=check.get("why") or ""))
