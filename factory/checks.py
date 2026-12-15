@@ -209,12 +209,21 @@ def protect_paths(ctx: Ctx, cwd: Path, restore: bool = False) -> list[str]:
     return touched
 
 
-def size_limit(ctx: Ctx, cwd: Path) -> None:
-    limit = (ctx.cfg["verify"].get("limits") or {}).get("max_changed_lines")
+def count_lines(ctx: Ctx, cwd: Path) -> int:
+    """The changed lines of this ticket against its base, into status["changed_lines"]: the merge rules
+    (delivery.auto_merge_rules.max_changed_lines) and the reviewer's model choice (roles.reviewer.by_size) read it."""
     from . import design   # a design is pictures, a .pen file and an HTML export: no lines of the change
     own = str(design.conf(ctx).get("file") or "")
     lines = gitops.changed_lines(cwd, ctx.status["base_sha"], exclude=(design.root(ctx), *([own] if own else [])))
     ctx.status["changed_lines"] = lines
+    return lines
+
+
+def size_limit(ctx: Ctx, cwd: Path) -> None:
+    """Count the change's lines; above verify.limits.max_changed_lines, if one is set, say so. It blocks nothing:
+    in one project 143 such notes had no effect, and size showed no link to trouble, so the default is no limit."""
+    lines = count_lines(ctx, cwd)
+    limit = (ctx.cfg["verify"].get("limits") or {}).get("max_changed_lines")
     if limit and lines > limit:
         ctx.emit("guard", "guard", outcome="over_limit", detail=f"{lines} changed lines, limit {limit}")
         ctx.note(ctx.t("gh.guard.size", lines=lines, limit=limit))

@@ -264,7 +264,7 @@ function sections() {
     { path: ["evidence", "judge_sees"], label: "Richter schaut die Bilder an", type: "select", options: ONOFF },
     { path: ["map", "enabled"], label: "Grundriss des Projekts", type: "select", options: ONOFF, help: "Der Kartograf zeichnet mit floorplan eine Karte des Basis-Branches und hält sie nach Merges aktuell. Jedes Ticket zeigt dann im Pull Request, im Abschlussbericht und im Board, welche Teile es berührt hat. Braucht Node 18+ auf dem Runner." },
     { path: ["map", "max_parts"], label: "Teile im Diagramm höchstens", type: "number", min: 1, max: 60, step: 1 },
-    { path: ["verify", "limits", "max_changed_lines"], label: "Größenlimit einer Änderung (Zeilen)", type: "number", min: 1, step: 1, help: "Darüber steht ein Hinweis im Ticket. Leer: kein Limit." },
+    { path: ["verify", "limits", "max_changed_lines"], label: "Größenhinweis ab Zeilen", type: "number", min: 1, step: 1, none: "kein Hinweis", help: "Darüber steht ein Hinweis im Ticket; er hält nichts an. Leer: kein Hinweis (Standard)." },
     { path: ["limits", "budget_usd_per_ticket"], label: "Budget je Ticket ($)", type: "number", min: 0, step: 0.5, help: "Schätzung nach Listenpreis. Ist es aufgebraucht, hält das Ticket an." },
     { path: ["limits", "protected_paths"], label: "Geschützte Pfade", type: "list", help: "Änderungen der Agents an diesen Pfaden werden verworfen. Mehrere mit Komma trennen." },
   ] });

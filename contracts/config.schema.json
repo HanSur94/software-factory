@@ -386,7 +386,8 @@
                 "integer",
                 "null"
               ],
-              "minimum": 1
+              "minimum": 1,
+              "description": "Above this many changed lines the ticket gets a note and an over_limit guard event; it blocks nothing. null (default): no note. The changed lines are always counted (status changed_lines) for the merge rules and roles.reviewer.by_size."
             }
           }
         },
