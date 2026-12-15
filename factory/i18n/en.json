@@ -269,6 +269,7 @@
   "gh.rejudge.why": "the base that was merged in changed files of this ticket ({files})",
   "gh.rejudge.more": " and {n} more",
   "gh.base.before_merge": "Before the merge the base branch was merged in; the judge saw the state before that.",
+  "gh.base.before_merge_skipped": "Before the merge the base branch was merged in ({files} files, none of them changed by this ticket). The checks did not run again: they were green on the state before, and the project's CI checks the pull request.",
   "gh.ci.stopped": "**Factory stopped:** The CI `{workflow}` is still red after {limit} rework rounds: {url}\n\nThe label `{go}` (or \"Restart\" on the board) starts another round; a comment from you before that goes to the implementer as a note.",
   "gh.ci.red": "**The CI is red** (`{workflow}`): {url}\n\nThe ticket goes back to rework (round {round} of {limit}).",
   "gh.pr_agent.rework": "**The PR agent holds the pull request:** {pr}\n\nThe factory can repair what holds it. The ticket goes back to rework ({rounds}). After that the pull request is updated and reviewed again.",

@@ -13,6 +13,10 @@ checks:
   - name: tests
     run: "python3 -m unittest discover -s tests -q"
     timeout_minutes: 5
+    # Vor dem Merge arbeitet die Factory den neuesten Basis-Branch ein und lässt die Checks noch einmal laufen
+    # (nicht, wenn die Basis keine Datei des Tickets geändert hat und die Checks zuletzt grün waren). Für diesen
+    # Lauf kann ein Check einen schnelleren Befehl nennen, etwa die Suite parallel oder nur betroffene Tests:
+    # after_base: "python3 -m pytest -q -n auto"
 
 # Programme, die Implementierer und Richter bei einem lokalen Lauf ohne Sandbox
 # starten dürfen. Auf GitHub-Runnern gilt diese Liste nicht.

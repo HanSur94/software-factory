@@ -147,17 +147,28 @@ def run_setup(ctx: Ctx, cwd: Path, log_dir: Path, state: dict | None = None) -> 
     return _run(ctx, "setup", ctx.profile["setup"], cwd, 20, log_dir, state)
 
 
-def run_all(ctx: Ctx, cwd: Path) -> list[CheckResult]:
+def command(check: dict, after_base: bool = False) -> str:
+    """The command of one check of the profile. after_base: the run after the base was brought in before the merge
+    (deliver._freshen), where a check may name a faster command of its own (checks[].after_base, for instance only
+    the tests the base's change affects). Everywhere else the full command runs."""
+    return str((after_base and check.get("after_base")) or check["run"])
+
+
+def run_all(ctx: Ctx, cwd: Path, after_base: bool = False) -> list[CheckResult]:
+    """Setup, then every check of the profile, in order. Afterwards status["checks_green"] holds the commit they all
+    passed on (None when one failed): deliver._freshen may skip the run after bringing in a base that touched none
+    of the ticket's files when the last run was green on exactly the commit it starts from."""
     log_dir = ctx.run_dir / "checks"
     log_dir.mkdir(parents=True, exist_ok=True)
     # What runs, in order, and how far it got: the board reads this while the checks run.
     todo = ([{"name": "setup", "run": ctx.profile["setup"]}] if ctx.profile.get("setup") else []) + \
-           [{"name": c["name"], "run": c["run"]} for c in ctx.profile["checks"]]
+           [{"name": c["name"], "run": command(c, after_base)} for c in ctx.profile["checks"]]
     state = {"round": ctx.status.get("rework_rounds", 0) + 1, "checks": [{**c, "state": "waiting"} for c in todo]}
     for stale in log_dir.glob("*.log"):   # logs of an earlier round would pass as this round's
         stale.unlink()
     _write_state(log_dir, state)
     ctx.publish(every=0)
+    ctx.status["checks_green"] = None   # until this run has passed
     setup = run_setup(ctx, cwd, log_dir, state)
     if setup is not None and not setup.ok:
         return [setup]
@@ -168,18 +179,22 @@ def run_all(ctx: Ctx, cwd: Path) -> list[CheckResult]:
     retries = int(ctx.cfg["verify"].get("retry_timed_out_checks", 1) or 0)
     for c in ctx.profile["checks"]:
         limit = float(c.get("timeout_minutes", 10))
-        result = _run(ctx, c["name"], c["run"], cwd, limit, log_dir, state)
+        run = command(c, after_base)
+        result = _run(ctx, c["name"], run, cwd, limit, log_dir, state)
         while result.timed_out and retries > 0:
             retries -= 1
             ctx.emit("checks", "pipeline", outcome="check_retry", duration_s=result.seconds,
                      detail=f"{c['name']}: Zeitlimit von {limit:g} Minuten erreicht, zweiter Versuch")
             ctx.publish(every=0)
-            result = _run(ctx, c["name"], c["run"], cwd, limit, log_dir, state)
+            result = _run(ctx, c["name"], run, cwd, limit, log_dir, state)
         results.append(result)
         ctx.publish(every=0)
+    quick = {c["name"] for c in ctx.profile["checks"] if after_base and c.get("after_base")}
     for r in results:
         ctx.emit("checks", "check", outcome="pass" if r.ok else "fail", detail=r.name, duration_s=r.seconds,
-                 timed_out=True if r.timed_out else None)
+                 timed_out=True if r.timed_out else None, after_base=True if r.name in quick else None)
+    if all(r.ok for r in results):
+        ctx.status["checks_green"] = gitops.git(cwd, "rev-parse", "HEAD", check=False) or None
     return results
 
 

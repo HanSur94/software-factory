@@ -427,17 +427,33 @@ def _freshen(ctx: Ctx, title: str, verdict: dict | None = None) -> list[str]:
         base = f"origin/{st['base_branch']}"
     if gitops.git_ok(wt, "merge-base", "--is-ancestor", base, "HEAD"):
         return []
+    head = gitops.git(wt, "rev-parse", "HEAD", check=False)
     before = gitops.git(wt, "merge-base", "HEAD", base, check=False)
     mine = set(gitops.changed_files(wt, before)) if before else set()
     if not gitops.merge(wt, base, ctx.cfg["delivery"]["author"]):
         raise BaseConflict(gitops.git(wt, "rev-parse", base))
     theirs = set(gitops.git(wt, "diff", "--name-only", before, base, check=False).splitlines()) if before else set()
     st["base_sha"] = gitops.git(wt, "merge-base", "HEAD", base, check=False) or st["base_sha"]
-    failed = [r.name for r in checks.run_all(ctx, wt) if not r.ok]
+    shared = sorted(mine & theirs)
+    # Skipping the run is safe only when all of this holds: git merged without a conflict (above), the base's changes
+    # and the ticket's are disjoint sets of files, and the last check run passed on exactly the commit this merge
+    # started from. Then the merged tree is the green tree with files the ticket never touched replaced by the
+    # base's, which the base's own CI has seen. What is left (a change in one file breaking a caller in another, a
+    # check over the whole tree) is what the project's own CI on the pull request still catches before the merge, so
+    # a project without such CI (or where it is not known) always runs the checks again. A project that wants the run
+    # anyway sets delivery.skip_unrelated_base_checks: false. In one project this run took 13 minutes, 915 times a week.
+    if before and not shared and head and st.get("checks_green") == head and st.get("project_ci") == "present" \
+            and ctx.cfg["delivery"].get("skip_unrelated_base_checks", True):
+        st["checks_green"] = gitops.git(wt, "rev-parse", "HEAD", check=False) or None   # the argument carries over
+        ctx.emit("checks", "pipeline", outcome="checks_skipped",
+                 detail=f"{len(theirs)} Dateien der Basis, keine davon im Ticket; zuletzt grün auf {head[:7]}")
+        ctx.host.push(wt, st["branch"])
+        ctx.note(ctx.t("gh.base.before_merge_skipped", files=len(theirs)))
+        return []
+    failed = [r.name for r in checks.run_all(ctx, wt, after_base=True) if not r.ok]
     if failed:
         return [ctx.t("gh.hold.checks_after_base", checks=", ".join(failed))]
     ctx.host.push(wt, st["branch"])
-    shared = sorted(mine & theirs)
     if shared and verdict and verdict.get("passed") and ctx.cfg["delivery"].get("rejudge_after_base", True) \
             and st.get("rejudge_rounds", 0) < REJUDGE_ROUNDS:
         # The judge's scenarios passed on code the base has since changed: one more verdict before the merge.
