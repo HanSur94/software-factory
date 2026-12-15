@@ -1869,6 +1869,24 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
                     snap.stale()
                     return {"ok": True, "message": "Der Orchestrator ist angestoßen; sein Lauf erscheint in etwa einer Minute."}
                 self._json(run_now)
+            elif url.path == "/api/maintenance":
+                def maintain():
+                    kind, _, repo = str(body.get("source") or "").partition(":")
+                    task = str(body.get("task") or "")
+                    if kind != "gh" or repo not in repos:
+                        return {"error": "Nur Projekte auf GitHub haben Wartungs-Stationen."}
+                    if task not in keepalive.MAINTENANCE_TASKS:
+                        return {"error": f"Unbekannte Aufgabe: {task}"}
+                    result = keepalive.start_maintenance(repo, task)
+                    if result == "unsupported":
+                        return {"error": "Die factory.yml des Projekts kennt die Eingabe maintenance noch nicht; "
+                                         "der Job maintenance aus templates/product fehlt."}
+                    if result != "ok":
+                        return {"error": result}
+                    snap.stale()
+                    return {"ok": True, "message": "Gestartet; der Lauf erscheint auf GitHub in etwa einer Minute, "
+                                                   "sein Pull Request danach beim PR-Agenten."}
+                self._json(maintain)
             elif url.path == "/api/pr-review":
                 def review_now():
                     kind, _, repo = str(body.get("source") or "").partition(":")

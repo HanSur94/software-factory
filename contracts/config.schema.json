@@ -231,6 +231,12 @@
         },
         "security": {
           "$ref": "#/$defs/role"
+        },
+        "docs_triage": {
+          "$ref": "#/$defs/role"
+        },
+        "docs_writer": {
+          "$ref": "#/$defs/role"
         }
       }
     },
@@ -1404,6 +1410,45 @@
                   "type": "null"
                 }
               ]
+            }
+          }
+        },
+        "docs": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The docs station (factory/docs.py): brings the documentation up to date after merges, in batches, in its own pull requests.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "mode": {
+              "enum": [
+                "review",
+                "merge"
+              ]
+            },
+            "budget_usd": {
+              "type": "number",
+              "minimum": 0
+            },
+            "budget_cleanup_usd": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max_prs_per_run": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "check_rounds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "check_links": {
+              "type": "boolean"
+            },
+            "language": {
+              "type": "string",
+              "minLength": 1
             }
           }
         }

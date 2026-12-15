@@ -52,9 +52,10 @@ on:
         type: string
         default: ''
       # Eine Wartungs-Station ohne Ticket (factory/maintenance.py). Der Orchestrator setzt es für Läufe, die er
-      # nachholt: security:pr:<Nummer>, security:full. Von Hand ebenso.
+      # nachholt oder startet: security:pr:<Nummer>, security:full, docs:batch. Von Hand ebenso, etwa docs:cleanup
+      # (die Doku einmal ganz aufräumen; auch der Knopf "Doku aufräumen" auf dem Board).
       maintenance:
-        description: Wartungs-Aufgabe, etwa security:full
+        description: Wartungs-Aufgabe, etwa security:full oder docs:cleanup
         type: string
         default: ''
       # Startet nur den Orchestrator. Das Board setzt es, wenn GitHub den Zeitplan auslässt.
@@ -207,7 +208,8 @@ jobs:
       FACTORY_PUSH_TOKEN: ${{ secrets.FACTORY_PUSH_TOKEN }}
 
   # Wartungs-Stationen ohne Ticket, die Code ändern und eigene Pull Requests öffnen (maintenance im Profil): die
-  # Sicherheits-Station nach jedem gemergten Pull Request, und was der Orchestrator nachholt (Eingabe maintenance).
+  # Sicherheits-Station nach jedem gemergten Pull Request, und was der Orchestrator nachholt oder startet (Eingabe
+  # maintenance), etwa die Doku-Station.
   # Ist keine Station eingeschaltet, endet der Lauf nach dem kleinen route-Job. Pull Requests aus Forks bekommen
   # hier keine Secrets; sie holt der Orchestrator nach.
   maintenance:

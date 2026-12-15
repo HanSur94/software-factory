@@ -1,9 +1,10 @@
 name: factory maintenance
 
 # A maintenance station's run (factory/maintenance.py): stations that are not tied to a ticket and still change code
-# and open pull requests of their own, such as the security station (factory/security.py). Called from the product
-# repository when a pull request is merged (task after-merge:<N>), and by the orchestrator's sweep through the input
-# `maintenance` of the product's factory.yml (security:pr:<N>, security:full).
+# and open pull requests of their own: the security station (factory/security.py) and the docs station
+# (factory/docs.py). Called from the product repository when a pull request is merged (task after-merge:<N>), and by
+# the orchestrator's sweep or by hand through the input `maintenance` of the product's factory.yml (security:pr:<N>,
+# security:full, docs:batch, docs:cleanup).
 #
 # Two jobs, like a ticket: route reads the project profile, run works on the project's work runner, because the
 # station changes code and the project's checks must pass before anything is pushed.
@@ -48,6 +49,7 @@ jobs:
       work_install: ${{ steps.route.outputs.work_install }}
       sandbox_install: ${{ steps.route.outputs.sandbox_install }}
       maintenance: ${{ steps.route.outputs.maintenance }}
+      after_merge: ${{ steps.route.outputs.after_merge }}
     steps:
       - name: Release worktrees of earlier jobs
         if: runner.environment != 'github-hosted'
@@ -70,9 +72,9 @@ jobs:
 
   run:
     needs: route
-    # Only when the project switched a maintenance station on (maintenance in its profile): a merge in a project
-    # without one costs the small route job and nothing else.
-    if: needs.route.outputs.maintenance == '1'
+    # Only when the project switched a maintenance station on (maintenance in its profile), and for a merge only
+    # when a station runs after each merge: a merge in a project without one costs the small route job and nothing else.
+    if: needs.route.outputs.maintenance == '1' && (!startsWith(inputs.task, 'after-merge:') || needs.route.outputs.after_merge == '1')
     runs-on: ${{ fromJSON(needs.route.outputs.work_runner) }}
     timeout-minutes: 120
     # One run per task at a time; different tasks run side by side.

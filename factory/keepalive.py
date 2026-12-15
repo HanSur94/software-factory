@@ -50,6 +50,20 @@ def kick(repo: str) -> str:
     return "unsupported" if "nexpected input" in proc.stderr else proc.stderr.strip()[-200:]
 
 
+MAINTENANCE_TASKS = ("docs:cleanup", "security:full")   # what the board may start by hand
+
+
+def start_maintenance(repo: str, task: str) -> str:
+    """Start one maintenance task of this project (input `maintenance` of factory.yml). 'ok', 'unsupported' (a
+    factory.yml without that input) or the error."""
+    if task not in MAINTENANCE_TASKS:
+        return f"unknown task {task!r}"
+    proc = _gh("workflow", "run", WORKFLOW, "--repo", repo, "-f", f"maintenance={task}")
+    if proc.returncode == 0:
+        return "ok"
+    return "unsupported" if "nexpected input" in proc.stderr else proc.stderr.strip()[-200:]
+
+
 def tick(repos: list[str], state: dict, now: float, minutes: float, *, last=last_orchestration, start=kick) -> list[str]:
     """Start the orchestrator of every project whose last run, scheduled or started here, is too old."""
     started = []

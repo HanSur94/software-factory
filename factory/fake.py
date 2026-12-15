@@ -105,5 +105,15 @@ def run(role: str, values: dict, cwd: Path, out: Path | None) -> None:
         marker.write_text((marker.read_text() if marker.exists() else "# Dry run security fix\n") + "\n- fixed\n")
         out.write_text("---\nschema: security-fix/1\ntitle: Dry run fix\nrisk: Dry run.\nproof: Dry run.\n"
                        "change: A marker file.\nbehaviour_change: null\n---\n\nDry run: no model was asked.\n")
+    elif role == "docs_triage":
+        # One page needs a change: a dry-run page in the documentation folder.
+        out.write_text(json.dumps({"schema": "docs-triage/1", "needed": True, "summary": "Dry run: no model was asked.",
+                                   "pages": [{"path": "docs/factory-dry-run.md", "why": "Dry run."}]}))
+    elif role == "docs_writer":
+        page = Path(cwd) / "docs" / "factory-dry-run.md"
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text((page.read_text() if page.exists() else "# Dry run documentation\n") + "\n- updated\n")
+        out.write_text("---\nschema: docs-write/1\ntitle: Dry run documentation\nsummary: A dry-run page.\n"
+                       "pages: [docs/factory-dry-run.md]\n---\n\nDry run: no model was asked.\n")
     else:
         raise ValueError(f"no dry run output for role {role}")
