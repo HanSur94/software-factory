@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import contracts, i18n, stations
+from .hosts import as_list
 
 BUSY = ("go", "queued", "running", "proposed")
 KEEP_RUNS = 10   # sessions of the planner kept on the state branch
@@ -35,9 +36,9 @@ def _state_file(ctx) -> Path:
 
 def _issues(host, state: str, since: str | None = None) -> list[dict]:
     query = f"issues?state={state}&per_page=100&sort=updated&direction=desc" + (f"&since={since}" if since else "")
-    found = host._api("GET", query, check=False) or []
+    found = as_list(host._api("GET", query, check=False), f"{state} issues")
     return [{"number": i["number"], "title": i["title"], "labels": [label["name"] for label in i.get("labels", [])]}
-            for i in found if "pull_request" not in i]
+            for i in found if isinstance(i, dict) and "pull_request" not in i]
 
 
 def _body(p: dict, auto: bool = False, lang: str = i18n.DEFAULT) -> str:
