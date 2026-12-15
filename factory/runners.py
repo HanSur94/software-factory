@@ -12,6 +12,11 @@ there is nothing to copy from.
 
 Removing takes the highest numbers first and only runners that are idle on GitHub: a busy one is left and the
 answer says so. Its LaunchAgent is uninstalled, the runner unregistered and its folder deleted.
+
+On macOS Spotlight indexes every new file, and a runner's work folder is nothing but new files: checkouts and build
+output, again for every job. With many runners its indexer (mds_stores) took a quarter of a CPU. A
+`.metadata_never_index` file in each runner's `_work` folder keeps Spotlight out, needs no administrator, and is
+written for every runner this module adds and for every runner here when the board starts.
 """
 from __future__ import annotations
 
@@ -19,6 +24,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -31,6 +37,8 @@ SKIP = {"_work", "_diag"}                                    # the work and the 
 REGISTRATION = re.compile(r"^\.(runner|credentials|service)([._].*)?$")
 RUNNER_ENV = (".path", ".env")                               # the PATH and variables the runner gives its jobs
 NUMBERED = re.compile(r"^(.*?)-?(\d+)$")
+NEVER_INDEX = ".metadata_never_index"                       # Spotlight leaves a folder with this file alone
+MACOS = sys.platform == "darwin"
 
 
 def _run(args: list[str], cwd: Path | None = None, timeout: int = 300) -> subprocess.CompletedProcess:
@@ -56,6 +64,33 @@ def local(repo: str, home: Path | None = None) -> list[dict]:
             m = NUMBERED.match(str(info.get("agentName") or ""))
             out.append({"name": info.get("agentName") or folder.name, "folder": folder, "number": int(m.group(2)) if m else 0})
     return sorted(out, key=lambda r: (r["number"], r["name"]))
+
+
+def keep_out_of_spotlight(folder: Path) -> bool:
+    """Put the marker that keeps Spotlight out into the runner's work folder (macOS only). True when it was written
+    now, False when it was there already or this is not a Mac."""
+    if not MACOS:
+        return False
+    marker = folder / "_work" / NEVER_INDEX
+    if marker.exists():
+        return False
+    marker.parent.mkdir(exist_ok=True)   # the runner makes _work at its first job; it keeps a folder that is there
+    marker.touch()
+    return True
+
+
+def spotlight_off_everywhere(home: Path | None = None) -> list[str]:
+    """Keep Spotlight out of the work folder of every registered runner here, of every project, including the
+    first runner of a project that was set up by hand. Returns the folders that got the marker now."""
+    done = []
+    for folder in sorted((home or Path.home()).glob("actions-runner*")):
+        if (folder / ".runner").is_file():
+            try:
+                if keep_out_of_spotlight(folder):
+                    done.append(folder.name)
+            except OSError:
+                pass   # a folder that cannot be written is the runner's business, not a reason to stop
+    return done
 
 
 def on_github(repo: str, run=_run) -> dict[str, dict]:
@@ -111,6 +146,10 @@ def add(repo: str, home: Path | None = None, run=_run) -> str:
                     proc = run(["cp", "-R", str(entry), str(folder / entry.name)], timeout=600)
                 if proc.returncode:
                     raise RuntimeError(f"Kopieren schlug fehl: {(proc.stderr or '').strip()[:200]}")
+        try:
+            keep_out_of_spotlight(folder)
+        except OSError:
+            pass   # Spotlight only costs time; the runner works without the marker
         token = json.loads(_gh("-X", "POST", f"repos/{repo}/actions/runners/registration-token", run=run))["token"]
         args = ["./config.sh", "--unattended", "--url", f"https://github.com/{repo}", "--token", token, "--name", name,
                 "--work", "_work"]

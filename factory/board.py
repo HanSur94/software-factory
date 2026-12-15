@@ -1621,6 +1621,11 @@ def serve(repos: list[str], local: list[str], branch: str, port: int, conf: dict
     monitor = machine.Monitor(machine_cfg).start()
     cleaner = cleanup.Cleaner()
     scaler = runners.Scaler()   # how many runners a project has on this machine (settings page)
+    try:   # Spotlight would index every checkout of every runner here (factory/runners.py)
+        if quiet := runners.spotlight_off_everywhere():
+            print(f"[factory] Spotlight indexiert die Arbeitsordner dieser Runner nicht mehr: {', '.join(quiet)}", flush=True)
+    except OSError as exc:
+        print(f"[factory] Spotlight: {exc}", flush=True)
 
     def runners_now() -> list[dict]:
         return (monitor.tick() or {}).get("runners") or []

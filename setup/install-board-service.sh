@@ -48,6 +48,16 @@ cat > "$PLIST" <<PLIST
 </plist>
 PLIST
 
+# Spotlight would index the self-hosted runners' checkouts and build output, which change with every job (on a Mac
+# with 15 runners mds_stores took a quarter of a CPU). A .metadata_never_index file in each runner's _work folder
+# keeps it out, without sudo. The board does the same at every start and for every runner it adds.
+if [ "$(uname)" = "Darwin" ]; then
+  (cd "$REPO" && "$PYTHON" -c 'from factory import runners
+done = runners.spotlight_off_everywhere()
+if done:
+    print("Spotlight indexiert die Arbeitsordner dieser Runner nicht mehr: " + ", ".join(done))') || true
+fi
+
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "Board läuft als Dienst $LABEL (Log: $LOG)."
 
