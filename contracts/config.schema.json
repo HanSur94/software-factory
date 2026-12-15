@@ -688,8 +688,14 @@
               "description": "Open a pull request that reverts a merge that turned the base red."
             },
             "pause": {
-              "type": "boolean",
-              "description": "Merge nothing automatically while an open issue carries the label reverted."
+              "enum": [
+                "until_green",
+                "label",
+                "off",
+                true,
+                false
+              ],
+              "description": "How long automatic merges pause after a merge was reverted. until_green (true means the same): until the revert has landed and the base branch is green again, then they go on by themselves and the label reverted only marks that ticket. label: while an open issue carries the label reverted. off (false): no pause."
             },
             "wait_hours": {
               "type": "number",

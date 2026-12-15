@@ -351,11 +351,14 @@ delivery:
   rejudge_after_base: true
   # Nach einem automatischen Merge schaut der Orchestrator auf die CI des Basis-Branches. Ist sie rot und war
   # es davor nicht, nimmt die Factory den Merge mit einem Revert-Pull-Request zurück, öffnet das Issue wieder
-  # (Label reverted) und merged nichts mehr von selbst, bis du das Label entfernst (factory/aftermerge.py).
+  # (Label reverted) und pausiert Auto-Merge (factory/aftermerge.py).
   after_merge:
     watch: true
     revert: true
-    pause: true
+    # Wie lange die Pause dauert. until_green: bis der Revert gemergt und die Basis wieder grün ist, dann geht
+    # es von selbst weiter, und das Label reverted markiert nur noch das Ticket (true heißt dasselbe).
+    # label: bis du das Label entfernst. off: keine Pause. Label entfernen hebt die Pause immer sofort auf.
+    pause: until_green
     wait_hours: 6                  # so lange wartet er auf ein CI-Ergebnis auf der Basis
   branch_prefix: "factory/"
   # Ist ein Ticket gemergt, schreibt die Factory einen Abschlussbericht ins Issue: Auftrag, was umgesetzt

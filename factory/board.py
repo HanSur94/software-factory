@@ -183,7 +183,12 @@ def workflow(status: dict, ticket: dict, verdict: dict | None, events: list[dict
     elif phase == "reverted":
         back = status.get("reverted") or {}
         summaries["deliver"] = (f"gemergt, dann zurückgenommen: `{back.get('check') or 'CI'}` war danach auf der Basis rot"
-                                + (f" ({back['pr']})" if back.get("pr") else ""))
+                                + (f" ({back['pr']})" if back.get("pr") else "") + {
+            # what the pause of automatic merges waits for (aftermerge.paused, pause: until_green)
+            "reverting": "; Auto-Merge pausiert, bis der Revert gemergt ist",
+            "recovering": "; Auto-Merge pausiert, bis die Basis wieder grün ist",
+            "recovered": "; die Basis ist wieder grün, Auto-Merge läuft wieder"}.get(
+                (status.get("merge_watch") or {}).get("state"), ""))
     elif phase == "delivered":
         last = next((e for e in reversed(outcomes) if e["outcome"] in ("merge_held", "merge_waiting", "merged")), None)
         reason = last.get("detail") if last and last["outcome"] != "merged" else None

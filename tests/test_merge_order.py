@@ -354,8 +354,8 @@ class Base:
         return done, decisions
 
 
-def merged_ticket(product, monkeypatch, **kw):
-    overrides(product, NO_JUDGE)
+def merged_ticket(product, monkeypatch, extra="", **kw):
+    overrides(product, AUTO + extra + OFF)
     assert cli.main(product.args[:-2]) == 0
     base = Base(product, monkeypatch, **kw)
     ctx = ticket_ctx(product)
@@ -367,8 +367,11 @@ def merged_ticket(product, monkeypatch, **kw):
     return base
 
 
+LABEL_PAUSE = "    after_merge: { pause: label }\n"
+
+
 def test_a_merge_that_turns_the_base_red_is_reverted_and_auto_merge_pauses(product, monkeypatch):
-    base = merged_ticket(product, monkeypatch)
+    base = merged_ticket(product, monkeypatch, LABEL_PAUSE)                         # the pause as it was: until you
     done, decisions = base.sweep()
     st = product.status()
     assert st["phase"] == "reverted" and st["merge_watch"]["state"] == "reverted" and done["reverted"] == [1]
@@ -402,6 +405,131 @@ def test_a_merge_that_turns_the_base_red_is_reverted_and_auto_merge_pauses(produ
 
     base.sweep()                                                                      # nothing is done twice
     assert len(outcomes(product, "reverted")) == 1
+
+
+# ---- how long automatic merges pause (delivery.after_merge.pause) ----------------------------
+
+def test_the_pause_setting_reads_old_and_new_values():
+    assert aftermerge.pause_mode(None) == aftermerge.pause_mode(True) == "until_green"   # the default
+    assert aftermerge.pause_mode(False) == aftermerge.pause_mode("off") == "off"
+    assert aftermerge.pause_mode("label") == "label" and aftermerge.pause_mode("nonsense") == "until_green"
+    assert aftermerge.settings(cli.load_config())["pause"] == "until_green"
+    from factory import config
+    for value in ("until_green", "label", "off", True, False):
+        config.check(config.deep_merge(cli.load_config(), {"delivery": {"after_merge": {"pause": value}}}), "test")
+
+
+def labelled(monkeypatch, numbers):
+    """The open issues that carry the label reverted, as GitHub would list them."""
+    holding = [{"number": n, "created_at": "2026-12-06T10:00:00Z"} for n in numbers]
+    monkeypatch.setattr(hosts.LocalHost, "open_issues", lambda self, label: holding if label == "factory:reverted" else [])
+    return holding
+
+
+def test_a_revert_that_gives_back_the_green_base_pauses_nothing(product, monkeypatch):
+    base = merged_ticket(product, monkeypatch)                                       # nothing landed since: merged at once
+    done, decisions = base.sweep()
+    st = product.status()
+    assert st["phase"] == "reverted" and st["merge_watch"]["state"] == "reverted" and st["merge_watch"]["paused_at"]
+    assert "Auto-Merge läuft weiter" in decisions[-1]["why"]
+    text = comments(product)
+    assert "wieder den grünen Stand von vor dem Merge" in text and "merged die Factory in diesem Projekt nichts mehr" not in text
+    labelled(monkeypatch, [1])                                                        # the label only marks the ticket
+    assert aftermerge.paused(ticket_ctx(product)) is None
+
+
+def test_merges_pause_until_the_revert_is_merged_and_the_base_is_green_again(product, monkeypatch):
+    base = merged_ticket(product, monkeypatch)
+    later = commit(product.repo, "later.md")                                           # more landed: the revert waits
+    base.sweep()
+    assert product.status()["merge_watch"]["state"] == "reverting"
+    assert "Bis der Revert gemergt und `main` wieder grün ist" in comments(product)
+    labelled(monkeypatch, [1])
+    other = ticket_ctx(product)
+    why = aftermerge.paused(other)
+    assert "Auto-Merge ist pausiert" in why and "#1" in why and "von selbst weiter" in why
+    assert deliver._merge_now(other, PR, None, {"title": "x"}) == ("waiting", [why])
+
+    # the revert is merged (by the sweep or by a person): its pull request is gone
+    monkeypatch.setattr(hosts.LocalHost, "pull_request", lambda self, url: None)
+    ctx = ticket_ctx(product)
+    ctx.status["merge_watch"]["revert_pr"] = PR.replace("/5", "/6")
+    ctx.save("revert pull request on GitHub")
+    base.sweep()
+    assert product.status()["merge_watch"]["state"] == "recovering" and aftermerge.paused(other)
+
+    # the newest commit of the base: nothing reports on it yet, so its CI is started once
+    overrides(product, "  delivery:\n    trigger_workflows: [ci.yml]\n")
+    head = git(product.repo, "rev-parse", "main")
+    base.states[head] = "pending"
+    monkeypatch.setattr(hosts.LocalHost, "branch_head", lambda self, branch: git(product.repo, "rev-parse", branch))
+    base.sweep()
+    base.sweep()
+    runs = [json.loads(x) for x in (product.run_dir / "workflows.jsonl").read_text().splitlines()]
+    assert [r for r in runs if r["workflow"] == "ci.yml"] == [{"workflow": "ci.yml", "ref": "main", "inputs": {}}]
+    assert product.status()["merge_watch"]["state"] == "recovering" and aftermerge.paused(other)
+
+    base.states[head] = "red"                                                         # still broken: still paused
+    base.sweep()
+    assert aftermerge.paused(other)
+
+    # a pull request waits for its merge meanwhile; the base turns green: merges go on by themselves
+    waiting = product.work / "state" / "tickets" / "2"
+    waiting.mkdir(parents=True)
+    (waiting / "status.json").write_text(json.dumps({"phase": "delivered", "pr": PR}))
+    (waiting / "events.jsonl").write_text(json.dumps({"outcome": "merge_waiting", "detail": why}) + "\n")
+    base.states[head] = "green"
+    done, decisions = base.sweep()
+    st = product.status()
+    assert st["merge_watch"]["state"] == "recovered" and outcomes(product, "merges_resumed")
+    assert decisions[-1]["action"] == "resumed" and "wieder grün" in decisions[-1]["why"]
+    text = comments(product)
+    assert "**Auto-Merge läuft wieder:**" in text and "1 Pull Request wartete auf seinen Merge." in text
+    assert aftermerge.paused(other) is None                                           # though the label is still there
+    base.sweep()
+    assert text.count("Auto-Merge läuft wieder") == comments(product).count("Auto-Merge läuft wieder")   # said once
+    assert later
+
+
+def test_a_revert_that_could_not_be_made_pauses_until_someone_makes_the_base_green(product, monkeypatch):
+    base = merged_ticket(product, monkeypatch)
+    commit(product.repo, "thing.md", "the ticket's change\nand more on top\n", "later work on the same file")
+    base.sweep()
+    assert product.status()["merge_watch"]["state"] == "recovering"
+    labelled(monkeypatch, [1])
+    other = ticket_ctx(product)
+    monkeypatch.setattr(hosts.LocalHost, "branch_head", lambda self, branch: git(product.repo, "rev-parse", branch))
+    base.states[git(product.repo, "rev-parse", "main")] = "red"
+    base.sweep()
+    assert aftermerge.paused(other)
+    fixed = commit(product.repo, "thing.md", "fixed by hand\n", "fix the base")       # a person repairs the base
+    base.states[fixed] = "green"
+    base.sweep()
+    assert product.status()["merge_watch"]["state"] == "recovered" and aftermerge.paused(other) is None
+
+
+def test_a_base_without_any_ci_does_not_pause_merges_for_ever(product, monkeypatch):
+    base = merged_ticket(product, monkeypatch)
+    commit(product.repo, "thing.md", "the ticket's change\nand more on top\n", "later work on the same file")
+    base.sweep()
+    labelled(monkeypatch, [1])
+    ctx = ticket_ctx(product)
+    ctx.status["merge_watch"].update(since="2020-01-01T00:00:00Z", paused_at="2020-01-01T00:00:00Z")
+    ctx.save("long ago")
+    base.sweep()                                                                      # LocalHost: no head, nothing reports
+    st = product.status()
+    assert st["merge_watch"]["state"] == "recovered" and st["merge_watch"]["unwatched"]
+    assert "keine CI berichtet" in comments(product) and aftermerge.paused(ticket_ctx(product)) is None
+
+
+def test_the_pause_can_be_switched_off_and_a_ticket_without_status_still_holds(product, monkeypatch):
+    base = merged_ticket(product, monkeypatch, "    after_merge: { pause: 'off' }\n")
+    commit(product.repo, "later.md")
+    done, decisions = base.sweep()
+    assert "pausiert" not in decisions[-1]["why"] and "Label" not in comments(product).split("Revert wartet")[-1]
+    labelled(monkeypatch, [1, 9])
+    assert aftermerge.paused(ticket_ctx(product)) is None
+    assert aftermerge.holds(None) and not aftermerge.holds({"phase": "rework_ci", "merge_watch": {"state": "recovering"}})
 
 
 def test_a_base_that_stays_green_ends_the_watch(product, monkeypatch):
@@ -455,7 +583,8 @@ def test_a_revert_waits_for_its_checks_when_more_landed_since(product, monkeypat
     base.states[head] = "green"
     base.sweep()
     assert base.merged == [(PR.replace("/5", "/6"), "factory/revert-1")]
-    assert product.status()["merge_watch"]["state"] == "reverted" and outcomes(product, "revert_merged")
+    # merged: the pause now waits for the base to be green again (pause: until_green)
+    assert product.status()["merge_watch"]["state"] == "recovering" and outcomes(product, "revert_merged")
 
 
 def test_no_ci_on_the_base_ends_the_watch_after_a_while(product, monkeypatch):

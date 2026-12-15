@@ -185,7 +185,7 @@
     },
     "merge_watch": {
       "type": "object",
-      "description": "What the base branch's CI said about the merge: state pending, green, unwatched, base_was_red, reverting or reverted; since; revert_pr.",
+      "description": "What the base branch's CI said about the merge: state pending, green, unwatched, base_was_red, reverting (the revert waits as a pull request), recovering (reverted, the base is not green yet: automatic merges pause), recovered (green again: they go on) or reverted; since; paused_at; revert_pr.",
       "properties": {
         "state": {
           "enum": [
@@ -194,6 +194,8 @@
             "unwatched",
             "base_was_red",
             "reverting",
+            "recovering",
+            "recovered",
             "reverted"
           ]
         }
