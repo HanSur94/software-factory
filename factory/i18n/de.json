@@ -452,5 +452,12 @@
   "gh.security.issue.title": "Sicherheit: {title}",
   "gh.security.issue.body": "Die Sicherheits-Station der Factory hat das gefunden und konnte es nicht sicher beheben: Es braucht eine Entscheidung, oder eine Behebung würde das Verhalten zu stark ändern.\n\n- **Schwere:** {severity}\n- **Art:** {kind}\n- **Wo:** {files}\n\n{reason}",
   "gh.security.withheld.title": "Sicherheit: ein Fund ({severity}) braucht dich (Details zurückgehalten)",
-  "gh.security.withheld.body": "Die Sicherheits-Station der Factory hat ein Problem gefunden, das sie nicht sicher beheben konnte. Dieses Repository ist öffentlich, die Details gehören in eine private Sicherheitsmeldung, aber GitHub hat sie nicht angelegt ({error}). Gib `FACTORY_PUSH_TOKEN` das Recht \"Repository security advisories: write\" oder frage auf einem privaten Weg nach den Details. Der Fund steht hier mit Absicht nicht."
+  "gh.security.withheld.body": "Die Sicherheits-Station der Factory hat ein Problem gefunden, das sie nicht sicher beheben konnte. Dieses Repository ist öffentlich, die Details gehören in eine private Sicherheitsmeldung, aber GitHub hat sie nicht angelegt ({error}). Gib `FACTORY_PUSH_TOKEN` das Recht \"Repository security advisories: write\" oder frage auf einem privaten Weg nach den Details. Der Fund steht hier mit Absicht nicht.",
+  "gh.docs.pr.intro": "Die Doku-Station der Factory bringt die Dokumentation auf den Stand der {n} Pull Request(s), die seit ihrem letzten Lauf gemergt wurden:",
+  "gh.docs.pr.cleanup": "Die Doku-Station der Factory ist auf Wunsch des Owners die ganze Dokumentation durchgegangen: jede Seite mit dem Code verglichen, Veraltetes entfernt und die Seiten in den Aufbau des Projekts gebracht.",
+  "gh.docs.pr.pages": "**Seiten und warum**",
+  "gh.docs.pr.generated": "**Erzeugte Referenzseiten** (von der Factory aus dem Code geschrieben, nicht vom Agenten)",
+  "gh.docs.pr.summary": "**Was sich geändert hat**",
+  "gh.docs.pr.notes": "Notizen der Doku-Station",
+  "gh.docs.pr.links": "Jeder relative Link und jedes Bild in den geänderten Seiten zeigt auf eine Datei, die es gibt (von der Factory geprüft). Geändert sind nur Doku-Pfade; alles andere, was die Station angefasst hat, wurde verworfen."
 }

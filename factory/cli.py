@@ -16,7 +16,7 @@ import yaml
 from . import backlog, contracts, deliver as delivery, floormap, gitops, harness, judge as judging, machine, orchestrator, pipeline, plugins, pragent, projectci, report
 from .config import check, deep_merge, load_config, workdir
 from .context import Ctx, new_status
-from . import compare, maintenance, quality, sandbox, security
+from . import compare, docs, maintenance, quality, sandbox, security
 from .hosts import GitHubHost, LocalHost
 from .state import BranchState, LocalState
 
@@ -206,6 +206,13 @@ def cmd_orchestrate(args) -> int:
         except Exception as exc:   # the security station must not fail the sweep
             helpers["security"] = f"Fehler: {exc}"[:300]
             print(f"[factory] security station: {exc}", flush=True)
+    if docs.settings(ctx.cfg)["enabled"]:
+        try:   # one docs run over the merges since the station's marker, when none is open (factory/docs.py)
+            helpers["docs"] = docs.tick(ctx, done["decisions"], run_now=lambda task: run_inline(ctx, task, done["decisions"]))
+            _output(docs=helpers["docs"])
+        except Exception as exc:   # the docs station must not fail the sweep
+            helpers["docs"] = f"Fehler: {exc}"[:300]
+            print(f"[factory] docs station: {exc}", flush=True)
     if (ctx.cfg.get("backlog") or {}).get("enabled"):
         try:
             helpers["backlog"] = backlog.tick(ctx, ctx.host)
@@ -234,6 +241,8 @@ def run_task(ctx, task: str) -> str:
         after-merge:<N>    a pull request was merged: every station that runs after each merge (the security station)
         security:pr:<N>    the security station over merged pull request N (the sweep's catch-up)
         security:full      the security station over the whole repository
+        docs:batch         the docs station over every pull request merged since its marker (the sweep starts it)
+        docs:cleanup       the docs station's one-time cleanup of the whole documentation (by hand, or the board)
     """
     parts = task.strip().split(":")
     if len(parts) == 2 and parts[0] == "after-merge" and parts[1].isdigit():
@@ -242,6 +251,10 @@ def run_task(ctx, task: str) -> str:
         return "security " + security.run_after_merge(ctx, int(parts[2]), f"PR #{parts[2]} nachgeholt")
     if parts == ["security", "full"]:
         return "security " + security.run_full(ctx, "Vollscan")
+    if parts == ["docs", "batch"]:
+        return "docs " + docs.run_batch(ctx, "gemergte Pull Requests")
+    if parts == ["docs", "cleanup"]:
+        return "docs " + docs.run_cleanup(ctx, "Aufräumen von Hand")
     raise SystemExit(f"[factory] unknown maintenance task: {task!r}")
 
 
@@ -394,9 +407,12 @@ def cmd_route(args) -> int:
     helpers += ["pr_reviewer"] if pragent.settings(cfg)["mode"] != "off" else []
     helpers += ["pr_fixer"] if pragent.settings(cfg)["mode"] == "merge" and pragent.settings(cfg)["fix"] != "off" else []
     # A maintenance station runs inside the sweep when the project's factory.yml has no input `maintenance` yet.
-    helpers += ["security_triage", "security", "reviewer"] if security.settings(cfg)["enabled"] else []
-    out["helper_install"] = " ".join(harness.install(cfg, helpers))
-    out["maintenance"] = "1" if security.settings(cfg)["enabled"] else "0"   # maintenance.yml runs only then
+    sec, doc = security.settings(cfg), docs.settings(cfg)
+    helpers += ["security_triage", "security", "reviewer"] if sec["enabled"] else []
+    helpers += ["docs_triage", "docs_writer", "reviewer"] if doc["enabled"] else []
+    out["helper_install"] = " ".join(harness.install(cfg, list(dict.fromkeys(helpers))))
+    out["maintenance"] = "1" if sec["enabled"] or doc["enabled"] else "0"   # maintenance.yml runs only then
+    out["after_merge"] = "1" if sec["enabled"] and sec["after_each_merge"] else "0"   # and after a merge only then
     # agent.sandbox: native needs two programs on Linux that GitHub's runners do not bring (factory/sandbox.py).
     out["sandbox_install"] = " ".join(sandbox.LINUX_PACKAGES) if sandbox.mode(cfg) == "native" else ""
     _output(**out)

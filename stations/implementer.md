@@ -26,6 +26,7 @@ Files the planner expects you to touch (a hint, not a limit):
 {{checks}}
 - Then read your own diff (`git diff`) once more and take out what the task does not need: leftover debugging, dead code, duplicated logic, changes to unrelated files.
 {{self_review}}
+{{docs_rule}}
 
 After you finish, a reviewer reads the diff, and a judge checks the built result against acceptance scenarios that you cannot see. Code that only satisfies your own tests but not the behaviour described in the ticket will come back.
 

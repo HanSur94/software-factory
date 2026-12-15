@@ -278,6 +278,12 @@ def _self_review(ctx: Ctx) -> str:
     return SELF_REVIEW.format(checklist="\n".join("  " + p for p in points if p.strip()))
 
 
+def _docs_rule(ctx: Ctx) -> str:
+    """The implementer's line about documentation pages, when the docs station writes them (factory/docs.py)."""
+    from . import docs
+    return docs.implementer_rule(ctx)
+
+
 def _used(ctx: Ctx, *names: str) -> list[str]:
     return [n for n in names if _on(ctx, n)]
 
@@ -343,6 +349,7 @@ def implement(ctx: Ctx, cwd: Path, task: dict, budget_cap: float | None = None) 
         "task_acceptance": _bullets(task["acceptance"]), "task_files": _bullets(task.get("files") or []),
         "checks": _check_commands(ctx), "notes_path": ctx.run_dir / f"notes-{task['id']}.md",
         "self_review": _self_review(ctx), "design_block": designs.implementer_block(ctx, task),
+        "docs_rule": _docs_rule(ctx),
     }
     if designs.ui_tasks(ctx, {"tasks": [task]}):
         tools.ensure_screenshots(ctx)   # the screenshot helper's Playwright, installed by the factory itself
@@ -384,6 +391,7 @@ def rework(ctx: Ctx, cwd: Path, source: str, findings: str, escalate: bool) -> N
         "findings": findings, "source_hint": hint, "checks": _check_commands(ctx),
         "notes_path": ctx.run_dir / f"notes-rework-{ctx.status['rework_rounds'] + 1}.md",
         "self_review": _self_review(ctx), "design_block": designs.implementer_block(ctx, None),
+        "docs_rule": _docs_rule(ctx),
     }
     try:
         ui = bool(designs.ui_tasks(ctx, load_plan(ctx)))

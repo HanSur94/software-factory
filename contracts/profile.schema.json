@@ -169,6 +169,87 @@
           "pattern": "^[A-Za-z0-9_.-]+$"
         }
       }
+    },
+    "docs": {
+      "description": "The project's documentation for the docs station (maintenance.docs, factory/docs.py). paths: the only files the station may change (folders end with /; default docs/, README.md, CHANGELOG.md). reference: the folder of the generated reference pages (default docs/reference/). notes: the project's own words on its layout and style, given to the station. facts: what the generated reference pages are made of: commands (each run in the repository, its output on a page) and files (each shown on a page).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9_./ -]+$"
+          }
+        },
+        "reference": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9_./ -]+$"
+        },
+        "notes": {
+          "type": "string"
+        },
+        "facts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "commands": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "run"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "run": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "about": {
+                    "type": "string"
+                  },
+                  "page": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_.-]+\\.md$"
+                  }
+                }
+              }
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9_./ -]+$"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "path"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "path": {
+                        "type": "string",
+                        "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9_./ -]+$"
+                      },
+                      "page": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_.-]+\\.md$"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

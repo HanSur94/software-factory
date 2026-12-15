@@ -24,6 +24,7 @@ The change on this branch was sent back by: **{{source}}**. Fix what is describe
 - Before you finish, run the project's checks and do not stop while one fails because of your change:
 {{checks}}
 {{self_review}}
+{{docs_rule}}
 
 ## Output
 

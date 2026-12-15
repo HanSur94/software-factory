@@ -183,6 +183,20 @@ roles:
     skill_when:
       superpowers:test-driven-development: "before you change code: write the test that shows the finding first"
       superpowers:systematic-debugging: "only when a test, build or check fails and the cause is not obvious at a glance"
+  docs_triage:                     # Doku-Station (maintenance.docs): welche Seiten nach den Merges was brauchen, ändert nichts
+    model: claude-sonnet-5-5
+    effort: medium
+    prompt: stations/docs-triage.md
+    tools: read
+    budget_usd: 0.50
+    timeout_minutes: 15
+  docs_writer:                     # Doku-Station: schreibt die Seiten (nur die Doku-Pfade des Profils), öffnet einen PR
+    model: claude-sonnet-5-5
+    effort: medium
+    prompt: stations/docs-writer.md
+    tools: write
+    budget_usd: 1.50
+    timeout_minutes: 30
   escalation:                      # übernimmt die Nacharbeit nach "escalate_after" Runden
     model: claude-fable-5-2
     effort: high
@@ -662,3 +676,20 @@ maintenance:
     check_rounds: 2                # so oft bekommt die Station die Logs roter Checks, dann wird nichts gepusht
     max_runs_per_sweep: 1          # so viele Läufe startet ein Lauf des Orchestrators höchstens
     quiet_model: claude-sonnet-5-5 # fanden die Scanner nichts Neues, sortiert ein günstigeres Modell
+  # Die Doku-Station (factory/docs.py): bringt die Dokumentation nach Merges auf den Stand des Codes, gesammelt:
+  # Der Orchestrator startet einen Lauf, wenn der Basis-Branch hinter der Marke "dokumentiert bis Commit X" weiter
+  # ist, kein Doku-PR offen ist und kein Doku-Lauf unterwegs ist; ein Lauf deckt alle Merges seit der Marke ab.
+  # Schreibt nur die Doku-Pfade des Profils (docs.paths, Standard docs/, README.md, CHANGELOG.md), auf Englisch und
+  # im Aufbau des Profils. Referenzseiten aus Fakten (docs.facts im Profil, zum Beispiel die Ausgabe von --help)
+  # schreibt Python selbst; jeder relative Link und jedes Bild muss auf eine Datei zeigen, die es gibt. Einmaliges
+  # Aufräumen der ganzen Doku: Eingabe maintenance=docs:cleanup der factory.yml oder der Knopf auf dem Board.
+  # Ist sie an, sagt der Implementierer-Prompt, dass Doku-Seiten nicht seine Sache sind, die Hilfe im Code aber schon.
+  docs:
+    enabled: false
+    mode: review                   # review: der PR wartet auf dich (Label do-not-merge); merge: der PR-Agent merged ihn
+    budget_usd: 1.50               # je Lauf nach Merges
+    budget_cleanup_usd: 5.00       # je Aufräumen
+    max_prs_per_run: 30            # so viele gemergte Pull Requests deckt ein Lauf höchstens ab (die neuesten)
+    check_rounds: 2                # so oft bekommt der Schreiber rote Checks oder kaputte Links zurück
+    check_links: true              # relative Links und Bilder prüfen
+    language: English              # Sprache der Dokumentation

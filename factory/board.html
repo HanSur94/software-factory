@@ -2084,7 +2084,7 @@ ACTION.reverted = ["↶", "Merge zurückgenommen", "bad"];   // its merge turned
 ACTION.resumed = ["▶", "Auto-Merge läuft wieder", "ok"];   // the base is green again after a revert (aftermerge._recover)
 ACTION.maint = ["⚙", "Wartung", "acc"];                    // a maintenance station's run (factory/maintenance.py)
 // The maintenance stations by the key they use in a sweep's decisions and helpers.
-const MAINT = { security: "Sicherheits-Station" };
+const MAINT = { security: "Sicherheits-Station", docs: "Doku-Station" };
 const sinceMin = ts => (Date.now() - Date.parse(ts)) / 60000;
 
 // How the orchestrator is doing: on time, late, or never seen.
@@ -2428,6 +2428,23 @@ function orchPanel(p) {
   };
   if (p.paused) { run.disabled = true; run.title = "Das Projekt ist angehalten; „Fortsetzen“ über dem Fließband schaltet es wieder ein"; }
   links.append(run);
+  // The docs station's one-time cleanup of the whole documentation (factory/docs.py), when the station is on.
+  if (last && (last.helpers || {}).docs && (last.helpers || {}).docs !== "off") {
+    const tidy = el("button", "", "Doku aufräumen"); tidy.type = "button";
+    tidy.title = "Startet einmal die Doku-Station über die ganze Dokumentation; ihr Ergebnis kommt als Pull Request";
+    tidy.onclick = async () => {
+      if (!confirm("Die ganze Dokumentation einmal aufräumen lassen? Das kostet höchstens maintenance.docs.budget_cleanup_usd und endet mit einem Pull Request.")) return;
+      tidy.disabled = true; tidy.textContent = "wird gestartet …";
+      try {
+        const answer = await fetch("/api/maintenance", { method: "POST", headers: { "Content-Type": "application/json", "X-Factory-Token": TOKEN }, body: JSON.stringify({ source: p.source, task: "docs:cleanup" }) });
+        if (answer.status === 403) { alert("Die Seite ist veraltet, weil das Board neu gestartet wurde. Sie lädt jetzt neu."); return location.reload(); }
+        const res = await answer.json();
+        tidy.textContent = res.error ? "Fehler" : "gestartet ✓"; if (res.error) alert(res.error);
+      } catch (e) { tidy.textContent = "Fehler"; alert(e.message); }
+    };
+    if (p.paused) tidy.disabled = true;
+    links.append(tidy);
+  }
   if (last && last.run_url) links.append(link(last.run_url, "Letzter Lauf ↗"));
   box.append(links);
 

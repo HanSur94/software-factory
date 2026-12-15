@@ -25,6 +25,7 @@ outputs:
   sandbox_install: { description: apt packages a Linux runner needs for agent.sandbox native, value: "${{ steps.run.outputs.sandbox_install }}" }
   helper_install: { description: npm packages the orchestrator's sweep installs (cartographer and backlog planner), value: "${{ steps.run.outputs.helper_install }}" }
   maintenance: { description: 1 when the project switched a maintenance station on (factory/maintenance.py), value: "${{ steps.run.outputs.maintenance }}" }
+  after_merge: { description: 1 when a maintenance station runs after each merged pull request (the security station), value: "${{ steps.run.outputs.after_merge }}" }
 
 runs:
   using: composite

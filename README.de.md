@@ -434,6 +434,29 @@ overrides:
 - *Auslöser:* Der Job `maintenance` der `factory.yml` startet `maintenance.yml`, wenn ein Pull Request gemergt wird (`after-merge:<N>`); dessen Arbeits-Job läuft nur, wenn eine Wartungs-Station eingeschaltet ist. Ein Merge mit dem Token des Jobs startet keinen Workflow, und ein Lauf kann scheitern: Der Orchestrator führt eine Marke ("geprüft bis Commit X") und startet für jeden Merge danach, der noch keinen Lauf hatte, einen (höchstens `max_runs_per_sweep` je Lauf), und den Vollscan, wenn er fällig ist, über die Eingabe `maintenance` der `factory.yml` (`security:pr:<N>`, `security:full`; auch von Hand). Eine `factory.yml` ohne diese Eingabe bekommt den Lauf im eigenen Job des Orchestrators.
 - *Eine ältere factory.yml eines Projekts:* Ergänze die Eingabe `maintenance` unter `workflow_dispatch`, `&& !inputs.maintenance` im `if:` des Jobs `ticket`, `|| inputs.maintenance` in der `concurrency`-Gruppe und den Job `maintenance` aus `templates/product/.github/workflows/factory.yml`.
 
+**Doku-Station** (`maintenance.docs`, standardmäßig aus, `factory/docs.py`): bringt die Dokumentation nach Merges auf den Stand des Codes, gesammelt. Ist der Basis-Branch hinter ihrer Marke ("dokumentiert bis Commit X") weiter, ist kein Doku-Pull-Request offen und kein Doku-Lauf unterwegs, startet der Orchestrator einen Lauf über alle seither gemergten Pull Requests; Merges, die kommen, während ein Doku-Pull-Request offen ist, warten auf den nächsten, so streitet die Station nie mit sich selbst um dieselben Seiten.
+
+```yaml
+overrides:
+  maintenance:
+    docs:
+      enabled: true
+      mode: review               # review: der Pull Request wartet auf dich; merge: der PR-Agent merged ihn
+docs:                            # der Aufbau der Doku des Projekts (Profil, oberste Ebene)
+  paths: [docs/, README.md, CHANGELOG.md]   # nur diese Dateien darf die Station ändern
+  reference: docs/reference/                # erzeugte Referenzseiten
+  notes: "Anleitungen nach docs/guide/, eine Seite je Befehl."
+  facts:
+    commands:
+      - { name: "mytool --help", run: "python -m mytool --help", page: cli.md }
+    files: [config.example.yaml]
+```
+
+- *Vorgehen:* Eine Triage ohne Schreibrechte (`stations/docs-triage.md`, Rolle `docs_triage`) liest die gemergten Pull Requests und die Dokumentation und listet, welche Seite was braucht; braucht keine etwas, endet der Lauf und die Marke rückt weiter. Der Schreiber (`stations/docs-writer.md`, Rolle `docs_writer`) ändert diese Seiten auf Englisch (`language`) im Aufbau des Profils. Was er außerhalb von `docs.paths` ändert, wird verworfen, ebenso Änderungen an `.github/` und `.factory/`. Die Checks des Projekts und die Link-Prüfung der Factory (jeder relative Link und jedes Bild einer geänderten Seite muss auf eine Datei zeigen, die es gibt; Web-Links werden nicht abgerufen) müssen grün sein, der Reviewer liest mit, und der Pull Request nennt die Pull Requests, die er abdeckt.
+- *Erzeugte Referenzseiten:* Python führt die `docs.facts.commands` des Profils im Repository aus (mit derselben bereinigten Umgebung wie die Checks) und schreibt ihre Ausgabe, und die `docs.facts.files`, als Seiten unter `docs.reference`. Die Agenten schreiben sie nie: Sie werden nach dem Schreiber neu geschrieben, also sagt eine Seite immer, was der Code sagt. Haben sich nur diese Seiten geändert, entsteht der Pull Request ohne Agent.
+- *Aufräumen:* Einmal, von Hand, geht die Station die ganze Dokumentation durch (`docs:cleanup`, Budget `budget_cleanup_usd`): der Knopf "Doku aufräumen" in der Schublade des Orchestrators auf dem Board, oder die Eingabe `maintenance` der `factory.yml`.
+- *Der Implementierer:* Solange die Station an ist, sagt der Prompt des Implementierers, dass Doku-Seiten Sache der Station sind und er die Hilfe im Code (Hilfe von Befehlen, Docstrings, Fehlermeldungen) richtig hält.
+
 ## Ein Projekt anbinden
 
 Am einfachsten über die Web-Oberfläche: im Board oben rechts „+ Projekt verbinden" (oder `http://127.0.0.1:8787/settings#verbinden`).

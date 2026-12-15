@@ -438,6 +438,29 @@ overrides:
 - *Triggers:* the job `maintenance` of `factory.yml` runs `maintenance.yml` when a pull request is merged (`after-merge:<N>`); its run job starts only when a maintenance station is on. A merge made with the job's token starts no workflow, and a run can fail: the orchestrator keeps a marker ("scanned up to commit X") and starts a run for every merge after it that has none yet (at most `max_runs_per_sweep` per sweep), and the full scan when it is due, through the input `maintenance` of `factory.yml` (`security:pr:<N>`, `security:full`; also by hand). A `factory.yml` without that input gets the run inside the orchestrator's own job.
 - *A project's factory.yml from before this:* add the input `maintenance` under `workflow_dispatch`, `&& !inputs.maintenance` to the `if:` of the job `ticket`, `|| inputs.maintenance` to the `concurrency` group, and the job `maintenance` from `templates/product/.github/workflows/factory.yml`.
 
+**Docs station** (`maintenance.docs`, off by default, `factory/docs.py`): brings the documentation up to date with the code after merges, in batches. When the base branch is past its marker ("documented up to commit X"), no docs pull request is open and no docs run is on its way, the orchestrator starts one run over every pull request merged since; merges that come in while a docs pull request is open wait for the next one, so the station never competes with itself over the same pages.
+
+```yaml
+overrides:
+  maintenance:
+    docs:
+      enabled: true
+      mode: review               # review: the pull request waits for you; merge: the PR agent merges it
+docs:                            # the project's layout (profile, top level)
+  paths: [docs/, README.md, CHANGELOG.md]   # the only files the station may change
+  reference: docs/reference/                # generated reference pages
+  notes: "Guides go to docs/guide/, one page per command."
+  facts:
+    commands:
+      - { name: "mytool --help", run: "python -m mytool --help", page: cli.md }
+    files: [config.example.yaml]
+```
+
+- *Method:* a read-only triage (`stations/docs-triage.md`, role `docs_triage`) reads the merged pull requests and the documentation and lists which page needs what; when no page needs anything the run ends and the marker moves on. The writer (`stations/docs-writer.md`, role `docs_writer`) changes those pages in English (`language`), in the profile's layout. Everything it changes outside `docs.paths` is thrown away, as are changes to `.github/` and `.factory/`. The project's checks and the factory's link check (every relative link and image in a changed page must point to a file that exists; web links are not fetched) must pass, the reviewer reads it, and the pull request lists the pull requests it covers.
+- *Generated reference pages:* Python runs the profile's `docs.facts.commands` in the repository (with the same scrubbed environment as the checks) and writes their output, and the `docs.facts.files`, as pages under `docs.reference`. The agents never write them: they are written again after the writer, so a page always says what the code says. When only these pages changed, the pull request is made without an agent.
+- *Cleanup:* once, by hand, the station goes through the whole documentation (`docs:cleanup`, budget `budget_cleanup_usd`): the button "Doku aufräumen" in the orchestrator's drawer on the board, or the input `maintenance` of `factory.yml`.
+- *The implementer:* while the station is on, the implementer's prompt says that documentation pages are the station's, and that it keeps the help in the code (command help, docstrings, error messages) accurate.
+
 ## Connecting a project
 
 The easiest way is the web interface: "+ Projekt verbinden" at the top right of the board (or `http://127.0.0.1:8787/settings#verbinden`).

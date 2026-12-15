@@ -221,10 +221,16 @@ def failed_checks(ctx: Ctx, wt: Path) -> list:
     return failed
 
 
-def _checks_feedback(failed: list) -> str:
-    return ("### The project's checks fail on your change\n\nRead each log, find the first real error and fix its cause. "
-            "Do not weaken, skip or delete a test or a check to get to green.\n\n"
-            + "\n".join(f"- {r.name} (exit code {r.code}): log at {r.log}" for r in failed))
+def _checks_feedback(failed: list, problems: list | None = None) -> str:
+    text = ""
+    if failed:
+        text = ("### The project's checks fail on your change\n\nRead each log, find the first real error and fix its "
+                "cause. Do not weaken, skip or delete a test or a check to get to green.\n\n"
+                + "\n".join(f"- {r.name} (exit code {r.code}): log at {r.log}" for r in failed))
+    if problems:
+        text += ("\n\n" if text else "") + "### The factory's own check finds problems in your change\n\n" + \
+            "\n".join(f"- {p}" for p in problems[:50])
+    return text
 
 
 def _review_feedback(review: dict) -> str:
@@ -258,12 +264,14 @@ def merge_note(ctx: Ctx, merge: str) -> str:
 
 def change(run: Run, slug: str, work: Callable, describe: Callable, *, merge: str = "review", allowed=None,
            avoid=(), check_rounds: int = 2, review: bool = True, sensitive: bool = False, purpose: str = "",
-           labels=()) -> dict:
+           labels=(), extra: Callable | None = None) -> dict:
     """One change of a run, from branch to pull request. Returns its entry in the run's record.
 
     work(ctx, wt, feedback) runs the station in the worktree: feedback is None the first time, then the checks' logs
     or the reviewer's points. It returns what the station reported (anything describe() can read).
     describe(result) gives the pull request's title and body.
+    extra(wt) is a check of the station's own besides the project's (the docs station's link check): the problems it
+    returns go back to the station like red checks do.
     outcome: opened, nothing (the station changed nothing it may), conflict (it changed a file in `avoid`),
     failed (checks red after every round, or a station broke), budget (the run's money is used up)."""
     ctx = run.ctx
@@ -303,14 +311,16 @@ def change(run: Run, slug: str, work: Callable, describe: Callable, *, merge: st
         rounds = 0
         while True:
             failed = failed_checks(ctx, wt)
-            if not failed:
+            problems = extra(wt) if extra else []
+            if not failed and not problems:
                 break
             if rounds >= check_rounds:
-                entry.update(outcome="failed", detail="checks still red: " + ", ".join(r.name for r in failed))
+                entry.update(outcome="failed", detail="checks still red: " + ", ".join(
+                    [r.name for r in failed] + ([f"{len(problems)} problem(s): {problems[0]}"] if problems else []))[:300])
                 return entry
             rounds += 1
             ctx.status["rework_rounds"], ctx.status["round"] = rounds, rounds + 1
-            result = work(ctx, wt, _checks_feedback(failed)) or result
+            result = work(ctx, wt, _checks_feedback(failed, problems)) or result
             _commit(ctx, wt, base, f"{run.name}: {slug}, checks round {rounds}", allowed)
 
         verdict = None
@@ -321,9 +331,10 @@ def change(run: Run, slug: str, work: Callable, describe: Callable, *, merge: st
                 result = work(ctx, wt, _review_feedback(verdict)) or result
                 _commit(ctx, wt, base, f"{run.name}: {slug}, review points", allowed)
                 failed = failed_checks(ctx, wt)
-                if failed:
-                    entry.update(outcome="failed", detail="checks red after the review's points: "
-                                 + ", ".join(r.name for r in failed))
+                problems = extra(wt) if extra else []
+                if failed or problems:
+                    entry.update(outcome="failed", detail=("checks red after the review's points: "
+                                 + ", ".join([r.name for r in failed] + problems[:3]))[:300])
                     return entry
         files = gitops.changed_files(wt, base)
         entry["files"] = files
@@ -405,7 +416,7 @@ def _review_line(ctx: Ctx, verdict: dict | None) -> str:
 
 # ---- the board ------------------------------------------------------------------------------------------------------
 
-LABEL = {"security": "Sicherheit"}   # the board is German for now (CONTRIBUTING: the board is not translated yet)
+LABEL = {"security": "Sicherheit", "docs": "Doku"}   # the board is German for now (CONTRIBUTING: the board is not translated yet)
 
 
 def decisions(record: dict) -> list[dict]:

@@ -209,9 +209,9 @@ def test_prompts_render_with_the_values_the_stations_pass():
         "planner.md": {"ticket_path", "out", "feedback_block", "ticket", "questions_rule", "criteria_rule"},
         "plan-check.md": {"ticket_path", "plan_path", "size", "out", "criteria_lens"},
         "implementer.md": {"ticket_path", "plan_path", "task_id", "task_title", "task_goal", "task_acceptance",
-                           "task_files", "checks", "notes_path", "self_review", "design_block"},
+                           "task_files", "checks", "notes_path", "self_review", "design_block", "docs_rule"},
         "rework.md": {"ticket_path", "plan_path", "source", "findings", "source_hint", "checks", "notes_path", "self_review",
-                      "design_block"},
+                      "design_block", "docs_rule"},
         "triage.md": {"failed", "out"},
         "reviewer.md": {"ticket_path", "plan_path", "base", "out", "sensitive_block", "earlier_review", "evidence_note",
                         "review_checklist", "design_note"},
@@ -220,6 +220,11 @@ def test_prompts_render_with_the_values_the_stations_pass():
         "design-check.md": {"ticket_path", "spec", "base", "designed", "built", "out"},
         "judge.md": {"manifest_path", "out", "judge_notes", "checks_passed"},
         "scenario-writer.md": {"issue_path", "out", "count"},
+        # the maintenance stations (factory/security.py, factory/docs.py)
+        "security-triage.md": {"scope", "scan_path", "known", "busy", "out", "max_prs"},
+        "security.md": {"scope", "scan_path", "findings", "checks", "feedback", "out", "dependencies"},
+        "docs-triage.md": {"scope", "layout", "out", "language"},
+        "docs-writer.md": {"scope", "layout", "plan", "feedback", "out", "language", "cleanup"},
     }
     for name, values in known.items():
         used = set(_PLACEHOLDER.findall((ROOT / "stations" / name).read_text()))

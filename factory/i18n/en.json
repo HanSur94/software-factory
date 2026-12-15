@@ -452,5 +452,12 @@
   "gh.security.issue.title": "Security: {title}",
   "gh.security.issue.body": "The factory's security station found this and could not fix it safely: it needs a decision, or a fix would change behaviour too much.\n\n- **Severity:** {severity}\n- **Kind:** {kind}\n- **Where:** {files}\n\n{reason}",
   "gh.security.withheld.title": "Security: a {severity} finding needs you (details withheld)",
-  "gh.security.withheld.body": "The factory's security station found a problem it could not fix safely. This repository is public, so the details belong in a private security advisory, but GitHub refused to create one ({error}). Give `FACTORY_PUSH_TOKEN` the permission \"Repository security advisories: write\", or ask for the details on a private channel. The finding is not published here on purpose."
+  "gh.security.withheld.body": "The factory's security station found a problem it could not fix safely. This repository is public, so the details belong in a private security advisory, but GitHub refused to create one ({error}). Give `FACTORY_PUSH_TOKEN` the permission \"Repository security advisories: write\", or ask for the details on a private channel. The finding is not published here on purpose.",
+  "gh.docs.pr.intro": "The factory's docs station brings the documentation up to date with the {n} pull request(s) merged since it last did:",
+  "gh.docs.pr.cleanup": "The factory's docs station went through the whole documentation, as the owner asked: compared every page with the code, removed what is out of date and put the pages into the project's layout.",
+  "gh.docs.pr.pages": "**Pages and why**",
+  "gh.docs.pr.generated": "**Generated reference pages** (written by the factory from the code, not by the agent)",
+  "gh.docs.pr.summary": "**What changed**",
+  "gh.docs.pr.notes": "Notes of the docs station",
+  "gh.docs.pr.links": "Every relative link and image in the changed pages points to a file that exists (checked by the factory). Only documentation paths are changed; anything else the station touched was thrown away."
 }
