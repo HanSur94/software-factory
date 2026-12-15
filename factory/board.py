@@ -513,7 +513,7 @@ def evidence_of(text: str | None) -> dict | None:
     record = _json(text)
     if not isinstance(record, dict):
         return None
-    items = [{k: i.get(k) for k in ("file", "title", "source", "side", "pair", "path", "hash")}
+    items = [{k: i.get(k) for k in ("file", "title", "source", "side", "pair", "path", "hash", "earlier")}
              for i in record.get("items") or []
              if isinstance(i, dict) and re.fullmatch(r"[\w.-]+", str(i.get("file") or ""))
              and Path(str(i["file"])).suffix.lower() in IMAGE_TYPES]

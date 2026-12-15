@@ -114,6 +114,13 @@
       "type": "integer",
       "minimum": 0
     },
+    "checks_green": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The commit the last run of all checks passed on (null after a failed run). Bringing in a base that touched none of the ticket's files from exactly this commit skips the run again (delivery.skip_unrelated_base_checks)."
+    },
     "plan_rounds": {
       "type": "integer",
       "minimum": 0

@@ -127,6 +127,30 @@
             "pattern": "^[A-Za-z0-9_-]+$"
           }
         },
+        "by_size": {
+          "type": "array",
+          "description": "The model by the size of the change (changed lines, status changed_lines); the first entry the change fits into wins, a larger change keeps the role's model. Read by the reviewer. Off when missing.",
+          "items": {
+            "type": "object",
+            "required": [
+              "max_lines",
+              "model"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "max_lines": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "model": {
+                "$ref": "#/$defs/model"
+              },
+              "effort": {
+                "$ref": "#/$defs/effort"
+              }
+            }
+          }
+        },
         "references": {
           "type": "array",
           "description": "Reference packs (plugins with kind: reference) this role may read: their folder is added to the run, nothing is loaded as a plugin.",
@@ -394,7 +418,8 @@
                 "integer",
                 "null"
               ],
-              "minimum": 1
+              "minimum": 1,
+              "description": "Above this many changed lines the ticket gets a note and an over_limit guard event; it blocks nothing. null (default): no note. The changed lines are always counted (status changed_lines) for the merge rules and roles.reviewer.by_size."
             }
           }
         },
@@ -681,6 +706,10 @@
         "rejudge_after_base": {
           "type": "boolean",
           "description": "Send the ticket to the judge once more when the base brought in before the merge changed files the ticket touched."
+        },
+        "skip_unrelated_base_checks": {
+          "type": "boolean",
+          "description": "Do not run the checks again after bringing in the base before the merge when git merged cleanly, the base changed none of the ticket's files and the last check run was green on exactly the commit the merge started from. Only for a project with its own CI on pull requests, which still runs. Default true."
         },
         "after_merge": {
           "type": "object",

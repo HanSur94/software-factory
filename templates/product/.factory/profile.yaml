@@ -13,6 +13,10 @@ checks:
   - name: tests
     run: "python3 -m unittest discover -s tests -q"
     timeout_minutes: 5
+    # Vor dem Merge arbeitet die Factory den neuesten Basis-Branch ein und lässt die Checks noch einmal laufen
+    # (nicht, wenn die Basis keine Datei des Tickets geändert hat und die Checks zuletzt grün waren). Für diesen
+    # Lauf kann ein Check einen schnelleren Befehl nennen, etwa die Suite parallel oder nur betroffene Tests:
+    # after_base: "python3 -m pytest -q -n auto"
 
 # Programme, die Implementierer und Richter bei einem lokalen Lauf ohne Sandbox
 # starten dürfen. Auf GitHub-Runnern gilt diese Liste nicht.
@@ -25,6 +29,13 @@ judge:
   scenarios_repo: OWNER/mein-projekt-scenarios
   pattern: "scenarios/**/*.md"
   notes: "So startet man das Programm: ..."
+
+# Bilder einer Änderung an der Oberfläche (factory/evidence.py). Ohne diesen Abschnitt muss der Fotograf jedes Mal
+# selbst herausfinden, wie das Projekt startet, und schafft es oft nicht; Pull Requests bleiben dann ohne Bild.
+# evidence:
+#   view: "npm --prefix web run build && python3 web/serve.py 8811, dann http://localhost:8811"   # Start und Adresse
+#   capture: "scripts/screenshots.sh"   # schreibt feste Ansichten nach $FACTORY_EVIDENCE_OUT, vorher und nachher
+#   ui_paths: ["web/src/**/*.css", "web/src/views/**"]   # Dateien, die Nutzer sehen; sonst Dateiart und Ordner
 
 # Entwürfe vor dem Bau (pipeline.modes.design): wohin der Designer schreibt und woher das Aussehen kommt.
 # design:

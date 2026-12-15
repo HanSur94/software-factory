@@ -76,6 +76,10 @@ roles:
     tools: read
     budget_usd: 2.50
     timeout_minutes: 30
+    # Modell nach Größe der Änderung (geänderte Zeilen): der erste Eintrag, in den die Änderung passt, gilt; eine
+    # größere behält das Modell oben. Ohne by_size (Standard) prüft immer das Modell oben. Das gewählte Modell steht
+    # im Ereignis des Reviewers, die Zeilen im Ereignis seines Urteils.
+    # by_size: [{ max_lines: 300, model: claude-sonnet-5-5 }]
     skills: [code-review, "ui-ux-pro-max:ui-ux-pro-max"]
     sensitive_skills: [security-review]
     skill_when:
@@ -235,7 +239,10 @@ verify:
   # Ein Check, der an seinem Zeitlimit endet, läuft so oft noch einmal, bevor er als fehlgeschlagen zählt: Auf einem
   # Rechner, den sich mehrere Tickets teilen, ist das meist die Last und kein Test. 0 schaltet es ab.
   retry_timed_out_checks: 1
-  limits: { max_changed_lines: 400 }
+  # Größenhinweis: Über so vielen geänderten Zeilen schreibt die Factory einen Hinweis ins Ticket (Ereignis
+  # over_limit). Er hält nichts an; ob groß gemergt wird, entscheiden delivery.auto_merge_rules.max_changed_lines
+  # und pr_agent.merge.max_changed_lines. null: kein Hinweis. Gezählt werden die Zeilen immer (changed_lines).
+  limits: { max_changed_lines: null }
 
 # ---- Bild-Belege (factory/evidence.py) ----------------------------------------
 # Nach grünen Checks sammelt die Factory Bilder der Änderung: die der Agents (der Implementierer legt
@@ -356,6 +363,11 @@ delivery:
   # Hat die eingearbeitete Basis Dateien geändert, die auch das Ticket geändert hat, urteilt der Richter vor
   # dem Merge noch einmal über den neuen Stand.
   rejudge_after_base: true
+  # Vor dem Merge laufen die Checks nach dem Einarbeiten der Basis noch einmal. Hat die Basis keine Datei des Tickets
+  # geändert, git ohne Konflikt gemergt und waren die Checks zuletzt genau auf diesem Stand grün, entfällt dieser Lauf,
+  # sofern das Projekt eine CI auf Pull Requests hat: sie läuft weiterhin. false: die Checks laufen jedes Mal. Einen schnelleren
+  # Befehl nur für diesen Lauf nennt ein Check im Projektprofil (checks[].after_base).
+  skip_unrelated_base_checks: true
   # Nach einem automatischen Merge schaut der Orchestrator auf die CI des Basis-Branches. Ist sie rot und war
   # es davor nicht, nimmt die Factory den Merge mit einem Revert-Pull-Request zurück, öffnet das Issue wieder
   # (Label reverted) und merged nichts mehr von selbst, bis du das Label entfernst (factory/aftermerge.py).
