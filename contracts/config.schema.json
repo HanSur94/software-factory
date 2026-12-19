@@ -244,6 +244,9 @@
         "photographer": {
           "$ref": "#/$defs/role"
         },
+        "tester": {
+          "$ref": "#/$defs/role"
+        },
         "designer": {
           "$ref": "#/$defs/role"
         },
@@ -294,6 +297,10 @@
             "design_check": {
               "$ref": "#/$defs/mode",
               "description": "The design check after green checks: the built interface against the design. gate: blocking differences go back to the implementer. Missing: off."
+            },
+            "tester": {
+              "$ref": "#/$defs/mode",
+              "description": "The tester after the review: the factory starts the app (profile: tester) and an agent uses it in a real browser (mcp.playwright), criterion by criterion, with screenshots. Only for changes to the interface. gate: failed criteria go back to the implementer. Missing: off."
             }
           }
         },
@@ -1132,6 +1139,40 @@
         }
       }
     },
+    "tester": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The tester (factory/tester.py): what holds for every project. How a project's app starts is in its profile (tester).",
+      "properties": {
+        "ready_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "How long the app may take until its address answers."
+        },
+        "max_pictures": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Screenshots of the test kept for the pull request."
+        },
+        "install": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The command that installs the browser of the MCP server, once per runner, outside the agent. Empty: none."
+        },
+        "install_timeout": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "browsers": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The folder the browser goes into (PLAYWRIGHT_BROWSERS_PATH of install and server)."
+        }
+      }
+    },
     "machine": {
       "description": "This machine: the board's machine page (factory/machine.py).",
       "type": "object",
@@ -1342,6 +1383,11 @@
           "enabled": {
             "type": "boolean"
           },
+          "switched_by": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A station of pipeline.modes: the server is on as soon as that station's mode is not off, without `enabled` (the tester's browser)."
+          },
           "command": {
             "type": "string",
             "minLength": 1,
@@ -1373,6 +1419,13 @@
               "type": "string"
             },
             "description": "Tools that change nothing, when the server does not mark them itself (readOnlyHint)."
+          },
+          "deny_tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tools no role gets, whatever it may do: tools that run code outside the agent's sandbox or read local files."
           },
           "note": {
             "type": "string",

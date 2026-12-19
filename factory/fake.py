@@ -82,6 +82,15 @@ def run(role: str, values: dict, cwd: Path, out: Path | None) -> None:
                        "tasks:\n  - id: T1\n    section: \"T1 – Leave a dry run marker\"\n---\n\nDry run.\n")
     elif role == "design_check":
         out.write_text(json.dumps({"schema": "design-check/1", "verdict": "pass", "blocking": [], "minor": []}))
+    elif role == "tester":
+        # One screenshot, as the browser would save it, named in the report.
+        Path(values["shots"]).mkdir(parents=True, exist_ok=True)
+        (Path(values["shots"]) / "page-dry-run.png").write_bytes(PNG)
+        out.write_text(json.dumps({"schema": "test-report/1", "verdict": "pass", "summary": "Dry run: no browser.",
+                                   "criteria": [{"criterion": "The pipeline runs from intake to delivery.", "result": "pass",
+                                                 "steps": "Opened the page.", "observed": "It is there.",
+                                                 "pictures": [{"file": "page-dry-run.png", "caption": "Dry run page"}]}],
+                                   "console_errors": [], "findings": []}))
     elif role in ("reviewer", "pr_reviewer"):
         out.write_text("---\nschema: review/1\nverdict: approve\nblocking: []\nminor: []\n---\n\nDry run.\n")
     elif role == "scenario_writer":

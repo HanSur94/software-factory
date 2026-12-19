@@ -10,7 +10,7 @@ import unicodedata
 from pathlib import Path
 
 from . import checks, contracts, design, events, evidence, floormap, gitops, orchestrator, split, stations, warm, workers
-from . import distributed, i18n
+from . import distributed, i18n, tester
 from .context import Ctx
 from .deliver import JUDGE_STOPS
 from .stations import BudgetExceeded, StationError
@@ -753,6 +753,8 @@ def _checks_and_review(ctx: Ctx, wt: Path) -> None:
             continue   # sent back for the look: checks again first
         mode = ctx.mode("review")
         if mode == "off":
+            if not _browser_test(ctx, wt):
+                continue
             return
         try:   # the reviewer's model may depend on it (roles.reviewer.by_size)
             checks.count_lines(ctx, wt)
@@ -773,4 +775,21 @@ def _checks_and_review(ctx: Ctx, wt: Path) -> None:
                 ctx.note(str(open_review))
                 return
             continue
+        if not _browser_test(ctx, wt):
+            continue   # sent back: checks and review again first
         return
+
+
+def _browser_test(ctx: Ctx, wt: Path) -> bool:
+    """The tester after the review (factory/tester.py): the running app in a real browser, against the acceptance
+    criteria. False when it sent the change back for rework (gate mode)."""
+    found = tester.run(ctx, wt, lambda url, files: stations.browser_test(ctx, wt, url, files))
+    if not found:
+        return True
+    if ctx.status["rework_rounds"] >= ctx.cfg["pipeline"]["max_rework_rounds"]:
+        # The checks and the review are content; more rounds about what the browser shows would stop the ticket.
+        # The owner sees the result with its screenshots in the pull request.
+        ctx.note(ctx.t("gh.tester.open", points=len(tester.failures(ctx.status["tester"])) or 1))
+        return True
+    _rework(ctx, wt, "tester", found)
+    return False

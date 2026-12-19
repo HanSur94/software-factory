@@ -127,6 +127,14 @@ roles:
     tools: run                       # startet die App und den Screenshot-Helfer, ändert nichts im Repo
     budget_usd: 1.00
     timeout_minutes: 15
+  tester:                          # bedient die laufende App in einem echten Browser und prüft die Kriterien (pipeline.modes.tester, factory/tester.py)
+    model: claude-sonnet-5-5
+    effort: medium
+    prompt: stations/tester.md
+    tools: run                       # ändert nichts im Repo; die App startet und stoppt die Factory, nicht der Agent
+    mcp: [playwright]                # der Browser (Abschnitt mcp unten); ohne ihn wird der Test ausgelassen
+    budget_usd: 2.00
+    timeout_minutes: 25
   designer:                        # entwirft die Oberflächen-Tasks eines Tickets vor dem Bau (pipeline.modes.design, factory/design.py)
     model: claude-opus-5-5
     effort: high
@@ -206,11 +214,14 @@ pipeline:
   # advisory = läuft und berichtet, blockiert aber nicht
   # gate     = blockiert und schickt zurück
   # off      = Station wird übersprungen
-  modes: { plan_check: advisory, review: advisory, judge: advisory, design: "off", design_check: "off" }
+  modes: { plan_check: advisory, review: advisory, judge: advisory, design: "off", design_check: "off", tester: "off" }
   # design:       der Designer entwirft Oberflächen-Tasks vor dem Bau. advisory: Design kommt ins Issue, das Ticket läuft
   #               weiter. gate: das Ticket wartet auf /approve (bei questions: assume nicht). Anderes geht als Wunsch an ihn.
   # design_check: nach grünen Checks vergleicht ein Agent Bilder des Baus mit dem Design. gate: Abweichungen gehen
   #               als Nacharbeit zurück, wie beim Review.
+  # tester:       nach dem Review startet die Factory die App (tester im Profil) und ein Agent bedient sie in einem
+  #               echten Browser (mcp.playwright), Kriterium für Kriterium, mit Bildern. Nur bei Änderungen an der
+  #               Oberfläche. advisory: Ergebnis im Pull Request. gate: nicht erfüllte Kriterien gehen in die Nacharbeit.
   max_design_rounds: 2             # Design-Runden im gate-Modus; nach der letzten läuft das Ticket ohne zu warten weiter
   promote_after: { agreement: 0.9, tickets: 20 }   # Beispielwerte, noch offen
   human_plan_approval_above: { tasks: 5 }
@@ -521,12 +532,36 @@ mcp:
                                      # Den Inhalt eines Designs liest nur execute, und das ändert auch: lesen allein reicht nicht.
     open: ["open", "-g", "-a", "Pen"]   # öffnet die Design-Datei des Tickets in der App, bevor der Designer startet
     note: "pen.dev, the design app. Its own skill (read_skill) explains the .pen format and the execute tool: read SKILL.md, execute.md and pen-schema.md before your first execute. The document of this ticket is already open in the app; get_app_state lists it."
+  playwright:                      # ein Chromium ohne Fenster für den Tester (microsoft/playwright-mcp, Apache-2.0); braucht Node 20+
+    enabled: false
+    switched_by: tester              # an, sobald pipeline.modes.tester nicht off ist; die ${...} setzt die Factory je Lauf
+    command: npx
+    args: ["--yes", "@playwright/mcp@0.0.88", "--headless", "--isolated", "--browser", "chromium",
+           "--output-dir", "${FACTORY_TESTER_OUT}", "--allowed-origins", "${FACTORY_TESTER_ORIGIN}",
+           "--viewport-size", "1400x900", "--console-level", "warning", "--block-service-workers", "--no-webmcp",
+           "--file-paths", "absolute"]
+    env: { PLAYWRIGHT_BROWSERS_PATH: "${FACTORY_TESTER_BROWSERS}" }
+    tools: write                     # klicken und tippen ändern die Seite: der Tester darf die Werkzeuge des Browsers,
+    deny_tools: [browser_run_code_unsafe, browser_file_upload]   # nur diese nicht: Code im Node-Prozess, lokale Dateien
+    probe_seconds: 120               # der erste Start lädt das Paket
+    note: "A headless Chromium. It may open only the app's own address; its profile is new and lives in memory."
   open_design:                     # Open Design (nexu-io/open-design); braucht den laufenden OD-Daemon
     enabled: false
     command: od                      # auf macOS ist `od` oft /usr/bin/od: dann den vollen Pfad aus der App eintragen
     args: ["mcp"]
     tools: read
     note: "Open Design holds design systems and design files of this project. When the ticket names one, read it through these tools and build to it."
+
+# ---- Der Tester (factory/tester.py, pipeline.modes.tester) ----------------------
+# Wie die App startet, steht im Profil des Projekts (tester: start, url, notes). Hier steht, was für alle gilt.
+tester:
+  ready_seconds: 180               # so lange darf die App brauchen, bis ihre Adresse antwortet
+  max_pictures: 12                 # Bilder des Tests für den Pull Request
+  # Installiert den Browser des MCP-Servers einmal je Runner, außerhalb des Agents, in einen eigenen Ordner
+  # (nicht den des Screenshot-Helfers: eine Installation dort räumt Browser anderer Playwright-Versionen ab).
+  install: ["npx", "--yes", "@playwright/mcp@0.0.88", "install-browser", "chromium"]
+  install_timeout: 900
+  browsers: "~/.cache/software-factory/playwright-mcp"
 
 # ---- Skill-Packs, auf einen Commit festgenagelt --------------------------------
 plugins:

@@ -11,7 +11,10 @@ switched on per project, and given to the roles that list it (`roles.<role>.mcp`
   (`mcp_used`).
 - A run gets a configuration file with only its role's servers, and may call only the tools the role is allowed:
   all of them for `tools: write` on a role that may write, otherwise only those that are known to change nothing
-  (the server marks them with readOnlyHint, or the configuration names them under `read_tools`).
+  (the server marks them with readOnlyHint, or the configuration names them under `read_tools`). Tools under
+  `deny_tools` no role gets at all.
+- `${NAME}` in a server's args or env stands for the variable NAME of the run's environment (expand), so a station
+  can hand its server a folder of this run: the tester gives the browser server the folder for its screenshots.
 """
 from __future__ import annotations
 
@@ -32,6 +35,7 @@ PROTOCOL = "2025-06-18"
 PROBE_SECONDS = 15.0
 PROBE_KEEP = 600.0      # a probe's answer is used this long; a ticket asks many times in a row
 NAME = re.compile(r"[A-Za-z0-9_-]+")
+VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 PAGES = 20              # tools/list pages read at most
 
 _probed: dict[tuple, tuple[float, list | None, str]] = {}
@@ -68,6 +72,16 @@ class Loaded:
         return {"offered": list(self.offered), "missing": dict(self.missing), "used": self.used(tools)}
 
 
+def switched_on(cfg: dict, spec: dict) -> bool:
+    """`enabled`, or `switched_by: <station>` with that station's pipeline mode not off: the tester's browser comes
+    with the tester, so a project switches on one thing, not two."""
+    if spec.get("enabled"):
+        return True
+    station = spec.get("switched_by")
+    modes = (cfg.get("pipeline") or {}).get("modes") or {}
+    return bool(station) and str(modes.get(station) or "off") != "off"
+
+
 def servers(cfg: dict, role: str) -> dict[str, dict | None]:
     """The servers a role names that are switched on, in the role's order. None: named but not configured."""
     known = cfg.get("mcp") or {}
@@ -76,7 +90,7 @@ def servers(cfg: dict, role: str) -> dict[str, dict | None]:
         spec = known.get(name)
         if spec is None:
             out[name] = None
-        elif spec.get("enabled"):
+        elif switched_on(cfg, spec):
             out[name] = spec
     return out
 
@@ -84,6 +98,20 @@ def servers(cfg: dict, role: str) -> dict[str, dict | None]:
 def access(spec: dict, role_tools: str) -> str:
     """`write` only when the server allows it and the role may change things; else `read`."""
     return "write" if spec.get("tools", "read") == "write" and role_tools in ("write", "run") else "read"
+
+
+def expand(spec: dict, env: dict | None = None) -> dict:
+    """The spec with `${NAME}` in its args and env replaced by the run's variables; an unknown one becomes ""."""
+    values = env if env is not None else os.environ
+
+    def sub(text) -> str:
+        return VARIABLE.sub(lambda m: str(values.get(m.group(1), "")), str(text))
+    out = dict(spec)
+    if spec.get("args"):
+        out["args"] = [sub(a) for a in spec["args"]]
+    if spec.get("env"):
+        out["env"] = {k: sub(v) for k, v in spec["env"].items()}
+    return out
 
 
 def resolve(command: str) -> str:
@@ -172,7 +200,8 @@ def probe(spec: dict, env: dict | None = None, timeout: float | None = None) -> 
 
 
 def tools_of(spec: dict, env: dict | None = None) -> list[dict]:
-    """probe(), remembered for a while: the stations of one ticket ask one after the other."""
+    """probe(), remembered for a while: the stations of one ticket ask one after the other. Remembered by the spec as
+    configured, so a server that gets a folder of each run (`${NAME}`) is not started again for every run."""
     key = (str(spec.get("command")), tuple(str(a) for a in spec.get("args") or []),
            tuple(sorted((spec.get("env") or {}).items())))
     hit = _probed.get(key)
@@ -181,7 +210,7 @@ def tools_of(spec: dict, env: dict | None = None) -> list[dict]:
             raise Unavailable(hit[2])
         return hit[1]
     try:
-        found = probe(spec, env)
+        found = probe(expand(spec, env), env)
     except Unavailable as exc:
         _probed[key] = (time.time(), None, str(exc))
         raise
@@ -240,12 +269,14 @@ def prepare(cfg: dict, role: str, harness=None, env: dict | None = None, folder:
             continue
         how = access(spec, role_tools)
         named = set(spec.get("read_tools") or [])
-        may = [t["name"] for t in found if how == "write" or t["read_only"] or t["name"] in named]
+        never = set(spec.get("deny_tools") or [])   # tools no role gets, whatever it may do (code outside the sandbox)
+        may = [t["name"] for t in found
+               if t["name"] not in never and (how == "write" or t["read_only"] or t["name"] in named)]
         if not may:
             out.missing[name] = ("bietet keine Werkzeuge an" if not found else
                                  "kein Werkzeug ist als nur lesend bekannt (mcp.<name>.read_tools)")
             continue
-        config[name] = entry(spec)
+        config[name] = entry(expand(spec, env))
         out.offered.append(name)
         out.allowed += [f"mcp__{name}__{t}" for t in may]
         out.denied += [f"mcp__{name}__{t['name']}" for t in found if t["name"] not in may]

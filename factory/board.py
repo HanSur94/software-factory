@@ -85,14 +85,14 @@ STATIONS = [
     ("intake", "Eingang", ("intake",)), ("planner", "Planer", ("planner",)),
     ("plan_check", "Plan-Prüfung", ("plan_check",)), ("design", "Designer", ("designer",)),
     ("implementer", "Implementierer", ("implementer", "rework")),
-    ("checks", "Checks", ("checks", "triage")), ("review", "Review", ("reviewer", "review", "design_check")),
+    ("checks", "Checks", ("checks", "triage")), ("review", "Review", ("reviewer", "review", "design_check", "tester")),
     ("judge", "Richter", ("judge",)), ("deliver", "Auslieferung", ("pipeline",)),
 ]
 PHASE_INDEX = {"intake": 0, "plan": 1, "plan_check": 2, "design": 3, "implement": 4, "rework_judge": 4, "rework_ci": 4,
                "rework_human": 4, "rework_pr": 4, "rework_base": 4, "checks": 5, "judge": 7,
                "delivered": 9, "merged": 9, "rejected": 0, "split": 4}
 CURRENT_INDEX = {"intake": 0, "planner": 1, "plan_check": 2, "designer": 3, "implementer": 4, "rework": 4, "checks": 5,
-                 "triage": 5, "reviewer": 6, "design_check": 6, "judge": 7}
+                 "triage": 5, "reviewer": 6, "design_check": 6, "tester": 6, "judge": 7}
 
 
 def _front_matter(text: str | None) -> dict:
