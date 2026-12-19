@@ -139,7 +139,7 @@ const MODE = [["advisory", "berät nur"], ["gate", "blockiert"], ["off", "aus"]]
 const ONOFF = [[true, "an"], [false, "aus"]];
 const EFFORT = ["low", "medium", "high", "xhigh", "max"].map(v => [v, v]);
 const ROLE = { intake: "Eingang", planner: "Planer", plan_check: "Plan-Prüfung", designer: "Designer: Entwurf der Oberfläche in Pencil",
-               design_check: "Design-Abgleich: Bau gegen Entwurf", implementer: "Implementierer",
+               design_check: "Design-Abgleich: Bau gegen Entwurf", tester: "Tester: bedient die App im Browser", implementer: "Implementierer",
                checks: "Checks: Triage der Logs", reviewer: "Review", judge: "Richter", escalation: "Eskalation: Nacharbeit mit stärkerem Modell",
                cartographer: "Kartograf: Grundriss des Projekts", photographer: "Fotograf: Bilder einer Oberflächen-Änderung", scenario_writer: "Szenarien-Schreiber", backlog: "Backlog-Planer",
                pr_reviewer: "PR-Agent: Review offener Pull Requests", pr_fixer: "PR-Agent: Reparatur angehaltener Pull Requests",
@@ -187,6 +187,7 @@ function sections() {
     { path: ["pipeline", "modes", "judge"], label: "Richter", type: "select", options: MODE },
     { path: ["pipeline", "modes", "design"], label: "Designer", type: "select", options: [["gate", "wartet auf dein /approve"], ["advisory", "entwirft, baut ohne zu warten"], ["off", "aus"]], help: "Für Tickets, deren Plan eine Oberflächen-Task hat: Der Designer entwirft die Bildschirme vor dem Bau in Pencil (pen.dev, nur auf einem eigenen Runner mit angemeldeter App) und legt Beschreibung und Bilder in design/<Ticket>/ auf den Branch. Ohne Pencil schreibt er nur die Beschreibung." },
     { path: ["pipeline", "modes", "design_check"], label: "Design-Abgleich", type: "select", options: MODE, help: "Vergleicht nach grünen Checks die Bilder des Baus mit denen des Designers. „blockiert“ schickt deutliche Abweichungen in die Nacharbeit." },
+    { path: ["pipeline", "modes", "tester"], label: "Browser-Test", type: "select", options: MODE, help: "Nach dem Review startet die Factory die App (tester im Profil: start, url) und ein Agent bedient sie in einem Chromium ohne Fenster, Kriterium für Kriterium, mit Bildern im Pull Request. Nur bei Änderungen an der Oberfläche; braucht Node 20+ auf dem Runner. „blockiert“ schickt nicht erfüllte Kriterien in die Nacharbeit." },
     { path: ["pipeline", "max_design_rounds"], label: "Design-Runden höchstens", type: "number", min: 1, max: 5, step: 1, help: "So oft geht deine Antwort auf einen Entwurf zurück an den Designer; danach wird gebaut." },
     { path: ["pipeline", "questions"], label: "Offene Punkte im Ticket", type: "select", options: [["ask", "fragt dich und wartet"], ["assume", "entscheidet selbst und schreibt die Annahme auf"]], help: "„entscheidet selbst“: Intake und Planer nehmen die Lesart, die sich später am leichtesten ändern lässt; das Ticket hält nur noch für das an, was nur du liefern kannst (ein Zugang, ein Secret, ein Gerät). Große Pläne warten nicht mehr auf /approve." },
     { path: ["pipeline", "parallel_tasks"], label: "Arbeiter gleichzeitig je Ticket", type: "number", min: 1, max: 8, step: 1, help: "Unabhängige Tasks laufen gleichzeitig, jeder in einem eigenen Ordner. 1: alle nacheinander." },

@@ -75,6 +75,7 @@ On the board choose "+ Projekt verbinden" (connect project, see [Connecting a pr
 | Checks | the project's commands | the branch | the result; on failure Haiku 5.5 sums up the logs |
 | Design check (optional) | Sonnet 5.5 | pictures of design and build | `design-check.json` |
 | Reviewer | Opus 5.5 | diff, ticket, plan | `review.md` |
+| Tester (optional) | Sonnet 5.5 | the running app in a headless Chromium | `test-report.json`: each criterion tried in the browser, with screenshots |
 | Judge | Opus 5.5 | the built state, the scenario repo | `verdict.json`: score and failure, never the scenario text |
 | Delivery | script | the verdict | the pull request with the reviewer's findings as a review on it and, in dark mode, the merge; or the next round |
 
@@ -248,6 +249,19 @@ A skill pack is a git repository pinned to a commit (`plugins.<name>.repo`, `ref
 Two packs are for tickets that change an interface: `ui-ux-pro-max` (styles, palettes, font pairings, UX and accessibility rules, with a local search script) and `frontend-design` (design of new views). The implementer reads them only when a task changes what a user sees, and follows the project's own look first. The reviewer reads the rules of `ui-ux-pro-max` only when the diff changes the interface: a broken acceptance criterion or basic accessibility (contrast, keyboard, focus, reduced motion) is blocking, taste is minor. Both packs can be switched off per project on the settings page.
 
 An interface change needs pictures. The implementer gets a screenshot helper (`factory/shot.py`, needs Playwright or a Chrome on the runner). When a round changes interface files and no picture came, the photographer station starts the app once per ticket and takes them (`evidence.ask_when_missing`). If none comes then either, the board and the pull request say so. A project helps with two lines in its profile: `evidence.ui_paths` (globs of the files users see; without it the kind of file and folders like `web/` or `components/` decide) and `evidence.view` (the command that starts the app and the address to open). Without `evidence.view` and `evidence.capture` the pull request's note on missing pictures names them. The helper can click (`--click`), type into a field (`--fill`) and press keys (`--press`) before the shot. A later job of the same ticket (a resolved conflict, a red CI, a restart) starts with an empty folder for pictures; when it takes none of its own, the pictures of the earlier round stay, marked as such, instead of turning into a "no pictures" warning. That warning is an event once per ticket and set of files, not once per round.
+
+### Tester: the app in a real browser
+
+After the review, a change that touches interface files can go to the tester (`pipeline.modes.tester`, off by default). The factory starts the app from the project's profile, on a free port of its own so tickets side by side never share one, and waits until it answers:
+
+```yaml
+tester:
+  start: "npm --prefix web run build && cd web && python3 e2e/serve.py {port}"
+  url: "http://localhost:{port}"
+  notes: "The sample project opens on its own."   # optional hints for the tester
+```
+
+The tester (Sonnet 5.5) then uses it through the Playwright MCP server (`mcp.playwright`, switched on with the mode): a headless Chromium with a profile in memory that may open only the app's own address. It reads the page's accessibility tree, clicks and types, takes screenshots, reads the console, and checks every acceptance criterion one by one. Its report says per criterion what it did and what the page did; the screenshots it names go to the ticket's folder on the state branch (`tester/`), and the pull request lists the result with them. `advisory` only reports; `gate` sends failed criteria (and the console errors seen on the way) back to the implementer, within the rework limit. The factory installs the browser once per runner (`tester.install`, into `tester.browsers`); the server needs Node 20+. Tools that run code outside the sandbox or read local files (`mcp.<name>.deny_tools`) are never offered. An app that does not start, a missing browser or a failed run is recorded as skipped with the reason; the tester never stops a ticket.
 
 ### Designer and design check
 

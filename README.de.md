@@ -75,6 +75,7 @@ Im Board „+ Projekt verbinden“ wählen (siehe [Ein Projekt anbinden](#ein-pr
 | Checks | Kommandos des Projekts | den Branch | Ergebnis; bei Fehlern fasst Haiku 5.5 die Logs zusammen |
 | Design-Abgleich (wahlweise) | Sonnet 5.5 | Bilder von Entwurf und Bau | `design-check.json` |
 | Reviewer | Opus 5.5 | Diff, Ticket, Plan | `review.md` |
+| Tester (wahlweise) | Sonnet 5.5 | die laufende App in einem Chromium ohne Fenster | `test-report.json`: jedes Kriterium im Browser ausprobiert, mit Bildern |
 | Richter | Opus 5.5 | gebauten Stand, Szenarien-Repo | `verdict.json`: Wert und Fehlerbild, nie der Szenario-Text |
 | Auslieferung | Skript | Verdict | Pull Request und im Dark-Modus der Merge, oder die nächste Runde |
 
@@ -248,6 +249,19 @@ Ein Skill-Paket ist ein Git-Repository, festgelegt auf einen Commit (`plugins.<n
 Zwei Pakete sind für Tickets, die eine Oberfläche ändern: `ui-ux-pro-max` (Stile, Paletten, Schriftpaare, Regeln für UX und Barrierefreiheit, mit lokalem Suchskript) und `frontend-design` (Gestaltung neuer Ansichten). Der Implementierer liest sie nur, wenn eine Aufgabe ändert, was ein Nutzer sieht, und hält sich zuerst an das Aussehen des Projekts. Das Review liest die Regeln von `ui-ux-pro-max` nur, wenn der Diff die Oberfläche ändert: Ein verletztes Akzeptanzkriterium oder grundlegende Barrierefreiheit (Kontrast, Tastatur, Fokus, reduzierte Bewegung) blockiert, Geschmack ist ein kleiner Befund. Beide Pakete lassen sich auf der Einstellungsseite je Projekt ausschalten.
 
 Eine Änderung an der Oberfläche braucht Bilder. Der Implementierer bekommt einen Screenshot-Helfer (`factory/shot.py`, braucht Playwright oder ein Chrome auf dem Runner). Ändert eine Runde Dateien der Oberfläche und kam kein Bild, startet die Station Fotograf einmal je Ticket die App und macht welche (`evidence.ask_when_missing`). Kommt auch dann keins, sagen es Board und Pull Request. Ein Projekt hilft mit zwei Zeilen im Profil: `evidence.ui_paths` (Globs der Dateien, die Nutzer sehen; ohne sie entscheiden Dateiart und Ordner wie `web/` oder `components/`) und `evidence.view` (der Befehl, der die App startet, und die Adresse zum Öffnen). Fehlen `evidence.view` und `evidence.capture`, nennt der Hinweis auf fehlende Bilder im Pull Request beide. Der Helfer kann vor dem Bild klicken (`--click`), in ein Feld tippen (`--fill`) und Tasten drücken (`--press`). Ein späterer Job desselben Tickets (ein gelöster Konflikt, eine rote CI, ein Neustart) beginnt mit einem leeren Bilder-Ordner; macht er keine eigenen Bilder, bleiben die der früheren Runde, als solche markiert, statt zu einer Warnung „keine Bilder“ zu werden. Diese Warnung ist ein Ereignis je Ticket und Satz von Dateien, nicht je Runde.
+
+### Tester: die App in einem echten Browser
+
+Nach dem Review kann eine Änderung an Dateien der Oberfläche zum Tester gehen (`pipeline.modes.tester`, standardmäßig aus). Die Factory startet die App nach dem Profil des Projekts, auf einem eigenen freien Port, damit Tickets nebeneinander nie dieselbe teilen, und wartet, bis sie antwortet:
+
+```yaml
+tester:
+  start: "npm --prefix web run build && cd web && python3 e2e/serve.py {port}"
+  url: "http://localhost:{port}"
+  notes: "Das Beispielprojekt öffnet sich von selbst."   # wahlweise: Hinweise für den Tester
+```
+
+Der Tester (Sonnet 5.5) bedient sie dann über den Playwright-MCP-Server (`mcp.playwright`, mit dem Modus eingeschaltet): ein Chromium ohne Fenster mit einem Profil im Speicher, das nur die Adresse der App öffnen darf. Er liest den Barrierefreiheits-Baum der Seite, klickt und tippt, macht Bilder, liest die Konsole und prüft jedes Abnahmekriterium einzeln. Sein Bericht sagt je Kriterium, was er getan hat und was die Seite getan hat; die Bilder, die er nennt, kommen in den Ordner des Tickets auf dem State-Branch (`tester/`), und der Pull Request zeigt das Ergebnis mit ihnen. `advisory` berichtet nur; `gate` schickt nicht erfüllte Kriterien (und die Konsolenfehler dabei) innerhalb der Grenze der Nacharbeit zurück an den Implementierer. Den Browser installiert die Factory einmal je Runner (`tester.install`, nach `tester.browsers`); der Server braucht Node 20+. Werkzeuge, die Code außerhalb der Sandbox ausführen oder lokale Dateien lesen (`mcp.<name>.deny_tools`), bekommt keine Rolle. Startet die App nicht, fehlt der Browser oder scheitert der Lauf, steht das mit dem Grund als ausgelassen da; der Tester hält nie ein Ticket an.
 
 ### Designer und Design-Abgleich
 

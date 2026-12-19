@@ -155,6 +155,13 @@
       ],
       "description": "The last design check: verdict (pass, changes or skipped), blocking and minor findings, pairs of pictures, why it was skipped."
     },
+    "tester": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "The last browser test (factory/tester.py): verdict (pass, fail, blocked or skipped), summary, the criteria with steps, what the page did and the kept screenshots, console errors, why it was skipped."
+    },
     "plan_feedback": {
       "type": [
         "string",

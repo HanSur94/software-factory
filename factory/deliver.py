@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import contracts, design, events, evidence, floormap, projectci, prreview, split, summary
+from . import contracts, design, events, evidence, floormap, projectci, prreview, split, summary, tester
 from .context import Ctx
 from . import aftermerge, gitops, i18n, mergelock
 
@@ -56,6 +56,7 @@ def _pr_body(ctx: Ctx, verdict: dict | None) -> str:
 
     parts += design.pr_section(ctx, evidence.image(ctx))
     parts += evidence.pr_section(ctx)
+    parts += tester.pr_section(ctx)
     plan_of_floor = floormap.section(ctx.run_dir, lang=ctx.lang)
     if plan_of_floor:
         parts += [""] + plan_of_floor

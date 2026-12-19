@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "test-report/1",
+  "description": "Written by the tester: it used the running app in a real browser and checked the ticket's acceptance criteria one by one (factory/tester.py).",
+  "type": "object",
+  "required": ["schema", "verdict", "summary", "criteria"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "test-report/1" },
+    "verdict": {
+      "enum": ["pass", "fail", "blocked"],
+      "description": "pass: every criterion that can be seen in the browser works. fail: at least one does not. blocked: the app could not be used at all (blank page, error screen, nothing answers)."
+    },
+    "summary": { "type": "string", "minLength": 1, "description": "Two or three sentences for the owner: what was tried and what came out." },
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["criterion", "result", "steps", "observed"],
+        "additionalProperties": false,
+        "properties": {
+          "criterion": { "type": "string", "minLength": 1, "description": "The acceptance criterion, as the ticket words it." },
+          "result": {
+            "enum": ["pass", "fail", "untestable"],
+            "description": "untestable: the criterion cannot be seen in a browser (a CLI flag, a file format) or needs something the run does not have."
+          },
+          "steps": { "type": "string", "description": "What was done in the browser, in order: clicks, typed text, keys." },
+          "observed": { "type": "string", "description": "What the page did, in the product's own terms. For a failure: exactly what went wrong." },
+          "pictures": {
+            "type": "array",
+            "description": "Screenshots that show it, by file name in the screenshot folder.",
+            "items": { "$ref": "#/$defs/picture" }
+          }
+        }
+      }
+    },
+    "console_errors": {
+      "type": "array",
+      "description": "Errors of the page's console and failed requests seen while testing, word for word, each once.",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "findings": {
+      "type": "array",
+      "description": "Other problems a user would notice that no criterion names (a broken layout, an element that cannot be reached).",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  },
+  "$defs": {
+    "picture": {
+      "type": "object",
+      "required": ["file", "caption"],
+      "additionalProperties": false,
+      "properties": {
+        "file": { "type": "string", "minLength": 1, "description": "The file name the screenshot tool reported; a path to it counts by its last part." },
+        "caption": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

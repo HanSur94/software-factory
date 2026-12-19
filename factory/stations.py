@@ -122,14 +122,15 @@ def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out
                 readonly: bool, station: str | None = None, model: str | None = None,
                 effort: str | None = None, extra_dirs: tuple = (), sensitive: bool = False,
                 task: str | None = None, budget_cap: float | None = None, measures: list[str] | None = None,
-                keep_fallback: bool = False):
+                keep_fallback: bool = False, env: dict | None = None):
     """Run one station: fresh agent, then validate the contract file it left behind.
 
     A broken file gets one repair attempt; a refusal or failure moves on to the
     role's fallback model. Everything is recorded as an event. `measures` names the quality measures
     (factory/quality.py) this run worked under, so the report can compare tickets with and without them.
     A `model` given here replaces the role's and its fallback (the escalation), unless keep_fallback says the role's
-    fallback still applies (a model chosen by the size of the change).
+    fallback still applies (a model chosen by the size of the change). `env` goes into the run's environment, where
+    the role's MCP servers can take it up (`${NAME}` in their args, factory/mcp.py).
     """
     rc = ctx.cfg["roles"][role]
     name = station or role
@@ -192,7 +193,7 @@ def run_station(ctx: Ctx, role: str, template: str, values: dict, cwd: Path, out
                     ctx.cfg, ctx.profile, role, prompt + repair, cwd, model=attempt_model, effort=attempt_effort,
                     budget_usd=min(float(rc.get("budget_usd", 2.0)), ctx.budget_left(), budget_cap or float("inf")),
                     dirs=[ctx.run_dir, *extra_dirs, *evidence.dirs(ctx, role), *(folder for _, folder, _ in refs)],
-                    env_extra=evidence.env(ctx, role),
+                    env_extra={**evidence.env(ctx, role), **(env or {})},
                     plugin_dirs=[plugins.plugin_dir(ctx.cfg, ctx.workdir, n) for n in loaded], on_tool=on_tool,
                     on_event=on_event, extra_commands=extra,
                 )
@@ -382,6 +383,11 @@ def rework(ctx: Ctx, cwd: Path, source: str, findings: str, escalate: bool) -> N
         hint = ("These findings come from the design check: it compared pictures of what you built with the designer's "
                 "pictures of the same screens. Build to the design where it differs; where the design cannot be built "
                 "as drawn, say why in your notes. Take new screenshots of the screens you changed.")
+    elif source == "tester":
+        hint = ("These findings come from the tester: it started the app, used it in a real browser and checked the "
+                "acceptance criteria. Each finding says what it did and what the page did. Reproduce it in the running "
+                "app first (start it and look with the screenshot helper), find the cause and fix it. A console error "
+                "it names is part of the finding. Take new screenshots of the views you changed.")
     elif source == "ci":
         hint = ("These findings come from the project's own CI on the pull request: workflows that need a machine "
                 "you do not have here (a licensed engine, a GPU). You cannot run them. Read the log for the first real error, "
@@ -566,6 +572,26 @@ def design_check(ctx: Ctx, cwd: Path, designed: list[dict], built: list[dict]) -
     _, result = run_station(ctx, "design_check", ctx.cfg["roles"]["design_check"]["prompt"], values, cwd, out,
                             lambda p: contracts.read_json(p, "design-check"), readonly=True)
     return result
+
+
+def browser_test(ctx: Ctx, cwd: Path, url: str, files: list[str]) -> dict:
+    """The tester (factory/tester.py): uses the running app in a browser and checks the acceptance criteria."""
+    from . import tester
+    out = ctx.run_dir / "test-report.json"
+    earlier = (ctx.status.get("tester") or {})
+    failed = tester.failures(earlier) if earlier.get("verdict") in ("fail", "blocked") else []
+    values = {
+        "ticket_path": ctx.run_dir / "ticket.json", "plan_path": ctx.run_dir / "plan.md", "base": ctx.status["base_sha"],
+        "url": url, "shots": tester.shots(ctx), "out": out, "files": _bullets(f"`{f}`" for f in files),
+        "notes": " ".join(str(tester.project(ctx).get("notes") or "").split()) or "(none)",
+        "earlier": ("\nThe last round of testing found these failures; the implementer has worked on them since. Check "
+                    "each of them again first:\n" + _bullets(f"{c['criterion']}: {c['observed']}" for c in failed) + "\n")
+        if failed else "",
+    }
+    _, report = run_station(ctx, "tester", ctx.cfg["roles"]["tester"]["prompt"], values, cwd, out,
+                            lambda p: contracts.read_json(p, "test-report"), readonly=True, env=tester.env(ctx, url),
+                            extra_dirs=(tester.shots(ctx),))   # the browser saves screenshots and page snapshots there
+    return report
 
 
 def judge(ctx: Ctx, cwd: Path, manifest: Path, out: Path, scenarios_dir: Path) -> dict:
