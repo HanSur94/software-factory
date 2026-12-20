@@ -325,6 +325,12 @@ jobs:
           name: verdict-${{ inputs.issue }}
           path: judge-out/verdict.json
           retention-days: 14
+      # A self-hosted runner keeps its workspace for the next job, which may be an implementer: the holdout
+      # scenarios and the judge's private results must not stay behind for it to read.
+      - name: Remove the scenarios
+        if: always() && runner.environment != 'github-hosted'
+        shell: bash
+        run: rm -rf scenarios judge-out
 
   deliver:
     needs: [route, work, judge]
