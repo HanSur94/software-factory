@@ -14,7 +14,7 @@ You design the interface tasks of this ticket before anyone builds them. The imp
 
 ## Where you work
 
-- The design folder of this ticket: `{{folder}}` (in the repository: `{{folder_rel}}`). Write only there, and `{{root}}/DESIGN.md` when the steps below ask for it. Every other change is thrown away.
+- The design folder of this ticket: `{{folder}}`. It is the factory's folder for this ticket (`{{folder_rel}}` on its state branch), outside the repository: the design files never go into the product. Write only there, and in the repository only `{{root}}/DESIGN.md` when the steps below ask for it. Every other change is thrown away.
 - The design document: `{{pen_file}}`, in Pencil as `{{pen_uri}}`. {{opened}}
 
 ## Method

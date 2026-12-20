@@ -528,7 +528,7 @@ def design(ctx: Ctx, cwd: Path, tasks: list[dict], feedback: str | None, opened:
     (offered, missing), so the owner learns why a design came without pictures."""
     out = ctx.run_dir / "design.md"
     pen = designs.pen_file(ctx, cwd)
-    base = cwd / designs.folder(ctx)
+    base = designs.folder(ctx)   # on the state branch, beside plan.md: never in the product repository
     base.mkdir(parents=True, exist_ok=True)
     found = designs.system(ctx, cwd)
     block = "This is the first design round for this ticket."
@@ -538,7 +538,7 @@ def design(ctx: Ctx, cwd: Path, tasks: list[dict], feedback: str | None, opened:
     values = {
         "ticket_path": ctx.run_dir / "ticket.json", "plan_path": ctx.run_dir / "plan.md",
         "ui_tasks": _bullets(f"{t['id']} – {t['title']}: {t['goal']}" for t in tasks),
-        "folder": base, "folder_rel": designs.folder(ctx), "pen_file": pen, "pen_uri": pen.resolve().as_uri(),
+        "folder": base, "folder_rel": designs.state_path(ctx), "pen_file": pen, "pen_uri": pen.resolve().as_uri(),
         "html": base / designs.HTML, "spec": base / designs.SPEC, "root": designs.root(ctx),
         "system_block": SYSTEM[found["kind"]].format(root=designs.root(ctx), **{k: v for k, v in found.items() if k != "kind"}),
         "opened": (f"Opening the document in the app did not work ({opened}): call get_app_state; if the document is "
@@ -549,7 +549,7 @@ def design(ctx: Ctx, cwd: Path, tasks: list[dict], feedback: str | None, opened:
     def load(path: Path) -> dict:
         record = contracts.read_frontmatter(path, "design")[0]
         if not (base / designs.SPEC).is_file():
-            raise ContractError(f"{designs.folder(ctx)}/{designs.SPEC} was not written")
+            raise ContractError(f"{designs.state_path(ctx)}/{designs.SPEC} was not written")
         return record
 
     result, record = run_station(ctx, "designer", ctx.cfg["roles"]["designer"]["prompt"], values, cwd, out, load,
@@ -563,7 +563,8 @@ def design_check(ctx: Ctx, cwd: Path, designed: list[dict], built: list[dict]) -
     record = ctx.status["design"]
     folder = ctx.run_dir / "evidence"
     values = {
-        "ticket_path": ctx.run_dir / "ticket.json", "spec": cwd / record["spec"], "base": ctx.status["base_sha"],
+        "ticket_path": ctx.run_dir / "ticket.json", "spec": designs.base(ctx, cwd, record) / record["spec"],
+        "base": ctx.status["base_sha"],
         "designed": _bullets(f"`{folder / i['file']}` ({i['file']}): {i['title']}" for i in designed)
         if designed else "- (none: the design has no pictures; compare with spec.md)",
         "built": _bullets(f"`{folder / i['file']}` ({i['file']}): {evidence.describe(i)}" for i in built),

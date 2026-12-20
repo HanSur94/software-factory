@@ -574,6 +574,7 @@ def _design(ctx: Ctx, wt: Path) -> None:
         return
     feedback, ctx.feedback = ctx.feedback, None
     _time_check(ctx)
+    kept = design.keep(ctx)   # before pen_file, which makes the folder and an empty document in it
     pen = design.pen_file(ctx, wt)
     new_file = pen.stat().st_size == 0
     opened = design.open_in_app(ctx, pen)
@@ -582,25 +583,29 @@ def _design(ctx: Ctx, wt: Path) -> None:
     except StationError as exc:
         design.guard(ctx, wt)
         gitops.discard_changes(wt)   # half a design helps nobody; the tasks are built without one
+        design.restore(ctx, kept)
         st["design_approved"] = True
         ctx.emit("designer", "pipeline", outcome="failed", detail=str(exc)[:200])
         ctx.note(ctx.t("gh.design.failed", error=str(exc)[:300]))
         return
+    design.forget(kept)
     undone = design.guard(ctx, wt)
     if undone:
         ctx.emit("designer", "guard", outcome="reverted", detail="outside the design folder: " + ", ".join(undone)[:300])
     if new_file and pen.exists() and pen.stat().st_size == 0:
         pen.unlink()   # Pencil never saved it: no empty document on the branch
-    screens = design.name_pictures(ctx, wt, made.get("screens") or [])
+    screens = design.name_pictures(ctx, made.get("screens") or [])
     why = "" if screens else (servers.get("missing", {}).get("pencil") or opened
                               or ("" if "pencil" in (servers.get("offered") or []) else ctx.t("gh.design.no_pencil")))
     st["design_rounds"] = st.get("design_rounds", 0) + 1
-    record = {"round": st["design_rounds"], "summary": made["summary"], "folder": design.folder(ctx),
-              "spec": f"{design.folder(ctx)}/{design.SPEC}", "screens": design.publish(ctx, wt, screens),
+    # The paths are relative to the ticket's folder on the state branch: each runner checks it out elsewhere.
+    record = {"round": st["design_rounds"], "summary": made["summary"], "store": design.STORE, "folder": design.FOLDER,
+              "spec": f"{design.FOLDER}/{design.SPEC}", "screens": design.publish(ctx, screens),
               "tasks": made.get("tasks") or [], "ui_tasks": [t["id"] for t in tasks], "pencil": bool(screens),
               "why": why[:300], "reference": made.get("reference"), "design_system": made.get("design_system")}
     st["design"] = record
-    _commit(ctx, wt, f"design, round {st['design_rounds']}")
+    _commit(ctx, wt, f"design, round {st['design_rounds']}")   # only DESIGN.md or the project's own .pen file
+    ctx.save(f"design, round {st['design_rounds']}")
     ctx.emit("designer", "pipeline", outcome="designed", detail=f"{len(screens)} pictures, round {st['design_rounds']}")
     gate = mode == "gate"
     if gate and stations.policy(ctx) == "assume":
